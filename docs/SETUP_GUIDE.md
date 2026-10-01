@@ -1,6 +1,6 @@
 # Instalacja Eclipsis na Raspberry Pi
 
-> **Status:** przewodnik docelowego wdrożenia. Repozytorium nie zawiera obecnie aplikacji ani gotowych plików Compose; nazwy obrazów, komendy i konfigurację trzeba dopasować do implementacji.
+> **Status:** przewodnik docelowego wdrożenia. Działający `compose.yml` (API + PostgreSQL), `Dockerfile` i `.env.example` znajdują się w katalogu głównym repozytorium — dokładne polecenia uruchomienia i weryfikacji są w `README.md`. Bot Telegram i pozostałe elementy poniżej są jeszcze planowane.
 
 ## Wymagania
 

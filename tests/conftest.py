@@ -1,9 +1,10 @@
+import os
 import sqlite3
 from collections.abc import Generator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, make_url
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -11,19 +12,32 @@ from main import app
 from models import Base, get_db
 
 
-engine = create_engine(
-    "sqlite://",
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool,
-)
+# Tests default to an isolated in-memory SQLite database. Set
+# TEST_DATABASE_URL to run them against a dedicated PostgreSQL test database
+# instead; every table in it is dropped and recreated for each test.
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 
+if TEST_DATABASE_URL:
+    test_database_name = make_url(TEST_DATABASE_URL).database or ""
+    if "test" not in test_database_name.lower():
+        raise RuntimeError(
+            "TEST_DATABASE_URL must point to a dedicated database whose name "
+            "contains 'test'; tests drop and recreate all tables."
+        )
+    engine = create_engine(TEST_DATABASE_URL)
+else:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
 
-@event.listens_for(engine, "connect")
-def enable_sqlite_foreign_keys(
-    dbapi_connection: sqlite3.Connection, connection_record: object
-) -> None:
-    del connection_record
-    dbapi_connection.execute("PRAGMA foreign_keys=ON")
+    @event.listens_for(engine, "connect")
+    def enable_sqlite_foreign_keys(
+        dbapi_connection: sqlite3.Connection, connection_record: object
+    ) -> None:
+        del connection_record
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
 
 TestingSessionLocal = sessionmaker(

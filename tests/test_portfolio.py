@@ -70,6 +70,10 @@ def test_create_rejects_duplicate_symbol(client: TestClient) -> None:
         ("currency", "EU"),
         ("currency", 123),
         ("currency", "EURO"),
+        ("currency", "E1R"),
+        ("quantity", "0.0000001"),
+        ("avg_purchase_price", "1.001"),
+        ("quantity", "NaN"),
     ],
 )
 def test_create_validates_holding(

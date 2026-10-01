@@ -5,6 +5,12 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy import create_engine
 import os
 
+from dotenv import load_dotenv
+
+# Read DATABASE_URL from a local, uncommitted .env file when present.
+# Variables already set in the environment (e.g. by Docker Compose) win.
+load_dotenv()
+
 DATABASE_URL = os.getenv(
     "DATABASE_URL", 
     "postgresql+psycopg://postgres:mysecret@localhost:5432/eclipsis"
