@@ -1,0 +1,136 @@
+from datetime import datetime
+from sqlalchemy import Column, Integer, String, Float, DateTime, Text, ForeignKey, Numeric
+from sqlalchemy.orm import declarative_base  # ← zmiana
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy import create_engine
+import os
+
+DATABASE_URL = os.getenv(
+    "DATABASE_URL", 
+    "postgresql+psycopg://postgres:mysecret@localhost:5432/eclipsis"
+)
+
+engine = create_engine(DATABASE_URL, echo=False)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
+
+
+# ============================================================================
+# Models
+# ============================================================================
+
+class Portfolio(Base):
+    """Pozycja w portfelu"""
+    __tablename__ = "portfolios"
+    
+    id = Column(Integer, primary_key=True)
+    symbol = Column(String(20), unique=True, index=True, nullable=False)
+    name = Column(String(255), nullable=True)
+    quantity = Column(Numeric(15, 6), nullable=False)
+    avg_purchase_price = Column(Numeric(15, 2), nullable=False)
+    currency = Column(String(3), default="PLN")
+    purchase_date = Column(DateTime, default=datetime.utcnow)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class Instrument(Base):
+    """Instrument finansowy (ETF, akcja, obligacja, itp.)"""
+    __tablename__ = "instruments"
+    
+    id = Column(Integer, primary_key=True)
+    symbol = Column(String(20), unique=True, index=True, nullable=False)
+    name = Column(String(255), nullable=False)
+    isin = Column(String(20), nullable=True, unique=True)
+    asset_type = Column(String(50), nullable=False)  # ETF, STOCK, BOND, CRYPTO, etc.
+    currency = Column(String(3), default="PLN")
+    data_source = Column(String(50), nullable=True)  # yfinance, investing.com, etc.
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class PriceObservation(Base):
+    """Historyczne ceny instrumentów"""
+    __tablename__ = "price_observations"
+    
+    id = Column(Integer, primary_key=True)
+    symbol = Column(String(20), ForeignKey("instruments.symbol"), index=True, nullable=False)
+    date = Column(DateTime, index=True, nullable=False)
+    open = Column(Numeric(15, 2), nullable=True)
+    high = Column(Numeric(15, 2), nullable=True)
+    low = Column(Numeric(15, 2), nullable=True)
+    close = Column(Numeric(15, 2), nullable=False)
+    volume = Column(Integer, nullable=True)
+    timestamp = Column(DateTime, default=datetime.utcnow)
+    
+    __table_args__ = (
+        # Unikalne na dzień + symbol
+        # (symbole mogą się powtarzać, ale data ma być unikalna dla symbolu)
+    )
+
+
+class Transaction(Base):
+    """Historia transakcji portfela"""
+    __tablename__ = "transactions"
+    
+    id = Column(Integer, primary_key=True)
+    portfolio_id = Column(Integer, ForeignKey("portfolios.id"), nullable=False)
+    symbol = Column(String(20), nullable=False)
+    transaction_type = Column(String(10), nullable=False)  # BUY, SELL, DIVIDEND
+    quantity = Column(Numeric(15, 6), nullable=False)
+    price = Column(Numeric(15, 2), nullable=False)
+    total = Column(Numeric(18, 2), nullable=False)
+    currency = Column(String(3), default="PLN")
+    date = Column(DateTime, nullable=False)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class WatchedInstrument(Base):
+    """Instrumenty obserwowane (ale nie w portfelu)"""
+    __tablename__ = "watched_instruments"
+    
+    id = Column(Integer, primary_key=True)
+    symbol = Column(String(20), unique=True, index=True, nullable=False)
+    name = Column(String(255), nullable=True)
+    asset_type = Column(String(50), nullable=True)
+    reason = Column(Text, nullable=True)  # Dlaczego obserwujesz?
+    added_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Report(Base):
+    """Raporty generowane (snapshot danych)"""
+    __tablename__ = "reports"
+    
+    id = Column(Integer, primary_key=True)
+    report_type = Column(String(50), nullable=False)  # DAILY, WEEKLY, MONTHLY
+    report_date = Column(DateTime, default=datetime.utcnow, index=True)
+    total_value = Column(Numeric(18, 2), nullable=True)
+    performance_pct = Column(Numeric(8, 4), nullable=True)
+    summary = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+# ============================================================================
+# Inicjalizacja bazy
+# ============================================================================
+
+def init_db():
+    """Utwórz wszystkie tabele"""
+    Base.metadata.create_all(bind=engine)
+    print("✅ Tabele utworzone w PostgreSQL")
+
+
+def get_db():
+    """Dependency dla FastAPI"""
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    init_db()
