@@ -35,6 +35,8 @@ services:
       ENVIRONMENT: production
       LOG_LEVEL: ${API_LOG_LEVEL:-INFO}
       LOG_TO_CONSOLE: ${API_LOG_TO_CONSOLE:-false}
+      # X-API-Key required by GET /logs*; empty disables those endpoints (503).
+      LOGS_API_KEY: ${LOGS_API_KEY:-}
     depends_on:
       db:
         condition: service_healthy

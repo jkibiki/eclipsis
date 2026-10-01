@@ -1,13 +1,56 @@
+import os
+import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Security, status
+from fastapi.security import APIKeyHeader
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from models import Log, get_db
 from schemas import LogLevel, LogListResponse, LogSummaryResponse
 
-router = APIRouter(prefix="/logs", tags=["logs"])
+from logging_config import get_logger
+
+logger = get_logger("routes.logs")
+
+# Logs can contain tracebacks and internal details, so the endpoints require
+# the X-API-Key header to match LOGS_API_KEY. Without a configured key the
+# endpoints are disabled (fail closed).
+api_key_header = APIKeyHeader(
+    name="X-API-Key",
+    auto_error=False,
+    description="Value of LOGS_API_KEY",
+)
+
+
+def require_logs_api_key(api_key: str | None = Security(api_key_header)) -> None:
+    expected = os.getenv("LOGS_API_KEY", "").strip()
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Log endpoints are disabled: LOGS_API_KEY is not configured",
+        )
+    if api_key is None or not secrets.compare_digest(
+        api_key.encode("utf-8"), expected.encode("utf-8")
+    ):
+        logger.warning(
+            "Rejected log endpoint request: %s API key",
+            "missing" if api_key is None else "invalid",
+            extra={"user_action": "logs.auth"},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing API key",
+            headers={"WWW-Authenticate": "APIKey"},
+        )
+
+
+router = APIRouter(
+    prefix="/logs",
+    tags=["logs"],
+    dependencies=[Depends(require_logs_api_key)],
+)
 
 ERROR_LEVELS = (LogLevel.ERROR.value, LogLevel.CRITICAL.value)
 

@@ -417,6 +417,86 @@ def test_server_error_responses_are_logged(collected: CollectingHandler) -> None
 # Log endpoints
 # ============================================================================
 
+LOGS_API_KEY = "test-logs-key"
+
+
+@pytest.fixture
+def logs_client(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> TestClient:
+    monkeypatch.setenv("LOGS_API_KEY", LOGS_API_KEY)
+    client.headers["X-API-Key"] = LOGS_API_KEY
+    return client
+
+
+@pytest.mark.parametrize("path", ["/logs", "/logs/summary", "/logs/errors"])
+def test_log_endpoints_require_api_key(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    collected: CollectingHandler,
+    path: str,
+) -> None:
+    monkeypatch.setenv("LOGS_API_KEY", LOGS_API_KEY)
+
+    missing = client.get(path)
+    wrong = client.get(path, headers={"X-API-Key": "wrong-key"})
+    correct = client.get(path, headers={"X-API-Key": LOGS_API_KEY})
+
+    assert missing.status_code == 401
+    assert missing.json()["detail"] == "Invalid or missing API key"
+    assert wrong.status_code == 401
+    assert correct.status_code == 200
+    rejections = [
+        record.getMessage()
+        for record in collected.records
+        if record.user_action == "logs.auth"
+    ]
+    assert rejections == [
+        "Rejected log endpoint request: missing API key",
+        "Rejected log endpoint request: invalid API key",
+    ]
+    assert all("wrong-key" not in message for message in rejections)
+
+
+@pytest.mark.parametrize("configured", [None, "", "   "])
+def test_log_endpoints_disabled_without_configured_key(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    configured: str | None,
+) -> None:
+    if configured is None:
+        monkeypatch.delenv("LOGS_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("LOGS_API_KEY", configured)
+
+    for headers in ({}, {"X-API-Key": ""}, {"X-API-Key": "anything"}):
+        response = client.get("/logs", headers=headers)
+        assert response.status_code == 503
+        assert "LOGS_API_KEY" in response.json()["detail"]
+
+
+def test_other_endpoints_do_not_require_api_key(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOGS_API_KEY", LOGS_API_KEY)
+
+    assert client.get("/health").status_code == 200
+    assert client.get("/portfolio").status_code == 200
+
+
+def test_openapi_declares_api_key_security(client: TestClient) -> None:
+    schema = client.get("/openapi.json").json()
+
+    assert schema["components"]["securitySchemes"]["APIKeyHeader"] == {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Value of LOGS_API_KEY",
+    }
+    assert schema["paths"]["/logs"]["get"]["security"] == [{"APIKeyHeader": []}]
+    assert "security" not in schema["paths"]["/portfolio"]["get"]
+
+
 @pytest.fixture
 def stored_logs(db: Session) -> None:
     now = utcnow()
@@ -441,9 +521,9 @@ def stored_logs(db: Session) -> None:
 
 
 def test_list_logs_filters_by_level_and_days(
-    client: TestClient, stored_logs: None
+    logs_client: TestClient, stored_logs: None
 ) -> None:
-    default = client.get("/logs")
+    default = logs_client.get("/logs")
     assert default.status_code == 200
     assert default.json()["total"] == 4
     assert [item["message"] for item in default.json()["items"]] == [
@@ -453,7 +533,7 @@ def test_list_logs_filters_by_level_and_days(
         "error 3 days ago",
     ]
 
-    errors = client.get("/logs", params={"level": "ERROR", "days": 7})
+    errors = logs_client.get("/logs", params={"level": "ERROR", "days": 7})
     assert [item["message"] for item in errors.json()["items"]] == [
         "error recent",
         "error 3 days ago",
@@ -462,10 +542,10 @@ def test_list_logs_filters_by_level_and_days(
     assert errors.json()["items"][0]["user_action"] == "portfolio.create"
     assert errors.json()["items"][0]["endpoint"] == "POST /portfolio"
 
-    one_day = client.get("/logs", params={"level": "ERROR", "days": 1})
+    one_day = logs_client.get("/logs", params={"level": "ERROR", "days": 1})
     assert [item["message"] for item in one_day.json()["items"]] == ["error recent"]
 
-    all_time = client.get("/logs", params={"days": 365, "limit": 2})
+    all_time = logs_client.get("/logs", params={"days": 365, "limit": 2})
     assert all_time.json()["total"] == 5
     assert len(all_time.json()["items"]) == 2
 
@@ -475,15 +555,15 @@ def test_list_logs_filters_by_level_and_days(
     [{"level": "TRACE"}, {"days": 0}, {"days": 366}, {"limit": 0}, {"limit": 1001}],
 )
 def test_list_logs_rejects_invalid_filters(
-    client: TestClient, params: dict[str, object]
+    logs_client: TestClient, params: dict[str, object]
 ) -> None:
-    assert client.get("/logs", params=params).status_code == 422
+    assert logs_client.get("/logs", params=params).status_code == 422
 
 
 def test_logs_summary_counts_last_24_hours(
-    client: TestClient, stored_logs: None
+    logs_client: TestClient, stored_logs: None
 ) -> None:
-    response = client.get("/logs/summary")
+    response = logs_client.get("/logs/summary")
 
     assert response.status_code == 200
     body = response.json()
@@ -498,9 +578,9 @@ def test_logs_summary_counts_last_24_hours(
 
 
 def test_logs_errors_returns_recent_errors_with_traceback(
-    client: TestClient, stored_logs: None
+    logs_client: TestClient, stored_logs: None
 ) -> None:
-    response = client.get("/logs/errors")
+    response = logs_client.get("/logs/errors")
     assert response.status_code == 200
     assert [item["message"] for item in response.json()["items"]] == [
         "error recent",
@@ -508,7 +588,7 @@ def test_logs_errors_returns_recent_errors_with_traceback(
     ]
     assert "Traceback" in response.json()["items"][0]["exception"]
 
-    month = client.get("/logs/errors", params={"days": 31})
+    month = logs_client.get("/logs/errors", params={"days": 31})
     assert [item["level"] for item in month.json()["items"]] == [
         "ERROR",
         "ERROR",
@@ -517,7 +597,7 @@ def test_logs_errors_returns_recent_errors_with_traceback(
 
 
 def test_logs_written_by_handler_are_returned_by_endpoint(
-    client: TestClient, db_handler: DatabaseLogHandler
+    logs_client: TestClient, db_handler: DatabaseLogHandler
 ) -> None:
     logger = logging.getLogger("eclipsis.tests.endpoint")
     logger.addHandler(db_handler)
@@ -530,7 +610,7 @@ def test_logs_written_by_handler_are_returned_by_endpoint(
         logger.removeHandler(db_handler)
     db_handler.flush()
 
-    response = client.get("/logs/errors")
+    response = logs_client.get("/logs/errors")
 
     assert response.json()["total"] == 1
     item = response.json()["items"][0]

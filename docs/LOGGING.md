@@ -55,6 +55,7 @@ Variables are read from the environment or `.env` (see `.env.example`):
 | `LOG_TO_DB` | `true`/`false`; overrides the environment default |
 | `LOG_TO_CONSOLE` | `true`/`false`; overrides the environment default |
 | `LOG_FILE` | Log file path; empty disables file logging |
+| `LOGS_API_KEY` | Key required in the `X-API-Key` header by the `/logs` endpoints; empty disables them |
 | `API_LOG_LEVEL`, `API_LOG_TO_CONSOLE` | Same as `LOG_LEVEL` / `LOG_TO_CONSOLE`, for the Compose API container only |
 
 Examples:
@@ -111,13 +112,37 @@ not changed.
 | `GET /logs/errors?days=7&limit=50` | Recent `ERROR`/`CRITICAL` entries with tracebacks |
 
 ```powershell
-Invoke-RestMethod "http://127.0.0.1:8000/logs?level=WARNING&days=1"
-Invoke-RestMethod http://127.0.0.1:8000/logs/summary
-(Invoke-RestMethod http://127.0.0.1:8000/logs/errors).items | Select-Object timestamp, endpoint, message, exception
+$headers = @{ "X-API-Key" = "<LOGS_API_KEY from .env>" }
+Invoke-RestMethod "http://127.0.0.1:8000/logs?level=WARNING&days=1" -Headers $headers
+Invoke-RestMethod http://127.0.0.1:8000/logs/summary -Headers $headers
+(Invoke-RestMethod http://127.0.0.1:8000/logs/errors -Headers $headers).items | Select-Object timestamp, endpoint, message, exception
 ```
 
-The API has no authentication; like all other endpoints the log endpoints
-are only published on `127.0.0.1` by Compose.
+#### API key
+
+Logs may contain tracebacks and internal details, so the `/logs` endpoints
+require the `X-API-Key` header to match `LOGS_API_KEY` (compared in constant
+time). Other endpoints are not affected.
+
+| Situation | Response |
+|---|---|
+| `LOGS_API_KEY` not set or empty | `503` – log endpoints disabled |
+| Header missing or wrong | `401` (the attempt is logged as `WARNING`, `user_action=logs.auth`, without the key) |
+| Header correct | `200` |
+
+Set the key in `.env` (used both by a local `uvicorn` and by Compose) and
+restart the API (`docker compose up -d` recreates the container):
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"   # paste as LOGS_API_KEY=... in .env
+```
+
+In Swagger UI (`/docs`) click **Authorize** and paste the key.
+
+The key is sent in plain text over HTTP. Inside a trusted home network this
+is acceptable; if the API is ever exposed beyond it, put it behind HTTPS
+(reverse proxy) and/or a VPN. Compose publishes the API only on
+`127.0.0.1` by default.
 
 ### SQL
 
