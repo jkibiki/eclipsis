@@ -142,6 +142,7 @@ class DatabaseLogHandler(logging.Handler):
         self._batch_size = batch_size
         self._exception_formatter = RedactingFormatter()
         self.dropped = 0
+        self._reported_dropped = 0
         self.addFilter(SensitiveDataFilter())
         self._worker = threading.Thread(
             target=self._run, name="eclipsis-db-log-writer", daemon=True
@@ -208,8 +209,19 @@ class DatabaseLogHandler(logging.Handler):
                     file=sys.stderr,
                 )
             finally:
+                self._report_dropped()
                 for _ in range(processed):
                     self._queue.task_done()
+
+    def _report_dropped(self) -> None:
+        dropped = self.dropped
+        if dropped != self._reported_dropped:
+            print(
+                f"eclipsis: log queue full, dropped "
+                f"{dropped - self._reported_dropped} log entries",
+                file=sys.stderr,
+            )
+            self._reported_dropped = dropped
 
     def _write(self, batch: list[dict[str, Any]]) -> None:
         # Imported lazily so that importing this module does not create
@@ -356,6 +368,13 @@ class RequestContextMiddleware:
 
         try:
             await self.app(scope, receive, send_with_status)
+            if status_code >= 500:
+                request_logger.error(
+                    "Server error response while processing %s: status=%s",
+                    endpoint,
+                    status_code,
+                    extra={"user_action": "request.error"},
+                )
         except Exception:
             request_logger.exception(
                 "Unhandled error while processing %s",

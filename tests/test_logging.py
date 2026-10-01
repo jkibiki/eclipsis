@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from logging_config import (
     APP_LOGGER_NAME,
     DatabaseLogHandler,
+    RequestContextMiddleware,
     SensitiveDataFilter,
     configure_logging,
     current_endpoint,
@@ -235,7 +236,9 @@ def test_database_handler_does_not_raise_when_database_fails(
     assert "failed to write 1 log entries" in capsys.readouterr().err
 
 
-def test_database_handler_does_not_block_and_drops_when_full() -> None:
+def test_database_handler_does_not_block_and_drops_when_full(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     release = threading.Event()
 
     class BlockingSession:
@@ -263,6 +266,8 @@ def test_database_handler_does_not_block_and_drops_when_full() -> None:
         release.set()
         handler.flush()
         handler.close()
+
+    assert "log queue full, dropped" in capsys.readouterr().err
 
 
 # ============================================================================
@@ -391,6 +396,21 @@ def test_unhandled_errors_are_logged_with_traceback(
     formatted = logging.getLogger(APP_LOGGER_NAME).handlers[0].format(errors[0])
     assert f"RuntimeError: database unavailable {PASSWORD_KEY}=***" in formatted
     assert SECRET not in formatted
+
+
+def test_server_error_responses_are_logged(collected: CollectingHandler) -> None:
+    async def unavailable(scope: dict, receive: object, send: object) -> None:
+        await send({"type": "http.response.start", "status": 503, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    test_client = TestClient(RequestContextMiddleware(unavailable))
+    assert test_client.get("/anything?token=abc").status_code == 503
+
+    errors = [record for record in collected.records if record.levelno == logging.ERROR]
+    assert [record.getMessage() for record in errors] == [
+        "Server error response while processing GET /anything: status=503"
+    ]
+    assert errors[0].endpoint == "GET /anything"
 
 
 # ============================================================================

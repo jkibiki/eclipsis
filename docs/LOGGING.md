@@ -13,7 +13,7 @@ under the `eclipsis` namespace (`eclipsis.routes.portfolio`,
 | `DEBUG` | Endpoint entry/exit with symbol/ID context, request duration | `Creating portfolio holding: symbol=VWCE` |
 | `INFO` | User actions that change data (create, update, delete) with resource IDs | `Portfolio holding created: id=1 symbol=VWCE` |
 | `WARNING` | Rejected business operations (duplicates, overselling, history exists) | `Transaction rejected, cannot sell more than held: ...` |
-| `ERROR` | Unhandled exceptions, with the full traceback | `Unhandled error while processing GET /portfolio` |
+| `ERROR` | Unhandled exceptions (with the full traceback) and other 5xx responses | `Unhandled error while processing GET /portfolio` |
 
 Each record also carries:
 
@@ -77,7 +77,8 @@ API_LOG_TO_CONSOLE=true
 `DatabaseLogHandler` never blocks a request: `emit` only puts the formatted
 record on an in-memory queue and a background thread inserts entries in
 batches using its own database session. If the queue is full (10 000
-entries) new records are dropped instead of slowing the API down. If the
+entries) new records are dropped instead of slowing the API down; the
+number of dropped entries is printed to stderr. If the
 database is unavailable the error is printed to stderr and the API keeps
 working; the file handler still receives the records.
 

@@ -34,7 +34,10 @@ def _get_instrument(db: Session, symbol: str) -> Instrument:
 
 
 def _ensure_isin_available(
-    db: Session, isin: str | None, instrument_id: int | None = None
+    db: Session,
+    isin: str | None,
+    user_action: str,
+    instrument_id: int | None = None,
 ) -> None:
     if isin is None:
         return
@@ -43,7 +46,9 @@ def _ensure_isin_available(
         query = query.where(Instrument.id != instrument_id)
     if db.scalar(query) is not None:
         logger.warning(
-            "Instrument rejected, ISIN already exists: isin=%s", isin
+            "Instrument rejected, ISIN already exists: isin=%s",
+            isin,
+            extra={"user_action": user_action},
         )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_DETAIL
@@ -102,7 +107,7 @@ def create_instrument(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_DETAIL
         )
-    _ensure_isin_available(db, payload.isin)
+    _ensure_isin_available(db, payload.isin, "instrument.create")
 
     data = payload.model_dump()
     data["asset_type"] = payload.asset_type.value
@@ -129,7 +134,9 @@ def update_instrument(
     instrument = _get_instrument(db, symbol)
     changes = payload.model_dump(exclude_unset=True)
     if "isin" in changes:
-        _ensure_isin_available(db, changes["isin"], instrument.id)
+        _ensure_isin_available(
+            db, changes["isin"], "instrument.update", instrument.id
+        )
     if "asset_type" in changes:
         changes["asset_type"] = changes["asset_type"].value
     for field, value in changes.items():
