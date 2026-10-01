@@ -15,6 +15,7 @@ from schemas import (
 router = APIRouter(prefix="/instruments", tags=["instruments"])
 
 DUPLICATE_DETAIL = "Instrument symbol or ISIN already exists"
+PRICE_HISTORY_DETAIL = "Instrument cannot be deleted while price history exists"
 
 
 def _get_instrument(db: Session, symbol: str) -> Instrument:
@@ -122,7 +123,7 @@ def delete_instrument(symbol: str, db: Session = Depends(get_db)) -> Response:
     if price_count:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Instrument cannot be deleted while price history exists",
+            detail=PRICE_HISTORY_DETAIL,
         )
 
     db.delete(instrument)
@@ -132,6 +133,6 @@ def delete_instrument(symbol: str, db: Session = Depends(get_db)) -> Response:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Instrument cannot be deleted while price history exists",
+            detail=PRICE_HISTORY_DETAIL,
         ) from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -32,6 +32,8 @@ def _get_transaction(db: Session, transaction_id: int) -> Transaction:
     return transaction
 
 
+# Early errors raise without explicit rollback: get_db closes the session,
+# which rolls back and releases the row lock.
 def _unprocessable(detail: str) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail
@@ -105,7 +107,6 @@ def create_transaction(
         holding.quantity = new_quantity
     elif payload.transaction_type is TransactionType.SELL:
         if payload.quantity > current_quantity:
-            db.rollback()
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Cannot sell more than the current holding quantity",
