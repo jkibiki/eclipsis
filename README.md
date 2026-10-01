@@ -1,5 +1,7 @@
 # eclipsis
 
+[![tests](https://github.com/jakubskibicki/eclipsis/actions/workflows/tests.yml/badge.svg)](https://github.com/jakubskibicki/eclipsis/actions/workflows/tests.yml)
+
 FastAPI + SQLAlchemy + PostgreSQL backend for tracking a personal investment
 portfolio.
 
@@ -9,6 +11,7 @@ portfolio.
 | `GET/POST /portfolio`, `GET/PUT/DELETE /portfolio/{symbol}` | Portfolio holdings |
 | `GET/POST /instruments`, `GET/PATCH/DELETE /instruments/{symbol}` | Instrument catalogue (`?asset_type=ETF` filter) |
 | `GET/POST /transactions`, `GET/PATCH /transactions/{id}` | Transaction ledger (`?symbol=VWCE&transaction_type=BUY` filters) |
+| `GET /logs`, `GET /logs/summary`, `GET /logs/errors` | Application logs stored in PostgreSQL (`?level=ERROR&days=7`); require the `X-API-Key` header (`LOGS_API_KEY`), see [docs/LOGGING.md](docs/LOGGING.md) |
 
 Interactive documentation (Swagger UI): `http://127.0.0.1:8000/docs`.
 
@@ -48,7 +51,9 @@ Interactive documentation (Swagger UI): `http://127.0.0.1:8000/docs`.
   manual `PUT /portfolio/{symbol}` edits are not recorded as transactions;
   fees/taxes are not modelled; tables are created with
   `Base.metadata.create_all` (no migrations yet), which does not alter
-  existing tables.
+  existing tables. New tables (e.g. `logs`) are added to an existing
+  database by running `python models.py` (the API container does this on
+  start).
 
 ## Configuration (.env)
 
@@ -65,6 +70,9 @@ Copy-Item .env.example .env
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Docker Compose | `eclipsis`, `eclipsis`, a long random password (letters/digits) |
 | `POSTGRES_HOST_PORT` | Compose host port for PostgreSQL | `5433` (default) |
 | `API_HOST_PORT` | Compose host port for the API | `8000` (default) |
+| `ENVIRONMENT`, `LOG_LEVEL`, `LOG_TO_DB`, `LOG_TO_CONSOLE`, `LOG_FILE` | Logging (see [docs/LOGGING.md](docs/LOGGING.md)) | `development` (default): console, DEBUG |
+| `LOGS_API_KEY` | API key for `GET /logs*` (`X-API-Key` header); empty disables those endpoints | output of `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
+| `API_LOG_LEVEL`, `API_LOG_TO_CONSOLE` | Logging of the Compose API container (always `production`) | `INFO`, `false` |
 
 **Which database URL?**
 
@@ -105,6 +113,7 @@ the database from `DATABASE_URL`, and PostgreSQL does not need to be running:
 ```powershell
 python -m pytest
 python -m pytest -v tests\test_transactions.py   # single file
+python -m pytest --cov=main --cov=models --cov=schemas --cov=logging_config --cov=routes --cov-report=term-missing
 ```
 
 Optionally run the same tests against a **dedicated** PostgreSQL test
@@ -117,6 +126,22 @@ $env:TEST_DATABASE_URL = "postgresql+psycopg://postgres:<password>@localhost:543
 python -m pytest
 Remove-Item Env:TEST_DATABASE_URL
 ```
+
+**GitHub Actions** (`.github/workflows/tests.yml`) runs the tests on every
+push to any branch and on pull requests, on Python 3.11 and 3.12, against a
+PostgreSQL service container, with a coverage report. Results appear as
+checks on the commit/PR; details, the coverage summary and the
+`coverage.xml`/`junit.xml` artifacts are under the **Actions** tab. Run the
+tests locally before pushing.
+
+## Logging
+
+Development (default): logs to the console at DEBUG. Production
+(`ENVIRONMENT=production`, used by Docker Compose): INFO and above go to the
+PostgreSQL `logs` table and to the rotating file `logs/eclipsis.log`.
+User actions (create/update/delete) are logged with resource IDs, errors
+with full tracebacks; secrets are redacted. See
+[docs/LOGGING.md](docs/LOGGING.md).
 
 ## Docker Compose (API + PostgreSQL)
 

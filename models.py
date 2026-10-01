@@ -119,6 +119,20 @@ class Report(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class Log(Base):
+    """Wpisy logów aplikacji (zapisywane przez logging_config.DatabaseLogHandler)"""
+    __tablename__ = "logs"
+
+    id = Column(Integer, primary_key=True)
+    level = Column(String(20), index=True, nullable=False)  # DEBUG, INFO, WARNING, ERROR, CRITICAL
+    logger_name = Column(String(100), nullable=False)
+    message = Column(Text, nullable=False)
+    exception = Column(Text, nullable=True)  # Sformatowany traceback
+    user_action = Column(String(255), nullable=True)  # np. portfolio.create
+    endpoint = Column(String(255), nullable=True)  # np. POST /portfolio
+    timestamp = Column(DateTime, default=datetime.utcnow, index=True, nullable=False)
+
+
 # ============================================================================
 # Inicjalizacja bazy
 # ============================================================================

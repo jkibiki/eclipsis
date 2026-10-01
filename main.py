@@ -1,11 +1,15 @@
 from fastapi import FastAPI
 from sqlalchemy import text
 
+from logging_config import RequestContextMiddleware, configure_logging
 from models import engine
 from routes.instruments import router as instruments_router
+from routes.logs import router as logs_router
 from routes.portfolio import router as portfolio_router
 from routes.transactions import router as transactions_router
 
+
+configure_logging()
 
 app = FastAPI(
     title="Eclipsis API",
@@ -14,6 +18,8 @@ app = FastAPI(
 app.include_router(portfolio_router)
 app.include_router(instruments_router)
 app.include_router(transactions_router)
+app.include_router(logs_router)
+app.add_middleware(RequestContextMiddleware)
 
 
 @app.get("/health")

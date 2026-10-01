@@ -8,8 +8,15 @@ from sqlalchemy import create_engine, event, make_url
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from main import app
-from models import Base, get_db
+# Tests always use development logging (console only), even if the local
+# .env enables production logging; nothing is written to the real database
+# or to logs/eclipsis.log. Must be set before main is imported.
+os.environ["ENVIRONMENT"] = "development"
+os.environ["LOG_TO_DB"] = "false"
+os.environ["LOG_FILE"] = ""
+
+from main import app  # noqa: E402
+from models import Base, get_db  # noqa: E402
 
 
 # Tests default to an isolated in-memory SQLite database. Set
@@ -50,6 +57,11 @@ def reset_database() -> Generator[None, None, None]:
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     yield
+
+
+@pytest.fixture
+def session_factory() -> sessionmaker[Session]:
+    return TestingSessionLocal
 
 
 @pytest.fixture

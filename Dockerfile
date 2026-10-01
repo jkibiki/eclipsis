@@ -12,7 +12,9 @@ RUN python -m pip install -r requirements.txt
 
 COPY . .
 
-RUN useradd --create-home --uid 10001 eclipsis
+RUN useradd --create-home --uid 10001 eclipsis \
+    && mkdir -p /app/logs \
+    && chown eclipsis:eclipsis /app/logs
 USER eclipsis
 
 EXPOSE 8000
