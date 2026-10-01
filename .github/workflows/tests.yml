@@ -1,0 +1,114 @@
+name: tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        # Throwaway credentials for the CI-only service container.
+        env:
+          POSTGRES_USER: eclipsis
+          POSTGRES_PASSWORD: eclipsis_ci
+          POSTGRES_DB: eclipsis_test
+        ports:
+          - 5432:5432
+        # The job only starts once the database reports healthy.
+        options: >-
+          --health-cmd "pg_isready -U eclipsis -d eclipsis_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: eclipsis
+      PGPASSWORD: eclipsis_ci
+      PGDATABASE: eclipsis_test
+      # Tests use console logging only; nothing is written to log files.
+      ENVIRONMENT: development
+      LOG_TO_DB: "false"
+      LOG_FILE: ""
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Point the tests at the PostgreSQL service container
+        run: |
+          url="postgresql+psycopg://${PGUSER}:${PGPASSWORD}@${PGHOST}:${PGPORT}/${PGDATABASE}"
+          echo "DATABASE_URL=${url}" >> "$GITHUB_ENV"
+          echo "TEST_DATABASE_URL=${url}" >> "$GITHUB_ENV"
+
+      - name: Wait for PostgreSQL
+        run: |
+          for attempt in $(seq 1 30); do
+            pg_isready && exit 0
+            sleep 2
+          done
+          echo "PostgreSQL did not become ready" >&2
+          exit 1
+
+      - name: Check database connection
+        run: python scripts/test_database.py
+
+      - name: Run pytest with coverage
+        run: >-
+          python -m pytest -v
+          --cov=main --cov=models --cov=schemas --cov=logging_config --cov=routes
+          --cov-report=term-missing
+          --cov-report=xml
+          --junitxml=junit.xml
+
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "## Coverage (Python ${{ matrix.python-version }})"
+            python -m coverage report --format=markdown
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage and test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-python-${{ matrix.python-version }}
+          path: |
+            coverage.xml
+            junit.xml
+          if-no-files-found: warn
+          retention-days: 14

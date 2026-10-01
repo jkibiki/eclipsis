@@ -30,11 +30,18 @@ services:
     environment:
       # Inside the Compose network the database host is the service name "db" and port 5432.
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-eclipsis}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}@db:5432/${POSTGRES_DB:-eclipsis}
+      # Production logging: INFO+ to the "logs" table and logs/eclipsis.log (see docs/LOGGING.md).
+      # API_LOG_* are separate from the LOG_* variables used by a local uvicorn.
+      ENVIRONMENT: production
+      LOG_LEVEL: ${API_LOG_LEVEL:-INFO}
+      LOG_TO_CONSOLE: ${API_LOG_TO_CONSOLE:-false}
     depends_on:
       db:
         condition: service_healthy
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
+    volumes:
+      - api_logs:/app/logs
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/db-check', timeout=3)"]
       interval: 10s
@@ -44,3 +51,4 @@ services:
 
 volumes:
   postgres_data:
+  api_logs:

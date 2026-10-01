@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from logging_config import get_logger
 from models import Portfolio, Transaction, get_db
 from schemas import (
     TransactionCreate,
@@ -15,6 +16,7 @@ from schemas import (
 )
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
+logger = get_logger("routes.transactions")
 
 CENT = Decimal("0.01")
 # Upper bounds derived from the Numeric column definitions in models.py.
@@ -25,6 +27,7 @@ MAX_QUANTITY = Decimal("10") ** 9  # Numeric(15, 6)
 def _get_transaction(db: Session, transaction_id: int) -> Transaction:
     transaction = db.get(Transaction, transaction_id)
     if transaction is None:
+        logger.debug("Transaction not found: id=%s", transaction_id)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Transaction not found",
@@ -35,6 +38,11 @@ def _get_transaction(db: Session, transaction_id: int) -> Transaction:
 # Early errors raise without explicit rollback: get_db closes the session,
 # which rolls back and releases the row lock.
 def _unprocessable(detail: str) -> HTTPException:
+    logger.warning(
+        "Transaction rejected: %s",
+        detail,
+        extra={"user_action": "transaction.create"},
+    )
     return HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail
     )
@@ -46,12 +54,18 @@ def list_transactions(
     transaction_type: TransactionType | None = None,
     db: Session = Depends(get_db),
 ) -> TransactionListResponse:
+    logger.debug(
+        "Listing transactions: symbol=%s transaction_type=%s",
+        symbol,
+        transaction_type,
+    )
     query = select(Transaction).order_by(Transaction.date, Transaction.id)
     if symbol is not None:
         query = query.where(Transaction.symbol == symbol.strip().upper())
     if transaction_type is not None:
         query = query.where(Transaction.transaction_type == transaction_type.value)
     items = list(db.scalars(query))
+    logger.debug("Listed transactions: count=%d", len(items))
     return TransactionListResponse(total=len(items), items=items)
 
 
@@ -59,6 +73,7 @@ def list_transactions(
 def get_transaction(
     transaction_id: int, db: Session = Depends(get_db)
 ) -> Transaction:
+    logger.debug("Fetching transaction: id=%s", transaction_id)
     return _get_transaction(db, transaction_id)
 
 
@@ -70,6 +85,11 @@ def get_transaction(
 def create_transaction(
     payload: TransactionCreate, db: Session = Depends(get_db)
 ) -> Transaction:
+    logger.debug(
+        "Creating transaction: symbol=%s type=%s",
+        payload.symbol,
+        payload.transaction_type.value,
+    )
     # Lock the holding row so concurrent BUY/SELL requests cannot oversell
     # or compute the average price from stale data (no-op on SQLite).
     holding = db.scalar(
@@ -78,6 +98,11 @@ def create_transaction(
         .with_for_update()
     )
     if holding is None:
+        logger.warning(
+            "Transaction rejected, portfolio holding not found: symbol=%s",
+            payload.symbol,
+            extra={"user_action": "transaction.create"},
+        )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Portfolio holding not found",
@@ -107,6 +132,14 @@ def create_transaction(
         holding.quantity = new_quantity
     elif payload.transaction_type is TransactionType.SELL:
         if payload.quantity > current_quantity:
+            logger.warning(
+                "Transaction rejected, cannot sell more than held: "
+                "symbol=%s requested=%s held=%s",
+                holding.symbol,
+                payload.quantity,
+                current_quantity,
+                extra={"user_action": "transaction.create"},
+            )
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Cannot sell more than the current holding quantity",
@@ -130,6 +163,17 @@ def create_transaction(
     # Holding update and ledger entry are committed atomically.
     db.commit()
     db.refresh(transaction)
+    logger.info(
+        "Transaction created: id=%s symbol=%s type=%s quantity=%s price=%s "
+        "portfolio_id=%s",
+        transaction.id,
+        transaction.symbol,
+        transaction.transaction_type,
+        transaction.quantity,
+        transaction.price,
+        transaction.portfolio_id,
+        extra={"user_action": "transaction.create"},
+    )
     return transaction
 
 
@@ -139,8 +183,14 @@ def update_transaction(
     payload: TransactionUpdate,
     db: Session = Depends(get_db),
 ) -> Transaction:
+    logger.debug("Updating transaction: id=%s", transaction_id)
     transaction = _get_transaction(db, transaction_id)
     transaction.notes = payload.notes
     db.commit()
     db.refresh(transaction)
+    logger.info(
+        "Transaction updated: id=%s fields=notes",
+        transaction.id,
+        extra={"user_action": "transaction.update"},
+    )
     return transaction

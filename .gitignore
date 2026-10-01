@@ -6,3 +6,10 @@ __pycache__/
 .pytest_cache/
 # Database backups may contain private data
 *.sql
+# Application logs and coverage reports
+logs/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+junit.xml

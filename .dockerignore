@@ -10,3 +10,8 @@ __pycache__/
 tests/
 docs/
 *.sql
+logs/
+.coverage
+coverage.xml
+htmlcov/
+.github/

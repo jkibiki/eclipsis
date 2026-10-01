@@ -203,3 +203,35 @@ class TransactionResponse(BaseModel):
 class TransactionListResponse(BaseModel):
     total: int
     items: list[TransactionResponse]
+
+
+class LogLevel(str, Enum):
+    DEBUG = "DEBUG"
+    INFO = "INFO"
+    WARNING = "WARNING"
+    ERROR = "ERROR"
+    CRITICAL = "CRITICAL"
+
+
+class LogResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    level: str
+    logger_name: str
+    message: str
+    exception: str | None
+    user_action: str | None
+    endpoint: str | None
+    timestamp: datetime
+
+
+class LogListResponse(BaseModel):
+    total: int
+    items: list[LogResponse]
+
+
+class LogSummaryResponse(BaseModel):
+    since: datetime
+    total: int
+    counts: dict[str, int]
