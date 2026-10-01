@@ -28,7 +28,7 @@ TELEGRAM_MODE=polling
 POSTGRES_DB=eclipsis
 POSTGRES_USER=eclipsis
 POSTGRES_PASSWORD=ustaw_silne_losowe_haslo
-DATABASE_URL=******db:5432/eclipsis
+DATABASE_URL=postgresql://db:5432/eclipsis
 BASE_CURRENCY=PLN
 TIMEZONE=Europe/Warsaw
 LLM_PROVIDER=
@@ -112,4 +112,3 @@ Plik kopii może zawierać dane prywatne — przechowuj go bezpiecznie. Regularn
 | Baza nie startuje | Zmienne środowiskowe, wolumen, wolne miejsce, logi PostgreSQL |
 | Przyciski nie działają | Termin ważności, właściciel akcji, obsługa callbacków i idempotencja |
 | Czas/alerty są przesunięte | `TIMEZONE` i konfiguracja strefy; zapis w bazie pozostaje UTC |
-

@@ -129,4 +129,3 @@ Scheduler → zadanie collect → Data Collector → adapter źródła
 - Zacznij od prostego procesu aplikacji i tabeli zadań; kolejkę zewnętrzną dodawaj dopiero przy rzeczywistej potrzebie.
 - PostgreSQL może zapewnić trwały cache MVP. Redis nie jest wymagany na starcie.
 - System dostarcza informacje i narzędzia ewidencyjne, nie rekomendacje ani automatyczne zlecenia brokerskie.
-

@@ -85,4 +85,3 @@ Cena nieaktualna      → pokaż timestamp; nie twierdź, że jest bieżąca
 Powtórzony callback   → pokaż poprzedni wynik, nie wykonuj drugi raz
 Nieautoryzowany user  → odmowa bez ujawniania informacji portfelowych
 ```
-

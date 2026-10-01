@@ -60,4 +60,3 @@
 ## Kryteria między fazami
 
 Nie przechodź dalej, dopóki poprzedni etap nie ma testów krytycznych ścieżek, walidacji idempotencji potwierdzeń, odtwarzalnych kopii, obsługi nieaktualnych danych oraz dokumentacji konfiguracji. Kolejne funkcje powinny mieć możliwość wyłączenia bez utraty podstawowego dostępu do portfela.
-

@@ -112,4 +112,3 @@ Telegram Interface → Conversation Service → LLM Service (intencja)
 - Wymiana stanu w PostgreSQL jest transakcyjna; operacja potwierdzenia jest idempotentna.
 - Błędy zewnętrzne mają jawny status i nie są przedstawiane jako poprawne dane.
 - Zaczynamy od modularnego monolitu. Mikroserwisy i osobna kolejka nie są wymagane dla instalacji jednego użytkownika.
-

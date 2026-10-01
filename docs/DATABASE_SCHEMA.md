@@ -89,4 +89,3 @@ CREATE INDEX market_quotes_latest
 - Historia rozmów może mieć krótszą retencję; raporty i wyceny powinny mieć odrębne zasady.
 - Kopie zapasowe PostgreSQL przechowuj poza Raspberry Pi, szyfruj i okresowo testuj odtworzenie.
 - Nie przechowuj tokenów bota, kluczy API ani surowych danych uwierzytelniających w tabelach aplikacyjnych.
-

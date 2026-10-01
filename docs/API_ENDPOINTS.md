@@ -83,4 +83,3 @@ Planowane kody: `VALIDATION_ERROR` (422), `UNAUTHENTICATED` (401), `FORBIDDEN` (
 - Healthcheck nie może zawierać tokenów, connection stringów ani pełnych szczegółów infrastruktury.
 - Nie loguj nagłówków autoryzacyjnych ani całej treści prywatnych rozmów.
 - FastAPI powinno generować OpenAPI; kontrakt wdrożeniowy należy testować razem z handlerami i warstwą domenową.
-
