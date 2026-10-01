@@ -3,3 +3,6 @@
 .env
 __pycache__/
 *.pyc
+.pytest_cache/
+# Database backups may contain private data
+*.sql

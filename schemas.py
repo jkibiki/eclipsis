@@ -1,28 +1,42 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
+from enum import Enum
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+CURRENCY_PATTERN = r"^[A-Z]{3}$"
+ISIN_PATTERN = r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$"
+
+Currency = Annotated[str, Field(min_length=3, max_length=3, pattern=CURRENCY_PATTERN)]
+Quantity = Annotated[Decimal, Field(gt=0, max_digits=15, decimal_places=6)]
+Price = Annotated[Decimal, Field(ge=0, max_digits=15, decimal_places=2)]
+
+
+def _normalize_code(value: object) -> object:
+    if isinstance(value, str):
+        return value.strip().upper()
+    return value
 
 
 class PortfolioCreate(BaseModel):
     symbol: str = Field(min_length=1, max_length=20)
     name: str | None = Field(default=None, max_length=255)
-    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=6)
-    avg_purchase_price: Decimal = Field(ge=0, max_digits=15, decimal_places=2)
-    currency: str = Field(default="PLN", min_length=3, max_length=3)
+    quantity: Quantity
+    avg_purchase_price: Price
+    currency: Currency = "PLN"
     notes: str | None = None
 
     @field_validator("symbol", "currency", mode="before")
     @classmethod
     def normalize_code(cls, value: object) -> object:
-        if isinstance(value, str):
-            return value.strip().upper()
-        return value
+        return _normalize_code(value)
 
 
 class PortfolioUpdate(BaseModel):
-    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=6)
-    avg_purchase_price: Decimal = Field(ge=0, max_digits=15, decimal_places=2)
+    quantity: Quantity
+    avg_purchase_price: Price
     notes: str | None = None
 
 
@@ -44,3 +58,148 @@ class PortfolioResponse(BaseModel):
 class PortfolioListResponse(BaseModel):
     total: int
     items: list[PortfolioResponse]
+
+
+class AssetType(str, Enum):
+    ETF = "ETF"
+    STOCK = "STOCK"
+    BOND = "BOND"
+    FUND = "FUND"
+    CRYPTO = "CRYPTO"
+    COMMODITY = "COMMODITY"
+    CASH = "CASH"
+    OTHER = "OTHER"
+
+
+class InstrumentCreate(BaseModel):
+    symbol: str = Field(min_length=1, max_length=20)
+    name: str = Field(min_length=1, max_length=255)
+    isin: str | None = Field(default=None, pattern=ISIN_PATTERN)
+    asset_type: AssetType
+    currency: Currency = "PLN"
+    data_source: str | None = Field(default=None, max_length=50)
+    notes: str | None = None
+
+    @field_validator("symbol", "isin", "asset_type", "currency", mode="before")
+    @classmethod
+    def normalize_code(cls, value: object) -> object:
+        return _normalize_code(value)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
+class InstrumentUpdate(BaseModel):
+    """Partial update; the symbol is immutable because prices reference it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    isin: str | None = Field(default=None, pattern=ISIN_PATTERN)
+    asset_type: AssetType | None = None
+    currency: Currency | None = None
+    data_source: str | None = Field(default=None, max_length=50)
+    notes: str | None = None
+
+    @field_validator("isin", "asset_type", "currency", mode="before")
+    @classmethod
+    def normalize_code(cls, value: object) -> object:
+        return _normalize_code(value)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("name", "asset_type", "currency")
+    @classmethod
+    def reject_null(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("field cannot be null")
+        return value
+
+
+class InstrumentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    symbol: str
+    name: str
+    isin: str | None
+    asset_type: str
+    currency: str | None
+    data_source: str | None
+    notes: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class InstrumentListResponse(BaseModel):
+    total: int
+    items: list[InstrumentResponse]
+
+
+class TransactionType(str, Enum):
+    BUY = "BUY"
+    SELL = "SELL"
+    DIVIDEND = "DIVIDEND"
+
+
+class TransactionCreate(BaseModel):
+    """BUY/SELL: quantity = units, price = unit price.
+    DIVIDEND: quantity = units held, price = dividend per unit."""
+
+    symbol: str = Field(min_length=1, max_length=20)
+    transaction_type: TransactionType
+    quantity: Quantity
+    price: Price
+    currency: Currency | None = None
+    date: datetime | None = None
+    notes: str | None = None
+
+    @field_validator("symbol", "transaction_type", "currency", mode="before")
+    @classmethod
+    def normalize_code(cls, value: object) -> object:
+        return _normalize_code(value)
+
+    @field_validator("date")
+    @classmethod
+    def normalize_date(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is not None:
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        if value > datetime.now(timezone.utc).replace(tzinfo=None):
+            raise ValueError("transaction date cannot be in the future")
+        return value
+
+
+class TransactionUpdate(BaseModel):
+    """Only non-financial metadata may change; the ledger is append-only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    notes: str | None
+
+
+class TransactionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    portfolio_id: int
+    symbol: str
+    transaction_type: TransactionType
+    quantity: Decimal
+    price: Decimal
+    total: Decimal
+    currency: str | None
+    date: datetime
+    notes: str | None
+    created_at: datetime
+
+
+class TransactionListResponse(BaseModel):
+    total: int
+    items: list[TransactionResponse]
