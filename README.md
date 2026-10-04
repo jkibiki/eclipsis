@@ -249,6 +249,8 @@ Invoke-RestMethod http://127.0.0.1:8000/portfolio/VWCE    # quantity 15, avg pri
 Invoke-RestMethod "http://127.0.0.1:8000/transactions?symbol=VWCE"
 ```
 
+Test add change
+
 Stop:
 
 ```powershell
