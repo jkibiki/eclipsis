@@ -195,6 +195,11 @@ docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt
 
 ### Raspberry Pi / Linux: apply the LAN binding update
 
+For automatic builds and deployment on every push to `main`, see
+[Self-hosted runner on Raspberry Pi](docs/SELF_HOSTED_RUNNER.md). The guide
+covers ARM64 runner registration, systemd auto-start, unattended Git access,
+health checks, deployment logs, and security requirements.
+
 After these changes are merged into `main`, run from the repository directory
 on the Pi, not from `~` (otherwise Compose cannot find `compose.yml`):
 

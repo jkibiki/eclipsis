@@ -11,6 +11,7 @@ tests/
 docs/
 *.sql
 logs/
+deploy.log
 .coverage
 coverage.xml
 htmlcov/
