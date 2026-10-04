@@ -8,6 +8,7 @@ __pycache__/
 *.sql
 # Application logs and coverage reports
 logs/
+deploy.log
 .coverage
 .coverage.*
 coverage.xml
