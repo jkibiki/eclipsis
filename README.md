@@ -69,6 +69,7 @@ Copy-Item .env.example .env
 | `DATABASE_URL` | API/scripts started on Windows | `postgresql+psycopg://postgres:<password>@localhost:5432/eclipsis` |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Docker Compose | `eclipsis`, `eclipsis`, a long random password (letters/digits) |
 | `POSTGRES_HOST_PORT` | Compose host port for PostgreSQL | `5433` (default) |
+| `API_BIND_HOST` | Compose host binding for the API | `0.0.0.0` (default, includes LAN); `127.0.0.1` for localhost only |
 | `API_HOST_PORT` | Compose host port for the API | `8000` (default) |
 | `ENVIRONMENT`, `LOG_LEVEL`, `LOG_TO_DB`, `LOG_TO_CONSOLE`, `LOG_FILE` | Logging (see [docs/LOGGING.md](docs/LOGGING.md)) | `development` (default): console, DEBUG |
 | `LOGS_API_KEY` | API key for `GET /logs*` (`X-API-Key` header); empty disables those endpoints | output of `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
@@ -148,7 +149,16 @@ with full tracebacks; secrets are redacted. See
 `compose.yml` runs the API (built from `Dockerfile`) and `postgres:16-alpine`
 with a persistent named volume (`eclipsis_postgres_data`), healthchecks, and
 API startup only after the database is healthy. The API container creates
-missing tables on start. Both ports are published on `127.0.0.1` only.
+missing tables on start. PostgreSQL is published on `127.0.0.1` only.
+The API is published on all host IPv4 interfaces (`API_BIND_HOST=0.0.0.0`)
+by default, allowing LAN access. Set `API_BIND_HOST=127.0.0.1` in `.env`
+for localhost-only access, then rerun `docker compose up -d --build --wait`.
+
+**Security:** the API is available to clients that can reach the published
+port, including routes that read or modify portfolio data. Use only on a
+trusted LAN and restrict access with appropriate network/firewall rules.
+Do not port-forward this API to the Internet. `LOGS_API_KEY` authenticates
+only `/logs*`; it does **not** authenticate the other API routes.
 
 **Coexistence with `eclipsis-postgres`:** Compose containers are named
 `eclipsis-db-1` and `eclipsis-api-1`, so names never clash. The Compose
@@ -182,6 +192,41 @@ Invoke-RestMethod http://127.0.0.1:8000/db-check
 Start-Process http://127.0.0.1:8000/docs
 docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'
 ```
+
+### Raspberry Pi / Linux: apply the LAN binding update
+
+After these changes are merged into `main`, run from the repository directory
+on the Pi, not from `~` (otherwise Compose cannot find `compose.yml`):
+
+```bash
+cd ~/eclipsis
+git switch main
+git pull --ff-only origin main
+# Keep the existing .env, POSTGRES_* credentials, and data.
+# If API_BIND_HOST is already set to 127.0.0.1, change it to 0.0.0.0 for LAN access.
+docker compose config --quiet
+docker compose up -d --build --wait
+docker compose ps                     # both services should be healthy
+
+# Verify locally on the Pi (adjust 8000 if API_HOST_PORT differs).
+curl --fail http://127.0.0.1:8000/health
+curl --fail http://127.0.0.1:8000/db-check
+curl --fail --output /dev/null http://127.0.0.1:8000/docs
+
+# Verify via the Pi's LAN address, also from the laptop on the same LAN.
+curl --fail http://192.168.0.178:8000/health
+curl --fail http://192.168.0.178:8000/db-check
+curl --fail --output /dev/null http://192.168.0.178:8000/docs
+```
+
+Open `http://192.168.0.178:8000/docs` in the laptop browser. Replace the IP
+if the Pi's address changes. If local checks pass but LAN checks still fail,
+check the Pi's firewall and router client isolation.
+
+No `docker compose down` is needed for this update. **Never use
+`docker compose down -v` for this update**: it deletes the named volumes.
+`up` recreates the API as needed while preserving both the database volume
+(`eclipsis_postgres_data`) and log volume (`eclipsis_api_logs`).
 
 Example requests:
 
