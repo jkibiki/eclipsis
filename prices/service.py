@@ -22,6 +22,7 @@ from prices.providers import (
     RateLimitError,
     TwelveDataProvider,
 )
+from prices.router import PriceProviderRouter
 
 
 logger = get_logger("prices.service")
@@ -80,22 +81,30 @@ def _requests_per_minute() -> int:
         return TWELVE_DATA_FREE_REQUESTS_PER_MINUTE
 
 
-_provider: TwelveDataProvider | None = None
+_provider: PriceProviderRouter | None = None
 _provider_lock = threading.Lock()
 
 
-def get_price_provider() -> TwelveDataProvider | None:
-    """Shared provider (one throttle for API requests and the scheduler);
-    ``None`` when ``TWELVE_DATA_API_KEY`` is not set. FastAPI dependency."""
+def get_price_provider() -> PriceProviderRouter | None:
+    """Shared router and provider throttles for API requests and scheduler."""
     global _provider
     api_key = os.getenv("TWELVE_DATA_API_KEY", "").strip()
-    if not api_key:
-        return None
     with _provider_lock:
         if _provider is None:
-            _provider = TwelveDataProvider(
-                api_key, requests_per_minute=_requests_per_minute()
-            )
+            from prices.providers import StooqProvider, YFinanceProvider
+
+            providers = {}
+            if api_key:
+                providers["twelvedata"] = TwelveDataProvider(
+                    api_key, requests_per_minute=_requests_per_minute()
+                )
+            if os.getenv("YFINANCE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}:
+                providers["yfinance"] = YFinanceProvider()
+            if os.getenv("STOOQ_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}:
+                providers["stooq"] = StooqProvider()
+            if not providers:
+                return None
+            _provider = PriceProviderRouter(providers)
         return _provider
 
 
@@ -132,6 +141,11 @@ def store_quote(db: Session, quote: PriceQuote, currency: str | None) -> PriceHi
     row.price = quote.price
     row.currency = currency
     row.fetched_at = _utcnow()
+    row.trading_date = quote.timestamp.date()
+    row.adjusted = quote.adjusted
+    row.instrument_id = db.scalar(
+        select(Instrument.id).where(Instrument.symbol == quote.symbol)
+    )
     return row
 
 
@@ -192,12 +206,12 @@ _refresh_lock = threading.Lock()
 
 def refresh_prices(
     db: Session,
-    provider: TwelveDataProvider,
+    provider: TwelveDataProvider | PriceProviderRouter,
     base_currency: str | None = None,
     symbols: list[str] | None = None,
 ) -> RefreshSummary:
     """Fetch and store daily prices; a provider error for one symbol does not
-    stop the others. On a rate limit the remaining symbols are skipped.
+    stop the others. The router handles provider cooldowns and fallback.
     Raises ``RefreshInProgressError``, ``ProviderConfigurationError`` and
     database errors (prices committed before the error are kept)."""
     if not _refresh_lock.acquire(blocking=False):
@@ -210,7 +224,7 @@ def refresh_prices(
 
 def _refresh(
     db: Session,
-    provider: TwelveDataProvider,
+    provider: TwelveDataProvider | PriceProviderRouter,
     base_currency: str,
     symbols: list[str] | None,
 ) -> RefreshSummary:
@@ -260,7 +274,10 @@ def _refresh(
         store_quote(db, quote, currency)
         db.commit()
         summary.refreshed.append(
-            PriceQuote(quote.symbol, quote.price, currency, quote.timestamp, quote.source)
+            PriceQuote(
+                quote.symbol, quote.price, currency, quote.timestamp, quote.source,
+                adjusted=quote.adjusted,
+            )
         )
         if currency and currency != base_currency:
             needed_currencies.add(currency)

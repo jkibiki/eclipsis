@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Float, DateTime, Text, ForeignKey, Numeric, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Float, Date, Boolean, DateTime, Text, ForeignKey, Numeric, UniqueConstraint, inspect, text
 from sqlalchemy.orm import declarative_base  # ← zmiana
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy import create_engine
@@ -88,6 +88,13 @@ class PriceHistory(Base):
     timestamp = Column(DateTime, index=True, nullable=False)  # czas notowania (UTC)
     source = Column(String(50), nullable=False)  # np. twelvedata
     fetched_at = Column(DateTime, default=datetime.utcnow, nullable=False)  # czas pobrania (UTC)
+    trading_date = Column(Date, nullable=True)
+    instrument_id = Column(Integer, ForeignKey("instruments.id"), nullable=True)
+    adjusted = Column(Boolean, nullable=True)  # None = source does not specify
+
+    @property
+    def retrieved_at(self):
+        return self.fetched_at
 
     __table_args__ = (
         UniqueConstraint(
@@ -160,7 +167,36 @@ class Log(Base):
 def init_db():
     """Utwórz wszystkie tabele"""
     Base.metadata.create_all(bind=engine)
+    upgrade_price_history(engine)
     print("✅ Tabele utworzone w PostgreSQL")
+
+
+def upgrade_price_history(bind):
+    """Idempotent upgrade for installations created before provider audit fields."""
+    columns = {column["name"] for column in inspect(bind).get_columns("price_history")}
+    additions = {
+        "trading_date": "DATE",
+        "instrument_id": "INTEGER REFERENCES instruments(id)",
+        "adjusted": "BOOLEAN",
+    }
+    with bind.begin() as connection:
+        for name, definition in additions.items():
+            if name not in columns:
+                connection.execute(text(
+                    f"ALTER TABLE price_history ADD COLUMN {name} {definition}"
+                ))
+        connection.execute(text(
+            "UPDATE price_history SET trading_date = CAST(timestamp AS DATE) "
+            "WHERE trading_date IS NULL"
+            if bind.dialect.name == "postgresql" else
+            "UPDATE price_history SET trading_date = date(timestamp) "
+            "WHERE trading_date IS NULL"
+        ))
+        connection.execute(text(
+            "UPDATE price_history SET instrument_id = "
+            "(SELECT id FROM instruments WHERE instruments.symbol = price_history.symbol) "
+            "WHERE instrument_id IS NULL"
+        ))
 
 
 def get_db():

@@ -10,8 +10,8 @@ portfolio.
 | `GET /health`, `GET /db-check` | Liveness and database connectivity |
 | `GET/POST /portfolio`, `GET/PUT/DELETE /portfolio/{symbol}` | Portfolio holdings |
 | `GET/POST /instruments`, `GET/PATCH/DELETE /instruments/{symbol}` | Instrument catalogue (`?asset_type=ETF` filter) |
-| `GET/POST /transactions`, `GET/PATCH /transactions/{id}` | Transaction ledger (`?symbol=VWCE&transaction_type=BUY` filters) |
-| `POST /prices/refresh` | Fetch the latest daily prices from Twelve Data for every portfolio and watchlist symbol, see [Prices](#prices-twelve-data) |
+| `GET/POST /transactions`, `GET/PATCH /transactions/{id}` | Transaction ledger (`?symbol=VWCE.DE&transaction_type=BUY` filters) |
+| `POST /prices/refresh` | Fetch daily prices with provider fallback for portfolio/watchlist symbols, see [Prices](#prices-multi-provider) |
 | `GET /instruments/{symbol}/prices` | Stored price history (newest first, `?limit=100`) with `last_updated` and the latest price in `BASE_CURRENCY` |
 | `GET /logs`, `GET /logs/summary`, `GET /logs/errors` | Application logs stored in PostgreSQL (`?level=ERROR&days=7`); require the `X-API-Key` header (`LOGS_API_KEY`), see [docs/LOGGING.md](docs/LOGGING.md) |
 
@@ -77,7 +77,9 @@ Copy-Item .env.example .env
 | `ENVIRONMENT`, `LOG_LEVEL`, `LOG_TO_DB`, `LOG_TO_CONSOLE`, `LOG_FILE` | Logging (see [docs/LOGGING.md](docs/LOGGING.md)) | `development` (default): console, DEBUG |
 | `LOGS_API_KEY` | API key for `GET /logs*` (`X-API-Key` header); empty disables those endpoints | output of `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
 | `API_LOG_LEVEL`, `API_LOG_TO_CONSOLE` | Logging of the Compose API container (always `production`) | `INFO`, `false` |
-| `TWELVE_DATA_API_KEY` | Twelve Data price provider; empty disables price refresh, symbol validation and the daily job | key from twelvedata.com (see [Prices](#prices-twelve-data)) |
+| `TWELVE_DATA_API_KEY` | Enables Twelve Data for US instruments and forex; never commit the key | key from twelvedata.com |
+| `YFINANCE_ENABLED` | Enables Yahoo Finance, no registration required | `true` |
+| `STOOQ_ENABLED` | Enables Stooq, no registration required | `true` |
 | `TWELVE_DATA_REQUESTS_PER_MINUTE` | Throttle for Twelve Data requests | `8` (default, free plan) |
 | `BASE_CURRENCY` | Currency used to value prices | `PLN` (default) |
 | `PRICE_SCHEDULER_ENABLED` | Daily automatic price refresh at 18:00 UTC | `true` (default) |
@@ -142,10 +144,20 @@ checks on the commit/PR; details, the coverage summary and the
 `coverage.xml`/`junit.xml` artifacts are under the **Actions** tab. Run the
 tests locally before pushing.
 
-## Prices (Twelve Data)
+## Prices (multi-provider)
 
-Daily prices of stocks, ETFs and forex pairs come from
-[Twelve Data](https://twelvedata.com/) (`/quote`, `interval=1day`).
+Daily prices use geography-aware routing, with fallback on provider errors:
+
+| Coverage / canonical symbols | Primary | Fallback | Notes |
+|---|---|---|---|
+| US stocks and ETFs: `AAPL`, `VOO` | Twelve Data | Yahoo Finance (`yfinance`) | Basic-plan access depends on instrument |
+| Forex: `EUR/USD`, `USD/PLN` | Twelve Data | None | Requires a configured key |
+| European ETFs: `VWCE.DE`, `EUNL.DE` | Yahoo Finance | Stooq where available | Twelve Data Basic does not cover VWCE |
+| Polish equities: `PKO.WA` | Stooq | Yahoo Finance | Warsaw listing, quoted in PLN |
+
+This table describes routing, **not a promise of permanent coverage**. Actual
+sample-download results and access blockages are recorded in
+[`docs/live-price-results.json`](docs/live-price-results.json).
 
 **Getting an API key:** create a free account at
 <https://twelvedata.com/> (*Sign up*), then copy the key from the dashboard
@@ -156,43 +168,88 @@ Daily prices of stocks, ETFs and forex pairs come from
 TWELVE_DATA_API_KEY=<your key>
 ```
 
-The free *Basic* plan allows 8 requests per minute and 800 per day and covers
-US stocks/ETFs and forex. Many non-US listings (e.g. `VWCE` on XETRA) need a
-paid plan; Twelve Data then reports the symbol as unavailable.
+The free *Basic* plan allows 8 requests per minute and 800 per day. The app
+throttles per minute; monitor total usage yourself to stay within daily credits.
+Many non-US listings need a paid plan. An API key exposed in chat should be
+rotated; if a key is ever committed, revoke/rotate it immediately and remove
+it from Git history. Keys belong only in environment variables / uncommitted
+`.env`, never source code, request URLs, logs or test artifacts.
+
+**Symbol mapping:** use exchange-qualified tickers consistently in instruments,
+portfolio and watchlist: `VWCE.DE`/`EUNL.DE` for German listings and `PKO.WA`
+for Warsaw (not `PKO`, which is ambiguous and would be routed as US).
+The Stooq adapter maps `PKO.WA` to Stooq's `pko`; `.DE` stays `.de`.
+Use `EUR/USD` for forex. Invalid/control characters and unknown exchange
+mappings are rejected, rather than guessing a different instrument.
 
 **Refresh mechanism:**
 
 - `POST /prices/refresh` fetches the latest daily close for every symbol in
   the portfolio and the watchlist, then the FX rates `CUR/BASE` needed to
-  value them in `BASE_CURRENCY` (e.g. `USD/PLN`). One request per symbol;
-  requests are throttled to `TWELVE_DATA_REQUESTS_PER_MINUTE` (8 by default),
-  so 20 symbols take about 2.5 minutes. The response lists `refreshed` prices
+  value them in `BASE_CURRENCY` (e.g. `USD/PLN`). Requests are throttled per
+  provider, including Twelve Data's `TWELVE_DATA_REQUESTS_PER_MINUTE` (8 by default).
+  The response lists `refreshed` prices
   and `failed` symbols with the reason (unknown symbol, missing price,
-  network error). On a rate limit the remaining symbols are skipped and
-  reported as failed; a second refresh while one is running returns `409`.
-  Without an API key the endpoint returns `503`.
+  network error). Transient failures receive bounded exponential-backoff
+  retries; permission, unsupported-symbol and invalid-response errors move
+  directly to fallback. Rate-limited providers enter a cooldown honoring
+  `Retry-After`; other providers and symbols can continue. All attempts log
+  provider, symbol and a sanitized outcome, not raw bodies or credentials.
+  Provider network calls use a 10-second timeout. A second concurrent refresh
+  returns `409`. With all providers disabled the endpoint returns `503`.
 - A scheduled job (APScheduler, inside the API process) runs the same refresh
   **every day at 18:00 UTC**. Its summary and errors are recorded in the
   `logs` table (`user_action = prices.scheduled_refresh`, `endpoint =
   SCHEDULER daily_price_refresh`), visible via `GET /logs`. Disable it with
-  `PRICE_SCHEDULER_ENABLED=false`.
+  `PRICE_SCHEDULER_ENABLED=false`. Startup checks for missing prices, a missed
+  18:00 UTC run or stale trading dates and queues a catch-up refresh without
+  blocking startup. Disable only the catch-up with
+  `PRICE_STARTUP_REFRESH_ENABLED=false`. Runs coalesce, with a one-hour
+  misfire grace period. Run a single API worker/instance to avoid duplicate
+  schedules; rate limiting and refresh locks are process-local.
 - Prices are stored in the `price_history` table (`symbol`, `price`,
-  `currency`, `timestamp`, `source`, `fetched_at`) as `NUMERIC` and handled as
-  `Decimal`, never `float`; JSON returns them as strings. One row per symbol,
+  `currency`, `timestamp`, `trading_date`, `source`, `fetched_at`,
+  `instrument_id`, `adjusted`) as `NUMERIC` and handled as
+  `Decimal`; Yahoo's library numbers are converted through strings before
+  persistence. JSON returns prices as strings. One row per symbol,
   trading day and source: refreshing again the same day updates the row.
   All times are UTC; daily quotes are stored at 00:00 UTC of the trading
-  date. Run `python models.py` (done on container start) to create the table.
-- `POST /instruments` verifies the symbol in Twelve Data first (`422` if
+  date. `instrument_id` links registered instruments; it is nullable for
+  FX/portfolio symbols without an instrument entry. `adjusted=false` identifies
+  Yahoo's unadjusted close; `null` means the source's adjustment basis is
+  unspecified (Twelve Data quotes / Stooq). Do not mix adjustment bases for
+  performance analysis. Run `python models.py` (done on container start) to
+  create/upgrade the table and backfill existing dates and instrument links.
+- `POST /instruments` verifies the symbol through the router first (`422` if
   unknown, `503` if it cannot be checked, e.g. rate limit or network error).
-  If `currency` is omitted, the currency reported by Twelve Data is used.
-  Verification is skipped without an API key, for `CASH` and for instruments
-  whose `data_source` is not `twelvedata`.
+  If `currency` is omitted, the provider's currency is used. `data_source`
+  does not bypass verification or override geography routing. Verification
+  is skipped for `CASH` or when **all** providers are explicitly disabled
+  (offline instrument management).
 
 **Last updated:** `GET /instruments/{symbol}/prices` returns `last_updated`
-(when the price was last fetched, UTC), the `latest` price with its trading
-date (`timestamp`) and `source`, the `fx_rate` to `BASE_CURRENCY` and
+(when the price was last successfully retrieved, UTC), the `latest` price with
+`trading_date`, `source`, `adjusted`, `instrument_id`, and `retrieved_at`
+(alias of the backward-compatible `fetched_at`), the `fx_rate` to `BASE_CURRENCY` and
 `latest_price_in_base_currency` (rounded half-up to 0.01; `null` when no FX
-rate is stored yet).
+rate is stored yet). **Retrieval time is not market time:** refreshing a
+Friday bar on Sunday updates `last_updated`, not its trading date. The router
+rejects future dates and quotes older than seven calendar days, allowing
+weekends and short market holidays. This is daily-bar freshness, not a
+real-time quote guarantee; markets still open at 18:00 UTC may only have the
+previous completed close. No cached/fabricated price is returned as a successful
+refresh when all providers fail. Historical rows remain readable, with their
+original dates; failed attempts never advance `last_updated`. Stored FX
+conversions are historical too, not a guarantee of a live exchange rate.
+
+**Access and terms:** `yfinance` is unofficial and Yahoo data is intended for
+personal use; review [yfinance's notice](https://github.com/ranaroussi/yfinance)
+and [Yahoo's terms](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html).
+Stooq is not a stock exchange or an unlimited API; review
+[Stooq's terms](https://stooq.pl/t/) before use. Treat these integrations as
+personal/non-commercial research, not permission to redistribute data or use
+it commercially. Neither offers guaranteed permanent access; blocks, schema
+changes, rate limits and unavailable listings are reported as failures.
 
 ```powershell
 Invoke-RestMethod -Method POST http://127.0.0.1:8000/prices/refresh
@@ -301,17 +358,17 @@ No `docker compose down` is needed for this update. **Never use
 Example requests:
 
 ```powershell
-$h = @{ symbol = "VWCE"; quantity = "10"; avg_purchase_price = "100.00"; currency = "EUR" } | ConvertTo-Json
+$h = @{ symbol = "VWCE.DE"; quantity = "10"; avg_purchase_price = "100.00"; currency = "EUR" } | ConvertTo-Json
 Invoke-RestMethod -Method POST -Uri http://127.0.0.1:8000/portfolio -Body $h -ContentType "application/json"
 
-$i = @{ symbol = "VWCE"; name = "Vanguard FTSE All-World"; asset_type = "ETF"; isin = "IE00BK5BQT80"; currency = "EUR" } | ConvertTo-Json
+$i = @{ symbol = "VWCE.DE"; name = "Vanguard FTSE All-World"; asset_type = "ETF"; isin = "IE00BK5BQT80"; currency = "EUR" } | ConvertTo-Json
 Invoke-RestMethod -Method POST -Uri http://127.0.0.1:8000/instruments -Body $i -ContentType "application/json"
 
-$t = @{ symbol = "VWCE"; transaction_type = "BUY"; quantity = "5"; price = "130.00" } | ConvertTo-Json
+$t = @{ symbol = "VWCE.DE"; transaction_type = "BUY"; quantity = "5"; price = "130.00" } | ConvertTo-Json
 Invoke-RestMethod -Method POST -Uri http://127.0.0.1:8000/transactions -Body $t -ContentType "application/json"
 
-Invoke-RestMethod http://127.0.0.1:8000/portfolio/VWCE    # quantity 15, avg price 110.00
-Invoke-RestMethod "http://127.0.0.1:8000/transactions?symbol=VWCE"
+Invoke-RestMethod http://127.0.0.1:8000/portfolio/VWCE.DE    # quantity 15, avg price 110.00
+Invoke-RestMethod "http://127.0.0.1:8000/transactions?symbol=VWCE.DE"
 ```
 
 Test add change
