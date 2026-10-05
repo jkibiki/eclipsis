@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -21,6 +22,7 @@ from prices.service import (
     latest_fx_rate,
 )
 from schemas import (
+    CURRENCY_PATTERN,
     AssetType,
     InstrumentCreate,
     InstrumentListResponse,
@@ -34,6 +36,7 @@ logger = get_logger("routes.instruments")
 
 DUPLICATE_DETAIL = "Instrument symbol or ISIN already exists"
 PRICE_HISTORY_DETAIL = "Instrument cannot be deleted while price history exists"
+CURRENCY_RE = re.compile(CURRENCY_PATTERN)
 
 
 def _get_instrument(db: Session, symbol: str) -> Instrument:
@@ -73,7 +76,7 @@ def _ensure_isin_available(
 
 def _verify_symbol(
     provider: TwelveDataProvider | None, payload: InstrumentCreate
-) -> None:
+) -> str | None:
     """Check that Twelve Data knows the symbol before it is added.
 
     Skipped when no API key is configured, for ``CASH`` instruments and for
@@ -81,9 +84,9 @@ def _verify_symbol(
     currency the instrument takes the currency reported by Twelve Data.
     """
     if provider is None or payload.asset_type == AssetType.CASH:
-        return
+        return None
     if (payload.data_source or TWELVE_DATA_SOURCE).lower() != TWELVE_DATA_SOURCE:
-        return
+        return None
     try:
         quote = provider.get_daily_quote(payload.symbol)
     except SymbolNotFoundError as exc:
@@ -99,7 +102,7 @@ def _verify_symbol(
         ) from None
     except MissingPriceDataError:
         # The symbol exists; a missing price is handled by the refresh.
-        return
+        return None
     except PriceProviderError as exc:
         logger.warning(
             "Instrument not created, symbol could not be verified: symbol=%s (%s)",
@@ -111,9 +114,11 @@ def _verify_symbol(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Symbol could not be verified in Twelve Data; try again later",
         ) from None
-    if quote.currency and "currency" not in payload.model_fields_set:
-        payload.currency = quote.currency
-    elif quote.currency and quote.currency != payload.currency:
+    if quote.currency is None or not CURRENCY_RE.match(quote.currency):
+        return None
+    if "currency" not in payload.model_fields_set:
+        return quote.currency
+    if quote.currency != payload.currency:
         logger.warning(
             "Instrument currency differs from Twelve Data: symbol=%s "
             "currency=%s twelvedata=%s",
@@ -122,6 +127,7 @@ def _verify_symbol(
             quote.currency,
             extra={"user_action": "instrument.create"},
         )
+    return None
 
 
 def _commit(db: Session, user_action: str) -> None:
@@ -233,9 +239,11 @@ def create_instrument(
             status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_DETAIL
         )
     _ensure_isin_available(db, payload.isin, "instrument.create")
-    _verify_symbol(provider, payload)
+    provider_currency = _verify_symbol(provider, payload)
 
     data = payload.model_dump()
+    if provider_currency is not None:
+        data["currency"] = provider_currency
     data["asset_type"] = payload.asset_type.value
     instrument = Instrument(**data)
     db.add(instrument)

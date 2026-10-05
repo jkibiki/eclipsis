@@ -196,9 +196,10 @@ def refresh_prices(
     base_currency: str | None = None,
     symbols: list[str] | None = None,
 ) -> RefreshSummary:
-    """Fetch and store daily prices; one failing symbol does not stop the
-    others. On a rate limit the remaining symbols are skipped. Raises
-    ``RefreshInProgressError`` and ``ProviderConfigurationError``."""
+    """Fetch and store daily prices; a provider error for one symbol does not
+    stop the others. On a rate limit the remaining symbols are skipped.
+    Raises ``RefreshInProgressError``, ``ProviderConfigurationError`` and
+    database errors (prices committed before the error are kept)."""
     if not _refresh_lock.acquire(blocking=False):
         raise RefreshInProgressError("A price refresh is already running")
     try:

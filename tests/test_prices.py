@@ -752,3 +752,14 @@ def test_scheduled_job_skips_when_refresh_running(
         )
 
     assert "another refresh is running" in job_logs(db)[0].message
+
+
+def test_scheduled_job_never_raises_when_database_is_down() -> None:
+    def broken_session() -> Session:
+        raise RuntimeError("database unavailable")
+
+    result = price_scheduler.run_scheduled_refresh(
+        session_factory=broken_session, provider_factory=lambda: make_provider({})
+    )
+
+    assert result is None

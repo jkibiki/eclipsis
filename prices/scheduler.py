@@ -61,8 +61,9 @@ def _log_job(
 
     from models import Log
 
-    session = session_factory()
+    session = None
     try:
+        session = session_factory()
         session.add(
             Log(
                 level=logging.getLevelName(level),
@@ -76,10 +77,12 @@ def _log_job(
         )
         session.commit()
     except Exception:
-        session.rollback()
+        if session is not None:
+            session.rollback()
         logger.exception("Could not record the price refresh job log")
     finally:
-        session.close()
+        if session is not None:
+            session.close()
 
 
 def run_scheduled_refresh(
@@ -96,8 +99,9 @@ def run_scheduled_refresh(
         )
         return None
 
-    session = session_factory()
+    session = None
     try:
+        session = session_factory()
         summary = refresh_prices(session, provider, get_base_currency())
     except RefreshInProgressError:
         _log_job(
@@ -122,7 +126,8 @@ def run_scheduled_refresh(
         )
         return None
     finally:
-        session.close()
+        if session is not None:
+            session.close()
 
     failed = ", ".join(f"{f.symbol} ({f.reason})" for f in summary.failed)
     message = (
