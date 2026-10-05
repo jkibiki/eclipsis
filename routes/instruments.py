@@ -1,14 +1,30 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from logging_config import get_logger
-from models import Instrument, PriceObservation, get_db
+from models import Instrument, PriceHistory, PriceObservation, get_db
+from prices.providers import (
+    TWELVE_DATA_SOURCE,
+    MissingPriceDataError,
+    PriceProviderError,
+    SymbolNotFoundError,
+    TwelveDataProvider,
+)
+from prices.service import (
+    convert_to_base,
+    get_base_currency,
+    get_price_provider,
+    latest_fx_rate,
+)
 from schemas import (
     AssetType,
     InstrumentCreate,
     InstrumentListResponse,
+    InstrumentPricesResponse,
     InstrumentResponse,
     InstrumentUpdate,
 )
@@ -55,6 +71,59 @@ def _ensure_isin_available(
         )
 
 
+def _verify_symbol(
+    provider: TwelveDataProvider | None, payload: InstrumentCreate
+) -> None:
+    """Check that Twelve Data knows the symbol before it is added.
+
+    Skipped when no API key is configured, for ``CASH`` instruments and for
+    instruments whose ``data_source`` is another provider. Without an explicit
+    currency the instrument takes the currency reported by Twelve Data.
+    """
+    if provider is None or payload.asset_type == AssetType.CASH:
+        return
+    if (payload.data_source or TWELVE_DATA_SOURCE).lower() != TWELVE_DATA_SOURCE:
+        return
+    try:
+        quote = provider.get_daily_quote(payload.symbol)
+    except SymbolNotFoundError as exc:
+        logger.warning(
+            "Instrument rejected, symbol unknown to Twelve Data: symbol=%s (%s)",
+            payload.symbol,
+            exc,
+            extra={"user_action": "instrument.create"},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Symbol {payload.symbol} not found in Twelve Data",
+        ) from None
+    except MissingPriceDataError:
+        # The symbol exists; a missing price is handled by the refresh.
+        return
+    except PriceProviderError as exc:
+        logger.warning(
+            "Instrument not created, symbol could not be verified: symbol=%s (%s)",
+            payload.symbol,
+            exc,
+            extra={"user_action": "instrument.create"},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Symbol could not be verified in Twelve Data; try again later",
+        ) from None
+    if quote.currency and "currency" not in payload.model_fields_set:
+        payload.currency = quote.currency
+    elif quote.currency and quote.currency != payload.currency:
+        logger.warning(
+            "Instrument currency differs from Twelve Data: symbol=%s "
+            "currency=%s twelvedata=%s",
+            payload.symbol,
+            payload.currency,
+            quote.currency,
+            extra={"user_action": "instrument.create"},
+        )
+
+
 def _commit(db: Session, user_action: str) -> None:
     try:
         db.commit()
@@ -83,7 +152,61 @@ def list_instruments(
     return InstrumentListResponse(total=len(items), items=items)
 
 
-@router.get("/{symbol}", response_model=InstrumentResponse)
+@router.get("/{symbol:path}/prices", response_model=InstrumentPricesResponse)
+def get_instrument_prices(
+    symbol: str,
+    limit: int = Query(default=100, ge=1, le=1000),
+    db: Session = Depends(get_db),
+) -> InstrumentPricesResponse:
+    """Stored price history (newest first) with the last update time and
+    the latest price converted to ``BASE_CURRENCY``. Forex pairs use a
+    slash, e.g. ``/instruments/EUR/PLN/prices``."""
+    symbol = symbol.strip().upper()
+    logger.debug("Fetching price history: symbol=%s limit=%d", symbol, limit)
+    query = select(PriceHistory).where(PriceHistory.symbol == symbol)
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    instrument = db.scalar(select(Instrument).where(Instrument.symbol == symbol))
+    if not total and instrument is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Instrument not found",
+        )
+    items = list(
+        db.scalars(
+            query.order_by(
+                PriceHistory.timestamp.desc(), PriceHistory.fetched_at.desc()
+            ).limit(limit)
+        )
+    )
+    last_updated = db.scalar(
+        select(func.max(PriceHistory.fetched_at)).where(
+            PriceHistory.symbol == symbol
+        )
+    )
+    base_currency = get_base_currency()
+    latest = items[0] if items else None
+    fx_rate: Decimal | None = None
+    price_in_base: Decimal | None = None
+    currency = (latest.currency if latest else None) or (
+        instrument.currency if instrument else None
+    )
+    if latest is not None and currency:
+        fx_rate = latest_fx_rate(db, currency, base_currency)
+        if fx_rate is not None:
+            price_in_base = convert_to_base(latest.price, fx_rate)
+    return InstrumentPricesResponse(
+        symbol=symbol,
+        base_currency=base_currency,
+        last_updated=last_updated,
+        latest=latest,
+        fx_rate=fx_rate,
+        latest_price_in_base_currency=price_in_base,
+        total=total,
+        items=items,
+    )
+
+
+@router.get("/{symbol:path}", response_model=InstrumentResponse)
 def get_instrument(symbol: str, db: Session = Depends(get_db)) -> Instrument:
     logger.debug("Fetching instrument: symbol=%s", symbol)
     return _get_instrument(db, symbol)
@@ -95,7 +218,9 @@ def get_instrument(symbol: str, db: Session = Depends(get_db)) -> Instrument:
     status_code=status.HTTP_201_CREATED,
 )
 def create_instrument(
-    payload: InstrumentCreate, db: Session = Depends(get_db)
+    payload: InstrumentCreate,
+    db: Session = Depends(get_db),
+    provider: TwelveDataProvider | None = Depends(get_price_provider),
 ) -> Instrument:
     logger.debug("Creating instrument: symbol=%s", payload.symbol)
     if db.scalar(select(Instrument.id).where(Instrument.symbol == payload.symbol)):
@@ -108,6 +233,7 @@ def create_instrument(
             status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_DETAIL
         )
     _ensure_isin_available(db, payload.isin, "instrument.create")
+    _verify_symbol(provider, payload)
 
     data = payload.model_dump()
     data["asset_type"] = payload.asset_type.value
@@ -124,7 +250,7 @@ def create_instrument(
     return instrument
 
 
-@router.patch("/{symbol}", response_model=InstrumentResponse)
+@router.patch("/{symbol:path}", response_model=InstrumentResponse)
 def update_instrument(
     symbol: str,
     payload: InstrumentUpdate,
@@ -153,7 +279,7 @@ def update_instrument(
     return instrument
 
 
-@router.delete("/{symbol}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{symbol:path}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_instrument(symbol: str, db: Session = Depends(get_db)) -> Response:
     logger.debug("Deleting instrument: symbol=%s", symbol)
     instrument = _get_instrument(db, symbol)
@@ -161,6 +287,10 @@ def delete_instrument(symbol: str, db: Session = Depends(get_db)) -> Response:
         select(func.count())
         .select_from(PriceObservation)
         .where(PriceObservation.symbol == instrument.symbol)
+    ) or db.scalar(
+        select(func.count())
+        .select_from(PriceHistory)
+        .where(PriceHistory.symbol == instrument.symbol)
     )
     if price_count:
         logger.warning(

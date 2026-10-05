@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Float, DateTime, Text, ForeignKey, Numeric
+from sqlalchemy import Column, Integer, String, Float, DateTime, Text, ForeignKey, Numeric, UniqueConstraint
 from sqlalchemy.orm import declarative_base  # ← zmiana
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy import create_engine
@@ -74,6 +74,26 @@ class PriceObservation(Base):
     __table_args__ = (
         # Unikalne na dzień + symbol
         # (symbole mogą się powtarzać, ale data ma być unikalna dla symbolu)
+    )
+
+
+class PriceHistory(Base):
+    """Ceny pobierane od dostawców (np. Twelve Data); czasy w UTC."""
+    __tablename__ = "price_history"
+
+    id = Column(Integer, primary_key=True)
+    symbol = Column(String(20), index=True, nullable=False)  # np. AAPL, EUR/PLN
+    price = Column(Numeric(24, 8), nullable=False)
+    currency = Column(String(3), nullable=True)
+    timestamp = Column(DateTime, index=True, nullable=False)  # czas notowania (UTC)
+    source = Column(String(50), nullable=False)  # np. twelvedata
+    fetched_at = Column(DateTime, default=datetime.utcnow, nullable=False)  # czas pobrania (UTC)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "symbol", "timestamp", "source",
+            name="uq_price_history_symbol_timestamp_source",
+        ),
     )
 
 
