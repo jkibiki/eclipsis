@@ -2,7 +2,7 @@ import re
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -21,8 +21,10 @@ from prices.service import (
     get_price_provider,
     latest_fx_rate,
 )
+from prices.router import PriceProviderRouter
 from schemas import (
     CURRENCY_PATTERN,
+    SYMBOL_PATTERN,
     AssetType,
     InstrumentCreate,
     InstrumentListResponse,
@@ -37,11 +39,20 @@ logger = get_logger("routes.instruments")
 DUPLICATE_DETAIL = "Instrument symbol or ISIN already exists"
 PRICE_HISTORY_DETAIL = "Instrument cannot be deleted while price history exists"
 CURRENCY_RE = re.compile(CURRENCY_PATTERN)
+SYMBOL_RE = re.compile(SYMBOL_PATTERN)
+
+
+def _normalize_symbol(symbol: str) -> str:
+    symbol = symbol.strip().upper()
+    if len(symbol) > 20 or not SYMBOL_RE.fullmatch(symbol):
+        raise HTTPException(status_code=422, detail="Invalid instrument symbol")
+    return symbol
 
 
 def _get_instrument(db: Session, symbol: str) -> Instrument:
+    symbol = _normalize_symbol(symbol)
     instrument = db.scalar(
-        select(Instrument).where(Instrument.symbol == symbol.strip().upper())
+        select(Instrument).where(Instrument.symbol == symbol)
     )
     if instrument is None:
         logger.debug("Instrument not found: symbol=%s", symbol)
@@ -75,33 +86,36 @@ def _ensure_isin_available(
 
 
 def _verify_symbol(
-    provider: TwelveDataProvider | None, payload: InstrumentCreate
+    provider: TwelveDataProvider | PriceProviderRouter | None, payload: InstrumentCreate
 ) -> str | None:
-    """Check that Twelve Data knows the symbol before it is added.
-
-    Skipped when no API key is configured, for ``CASH`` instruments and for
-    instruments whose ``data_source`` is another provider. Without an explicit
-    currency the instrument takes the currency reported by Twelve Data.
-    """
+    """Verify symbol coverage through the configured provider routing."""
     if provider is None or payload.asset_type == AssetType.CASH:
         return None
-    if (payload.data_source or TWELVE_DATA_SOURCE).lower() != TWELVE_DATA_SOURCE:
+    if (
+        not isinstance(provider, PriceProviderRouter)
+        and (payload.data_source or TWELVE_DATA_SOURCE).lower() != TWELVE_DATA_SOURCE
+    ):
         return None
+    provider_name = "configured providers" if isinstance(provider, PriceProviderRouter) else "Twelve Data"
     try:
         quote = provider.get_daily_quote(payload.symbol)
     except SymbolNotFoundError as exc:
         logger.warning(
-            "Instrument rejected, symbol unknown to Twelve Data: symbol=%s (%s)",
+            "Instrument rejected, symbol unknown to providers: symbol=%s (%s)",
             payload.symbol,
             exc,
             extra={"user_action": "instrument.create"},
         )
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"Symbol {payload.symbol} not found in Twelve Data",
+            detail=f"Symbol {payload.symbol} not found in {provider_name}",
         ) from None
     except MissingPriceDataError:
-        # The symbol exists; a missing price is handled by the refresh.
+        if isinstance(provider, PriceProviderRouter):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Symbol could not be verified; try again later",
+            ) from None
         return None
     except PriceProviderError as exc:
         logger.warning(
@@ -112,7 +126,7 @@ def _verify_symbol(
         )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Symbol could not be verified in Twelve Data; try again later",
+            detail=f"Symbol could not be verified in {provider_name}; try again later",
         ) from None
     if quote.currency is None or not CURRENCY_RE.match(quote.currency):
         return None
@@ -120,8 +134,8 @@ def _verify_symbol(
         return quote.currency
     if quote.currency != payload.currency:
         logger.warning(
-            "Instrument currency differs from Twelve Data: symbol=%s "
-            "currency=%s twelvedata=%s",
+            "Instrument currency differs from provider: symbol=%s "
+            "currency=%s provider_currency=%s",
             payload.symbol,
             payload.currency,
             quote.currency,
@@ -167,7 +181,7 @@ def get_instrument_prices(
     """Stored price history (newest first) with the last update time and
     the latest price converted to ``BASE_CURRENCY``. Forex pairs use a
     slash, e.g. ``/instruments/EUR/PLN/prices``."""
-    symbol = symbol.strip().upper()
+    symbol = _normalize_symbol(symbol)
     logger.debug("Fetching price history: symbol=%s limit=%d", symbol, limit)
     query = select(PriceHistory).where(PriceHistory.symbol == symbol)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
@@ -214,6 +228,7 @@ def get_instrument_prices(
 
 @router.get("/{symbol:path}", response_model=InstrumentResponse)
 def get_instrument(symbol: str, db: Session = Depends(get_db)) -> Instrument:
+    symbol = _normalize_symbol(symbol)
     logger.debug("Fetching instrument: symbol=%s", symbol)
     return _get_instrument(db, symbol)
 
@@ -226,7 +241,7 @@ def get_instrument(symbol: str, db: Session = Depends(get_db)) -> Instrument:
 def create_instrument(
     payload: InstrumentCreate,
     db: Session = Depends(get_db),
-    provider: TwelveDataProvider | None = Depends(get_price_provider),
+    provider: TwelveDataProvider | PriceProviderRouter | None = Depends(get_price_provider),
 ) -> Instrument:
     logger.debug("Creating instrument: symbol=%s", payload.symbol)
     if db.scalar(select(Instrument.id).where(Instrument.symbol == payload.symbol)):
@@ -247,6 +262,16 @@ def create_instrument(
     data["asset_type"] = payload.asset_type.value
     instrument = Instrument(**data)
     db.add(instrument)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=DUPLICATE_DETAIL) from None
+    db.execute(
+        update(PriceHistory)
+        .where(PriceHistory.symbol == instrument.symbol, PriceHistory.instrument_id.is_(None))
+        .values(instrument_id=instrument.id)
+    )
     _commit(db, "instrument.create")
     db.refresh(instrument)
     logger.info(
@@ -264,6 +289,7 @@ def update_instrument(
     payload: InstrumentUpdate,
     db: Session = Depends(get_db),
 ) -> Instrument:
+    symbol = _normalize_symbol(symbol)
     logger.debug("Updating instrument: symbol=%s", symbol)
     instrument = _get_instrument(db, symbol)
     changes = payload.model_dump(exclude_unset=True)
@@ -289,6 +315,7 @@ def update_instrument(
 
 @router.delete("/{symbol:path}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_instrument(symbol: str, db: Session = Depends(get_db)) -> Response:
+    symbol = _normalize_symbol(symbol)
     logger.debug("Deleting instrument: symbol=%s", symbol)
     instrument = _get_instrument(db, symbol)
     price_count = db.scalar(

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Annotated
@@ -7,6 +7,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 
 
 CURRENCY_PATTERN = r"^[A-Z]{3}$"
+SYMBOL_PATTERN = r"^(?:[A-Z0-9]+(?:[.-][A-Z0-9]+)*|[A-Z]{3}/[A-Z]{3})$"
 ISIN_PATTERN = r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$"
 
 Currency = Annotated[str, Field(min_length=3, max_length=3, pattern=CURRENCY_PATTERN)]
@@ -21,7 +22,7 @@ def _normalize_code(value: object) -> object:
 
 
 class PortfolioCreate(BaseModel):
-    symbol: str = Field(min_length=1, max_length=20)
+    symbol: str = Field(min_length=1, max_length=20, pattern=SYMBOL_PATTERN)
     name: str | None = Field(default=None, max_length=255)
     quantity: Quantity
     avg_purchase_price: Price
@@ -73,7 +74,7 @@ class AssetType(str, Enum):
 
 
 class InstrumentCreate(BaseModel):
-    symbol: str = Field(min_length=1, max_length=20)
+    symbol: str = Field(min_length=1, max_length=20, pattern=SYMBOL_PATTERN)
     name: str = Field(min_length=1, max_length=255)
     isin: str | None = Field(default=None, pattern=ISIN_PATTERN)
     asset_type: AssetType
@@ -256,10 +257,14 @@ class PriceItem(BaseModel):
     currency: str | None
     timestamp: UtcDatetime
     source: str
+    adjusted: bool | None = None
 
 
 class PriceHistoryItem(PriceItem):
     fetched_at: UtcDatetime
+    retrieved_at: UtcDatetime
+    trading_date: date | None
+    instrument_id: int | None
 
 
 class InstrumentPricesResponse(BaseModel):

@@ -337,7 +337,7 @@ def test_refresh_stops_on_rate_limit(db: Session) -> None:
 
     assert [q.symbol for q in summary.refreshed] == ["AAPL"]
     failures = {f.symbol: f.reason for f in summary.failed}
-    assert "run out of API credits" in failures["CDR"]
+    assert "429" in failures["CDR"]
     assert failures["MSFT"] == RATE_LIMIT_SKIPPED
     assert failures["USD/PLN"] == RATE_LIMIT_SKIPPED
     assert [request.url.params["symbol"] for request in calls] == ["AAPL", "CDR"]
@@ -413,6 +413,7 @@ def test_refresh_endpoint_and_price_history(
         "currency": "USD",
         "timestamp": "2026-10-02T00:00:00Z",
         "source": "twelvedata",
+        "adjusted": None,
     }
     assert body["failed"][0]["symbol"] == "MSFT"
     assert body["finished_at"].endswith("Z")

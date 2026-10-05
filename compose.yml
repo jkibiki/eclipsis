@@ -37,11 +37,14 @@ services:
       LOG_TO_CONSOLE: ${API_LOG_TO_CONSOLE:-false}
       # X-API-Key required by GET /logs*; empty disables those endpoints (503).
       LOGS_API_KEY: ${LOGS_API_KEY:-}
-      # Twelve Data prices; empty key disables refresh, validation and the 18:00 UTC job.
+      # Multi-provider prices; credentials stay in the local environment.
       TWELVE_DATA_API_KEY: ${TWELVE_DATA_API_KEY:-}
+      YFINANCE_ENABLED: ${YFINANCE_ENABLED:-true}
+      STOOQ_ENABLED: ${STOOQ_ENABLED:-true}
       TWELVE_DATA_REQUESTS_PER_MINUTE: ${TWELVE_DATA_REQUESTS_PER_MINUTE:-8}
       BASE_CURRENCY: ${BASE_CURRENCY:-PLN}
       PRICE_SCHEDULER_ENABLED: ${PRICE_SCHEDULER_ENABLED:-true}
+      PRICE_STARTUP_REFRESH_ENABLED: ${PRICE_STARTUP_REFRESH_ENABLED:-true}
     depends_on:
       db:
         condition: service_healthy
