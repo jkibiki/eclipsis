@@ -3,7 +3,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 
 CURRENCY_PATTERN = r"^[A-Z]{3}$"
@@ -68,6 +68,7 @@ class AssetType(str, Enum):
     CRYPTO = "CRYPTO"
     COMMODITY = "COMMODITY"
     CASH = "CASH"
+    FOREX = "FOREX"
     OTHER = "OTHER"
 
 
@@ -235,3 +236,56 @@ class LogSummaryResponse(BaseModel):
     since: datetime
     total: int
     counts: dict[str, int]
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Stored timestamps are naive UTC; expose them with an explicit offset."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
+
+
+class PriceItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    symbol: str
+    price: Decimal
+    currency: str | None
+    timestamp: UtcDatetime
+    source: str
+
+
+class PriceHistoryItem(PriceItem):
+    fetched_at: UtcDatetime
+
+
+class InstrumentPricesResponse(BaseModel):
+    symbol: str
+    base_currency: str
+    last_updated: UtcDatetime | None
+    latest: PriceHistoryItem | None
+    fx_rate: Decimal | None
+    latest_price_in_base_currency: Decimal | None
+    total: int
+    items: list[PriceHistoryItem]
+
+
+class PriceRefreshFailure(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    symbol: str
+    reason: str
+
+
+class PriceRefreshResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    base_currency: str
+    started_at: UtcDatetime
+    finished_at: UtcDatetime
+    requested: list[str]
+    refreshed: list[PriceItem]
+    failed: list[PriceRefreshFailure]

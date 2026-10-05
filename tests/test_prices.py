@@ -1,0 +1,765 @@
+from collections.abc import Callable, Generator
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from main import app
+from models import Instrument, Log, Portfolio, PriceHistory, WatchedInstrument
+from prices import scheduler as price_scheduler
+from prices.providers import (
+    MissingPriceDataError,
+    PriceProviderError,
+    ProviderConfigurationError,
+    ProviderNetworkError,
+    RateLimitError,
+    SymbolNotFoundError,
+    TwelveDataProvider,
+)
+from prices.service import (
+    RATE_LIMIT_SKIPPED,
+    RefreshInProgressError,
+    _refresh_lock,
+    convert_to_base,
+    get_price_provider,
+    latest_fx_rate,
+    refresh_prices,
+)
+
+
+API_KEY = "test-key"
+
+
+def quote(symbol: str, close: str, currency: str = "USD", **extra: object) -> dict:
+    return {
+        "symbol": symbol,
+        "name": symbol,
+        "exchange": "NASDAQ",
+        "currency": currency,
+        "datetime": "2026-10-02",
+        "timestamp": 1790985600,
+        "open": close,
+        "close": close,
+        "is_market_open": False,
+        **extra,
+    }
+
+
+def forex_quote(pair: str, close: str) -> dict:
+    base, quote_currency = pair.split("/")
+    return {
+        "symbol": pair,
+        "name": pair,
+        "exchange": "Forex",
+        "currency_base": base,
+        "currency_quote": quote_currency,
+        "datetime": "2026-10-02",
+        "timestamp": 1790985600,
+        "close": close,
+    }
+
+
+def error(code: int, message: str) -> dict:
+    return {"code": code, "message": message, "status": "error"}
+
+
+Responses = dict[str, object]
+
+
+def make_provider(
+    responses: Responses, calls: list[httpx.Request] | None = None, **kwargs: object
+) -> TwelveDataProvider:
+    """Provider backed by mocked Twelve Data responses keyed by symbol.
+
+    A value is a JSON payload (HTTP 200, like Twelve Data errors), an
+    ``httpx.Response`` or an exception to raise."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if calls is not None:
+            calls.append(request)
+        symbol = request.url.params["symbol"]
+        response = responses.get(symbol, error(404, f"symbol {symbol} not found"))
+        if isinstance(response, Exception):
+            raise response
+        if isinstance(response, httpx.Response):
+            return response
+        return httpx.Response(200, json=response)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    kwargs.setdefault("requests_per_minute", 0)
+    return TwelveDataProvider(API_KEY, client=client, **kwargs)
+
+
+@pytest.fixture
+def use_provider() -> Generator[Callable[[Responses], TwelveDataProvider], None, None]:
+    def install(responses: Responses) -> TwelveDataProvider:
+        provider = make_provider(responses)
+        app.dependency_overrides[get_price_provider] = lambda: provider
+        return provider
+
+    yield install
+    app.dependency_overrides.pop(get_price_provider, None)
+
+
+# ============================================================================
+# TwelveDataProvider
+# ============================================================================
+
+
+def test_daily_quote_returns_decimal_price_and_utc_date() -> None:
+    calls: list[httpx.Request] = []
+    provider = make_provider({"AAPL": quote("AAPL", "227.79000")}, calls)
+
+    result = provider.get_daily_quote(" aapl ")
+
+    assert result.symbol == "AAPL"
+    assert result.price == Decimal("227.79000")
+    assert isinstance(result.price, Decimal)
+    assert result.currency == "USD"
+    assert result.timestamp == datetime(2026, 10, 2)
+    assert result.timestamp.tzinfo is None
+    assert result.source == "twelvedata"
+    request = calls[0]
+    assert request.url.path == "/quote"
+    assert request.url.params["interval"] == "1day"
+    assert request.headers["Authorization"] == f"apikey {API_KEY}"
+    assert API_KEY not in str(request.url)
+
+
+def test_numeric_close_is_parsed_without_float_rounding() -> None:
+    provider = make_provider(
+        {"X": httpx.Response(200, text='{"close": 0.1, "datetime": "2026-10-02"}')}
+    )
+
+    assert provider.get_daily_quote("X").price == Decimal("0.1")
+
+
+def test_forex_quote_uses_quote_currency() -> None:
+    provider = make_provider({"EUR/PLN": forex_quote("EUR/PLN", "4.2650")})
+
+    rate = provider.get_exchange_rate("eur", "pln")
+
+    assert rate.symbol == "EUR/PLN"
+    assert rate.price == Decimal("4.2650")
+    assert rate.currency == "PLN"
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"datetime": "2026-10-02 15:30:00+02:00"}, datetime(2026, 10, 2, 13, 30)),
+        ({"timestamp": 1790985600}, datetime(2026, 10, 3, 0, 0)),
+        ({"datetime": "2026-10-02 15:30:00"}, datetime(2026, 10, 2, 15, 30)),
+    ],
+)
+def test_quote_timestamps_are_normalised_to_utc(
+    payload: dict, expected: datetime
+) -> None:
+    provider = make_provider({"X": {"close": "1.5", **payload}})
+
+    assert provider.get_daily_quote("X").timestamp == expected
+
+
+@pytest.mark.parametrize(
+    ("response", "exception"),
+    [
+        (error(429, "You have run out of API credits"), RateLimitError),
+        (httpx.Response(429, text="Too Many Requests"), RateLimitError),
+        (error(404, "symbol not found"), SymbolNotFoundError),
+        (error(400, "**symbol** parameter is invalid"), SymbolNotFoundError),
+        (error(403, "available starting with Grow plan"), SymbolNotFoundError),
+        (error(401, "invalid api key"), ProviderConfigurationError),
+        (error(500, "internal error"), ProviderNetworkError),
+        (error(418, "unexpected"), PriceProviderError),
+        (httpx.Response(502, text="<html>Bad Gateway</html>"), ProviderNetworkError),
+        (httpx.ConnectError("connection refused"), ProviderNetworkError),
+        (httpx.ReadTimeout("timed out"), ProviderNetworkError),
+        ({"symbol": "X", "datetime": "2026-10-02"}, MissingPriceDataError),
+        ({"close": "", "datetime": "2026-10-02"}, MissingPriceDataError),
+        ({"close": "abc", "datetime": "2026-10-02"}, MissingPriceDataError),
+        ({"close": "0", "datetime": "2026-10-02"}, MissingPriceDataError),
+        ({"close": "NaN", "datetime": "2026-10-02"}, MissingPriceDataError),
+        ({"close": "1.0"}, MissingPriceDataError),
+    ],
+)
+def test_provider_errors(response: object, exception: type[Exception]) -> None:
+    provider = make_provider({"X": response})
+
+    with pytest.raises(exception):
+        provider.get_daily_quote("X")
+
+
+def test_errors_never_contain_the_api_key() -> None:
+    provider = make_provider({"X": httpx.ConnectError("connection refused")})
+
+    with pytest.raises(ProviderNetworkError) as excinfo:
+        provider.get_daily_quote("X")
+
+    assert API_KEY not in str(excinfo.value)
+
+
+def test_requires_api_key() -> None:
+    with pytest.raises(ProviderConfigurationError):
+        TwelveDataProvider("  ")
+
+
+def test_requests_are_throttled_to_the_plan_limit() -> None:
+    now = [100.0]
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    provider = make_provider(
+        {"A": quote("A", "1"), "B": quote("B", "2")},
+        requests_per_minute=8,
+        sleep=sleep,
+        clock=lambda: now[0],
+    )
+
+    provider.get_daily_quote("A")
+    now[0] += 2.5
+    provider.get_daily_quote("B")
+
+    assert sleeps == [pytest.approx(5.0)]
+
+
+# ============================================================================
+# Refresh service
+# ============================================================================
+
+
+def add_tracked(db: Session) -> None:
+    db.add_all(
+        [
+            Portfolio(
+                symbol="AAPL",
+                quantity=Decimal("2"),
+                avg_purchase_price=Decimal("200"),
+                currency="USD",
+            ),
+            Portfolio(
+                symbol="CDR",
+                quantity=Decimal("1"),
+                avg_purchase_price=Decimal("100"),
+                currency="PLN",
+            ),
+            WatchedInstrument(symbol="MSFT"),
+        ]
+    )
+    db.commit()
+
+
+def test_refresh_stores_prices_and_fx_rates(db: Session) -> None:
+    add_tracked(db)
+    provider = make_provider(
+        {
+            "AAPL": quote("AAPL", "227.79"),
+            "CDR": quote("CDR", "150.5", currency="PLN"),
+            "MSFT": quote("MSFT", "430.10"),
+            "USD/PLN": forex_quote("USD/PLN", "3.9512"),
+        }
+    )
+
+    summary = refresh_prices(db, provider, "PLN")
+
+    assert summary.requested == ["AAPL", "CDR", "MSFT"]
+    assert [q.symbol for q in summary.refreshed] == ["AAPL", "CDR", "MSFT", "USD/PLN"]
+    assert summary.failed == []
+    rows = {row.symbol: row for row in db.scalars(select(PriceHistory))}
+    assert set(rows) == {"AAPL", "CDR", "MSFT", "USD/PLN"}
+    assert Decimal(rows["AAPL"].price) == Decimal("227.79")
+    assert rows["AAPL"].currency == "USD"
+    assert rows["AAPL"].source == "twelvedata"
+    assert rows["AAPL"].timestamp == datetime(2026, 10, 2)
+    assert rows["USD/PLN"].currency == "PLN"
+    assert latest_fx_rate(db, "USD", "PLN") == Decimal("3.9512")
+    assert latest_fx_rate(db, "PLN", "PLN") == Decimal(1)
+    assert convert_to_base(Decimal("227.79"), Decimal("3.9512")) == Decimal("900.04")
+
+
+def test_refresh_is_idempotent_for_the_same_day(db: Session) -> None:
+    add_tracked(db)
+    responses: Responses = {
+        "AAPL": quote("AAPL", "227.79"),
+        "CDR": quote("CDR", "150.5", currency="PLN"),
+        "MSFT": quote("MSFT", "430.10"),
+        "USD/PLN": forex_quote("USD/PLN", "3.9512"),
+    }
+    refresh_prices(db, make_provider(responses), "PLN")
+    responses["AAPL"] = quote("AAPL", "228.00")
+
+    refresh_prices(db, make_provider(responses), "PLN")
+
+    rows = list(db.scalars(select(PriceHistory).where(PriceHistory.symbol == "AAPL")))
+    assert len(rows) == 1
+    assert Decimal(rows[0].price) == Decimal("228.00")
+
+
+def test_refresh_continues_after_unknown_symbol_and_missing_data(
+    db: Session,
+) -> None:
+    add_tracked(db)
+    provider = make_provider(
+        {
+            "AAPL": error(404, "symbol not found"),
+            "CDR": {"symbol": "CDR", "datetime": "2026-10-02"},
+            "MSFT": quote("MSFT", "430.10"),
+            "USD/PLN": httpx.ConnectError("down"),
+        }
+    )
+
+    summary = refresh_prices(db, provider, "PLN")
+
+    assert [q.symbol for q in summary.refreshed] == ["MSFT"]
+    assert {f.symbol for f in summary.failed} == {"AAPL", "CDR", "USD/PLN"}
+    assert [row.symbol for row in db.scalars(select(PriceHistory))] == ["MSFT"]
+
+
+def test_refresh_stops_on_rate_limit(db: Session) -> None:
+    add_tracked(db)
+    calls: list[httpx.Request] = []
+    provider = make_provider(
+        {
+            "AAPL": quote("AAPL", "227.79"),
+            "CDR": error(429, "You have run out of API credits for the current minute"),
+            "MSFT": quote("MSFT", "430.10"),
+        },
+        calls,
+    )
+
+    summary = refresh_prices(db, provider, "PLN")
+
+    assert [q.symbol for q in summary.refreshed] == ["AAPL"]
+    failures = {f.symbol: f.reason for f in summary.failed}
+    assert "run out of API credits" in failures["CDR"]
+    assert failures["MSFT"] == RATE_LIMIT_SKIPPED
+    assert failures["USD/PLN"] == RATE_LIMIT_SKIPPED
+    assert [request.url.params["symbol"] for request in calls] == ["AAPL", "CDR"]
+
+
+def test_refresh_uses_known_currency_when_quote_has_none(db: Session) -> None:
+    add_tracked(db)
+    db.add(Instrument(symbol="MSFT", name="Microsoft", asset_type="STOCK", currency="EUR"))
+    db.commit()
+    provider = make_provider(
+        {
+            "AAPL": quote("AAPL", "1", currency="PLN"),
+            "CDR": quote("CDR", "1", currency="PLN"),
+            "MSFT": {"close": "430.10", "datetime": "2026-10-02"},
+            "EUR/PLN": forex_quote("EUR/PLN", "4.27"),
+        }
+    )
+
+    summary = refresh_prices(db, provider, "PLN")
+
+    refreshed = {q.symbol: q.currency for q in summary.refreshed}
+    assert refreshed == {"AAPL": "PLN", "CDR": "PLN", "MSFT": "EUR", "EUR/PLN": "PLN"}
+
+
+def test_refresh_rejects_invalid_api_key(db: Session) -> None:
+    add_tracked(db)
+    provider = make_provider({"AAPL": error(401, "invalid api key")})
+
+    with pytest.raises(ProviderConfigurationError):
+        refresh_prices(db, provider, "PLN")
+
+
+def test_concurrent_refresh_is_rejected(db: Session) -> None:
+    with _refresh_lock:
+        with pytest.raises(RefreshInProgressError):
+            refresh_prices(db, make_provider({}), "PLN")
+
+
+# ============================================================================
+# API endpoints
+# ============================================================================
+
+
+def test_refresh_endpoint_requires_api_key(client: TestClient) -> None:
+    response = client.post("/prices/refresh")
+
+    assert response.status_code == 503
+    assert "TWELVE_DATA_API_KEY" in response.json()["detail"]
+
+
+def test_refresh_endpoint_and_price_history(
+    client: TestClient, db: Session, use_provider: Callable
+) -> None:
+    add_tracked(db)
+    use_provider(
+        {
+            "AAPL": quote("AAPL", "227.79"),
+            "CDR": quote("CDR", "150.5", currency="PLN"),
+            "MSFT": error(404, "symbol not found"),
+            "USD/PLN": forex_quote("USD/PLN", "3.9512"),
+        }
+    )
+
+    response = client.post("/prices/refresh")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["base_currency"] == "PLN"
+    assert body["requested"] == ["AAPL", "CDR", "MSFT"]
+    assert body["refreshed"][0] == {
+        "symbol": "AAPL",
+        "price": "227.79",
+        "currency": "USD",
+        "timestamp": "2026-10-02T00:00:00Z",
+        "source": "twelvedata",
+    }
+    assert body["failed"][0]["symbol"] == "MSFT"
+    assert body["finished_at"].endswith("Z")
+
+    client.post("/instruments", json={"symbol": "AAPL", "name": "Apple", "asset_type": "STOCK", "currency": "USD"})
+    history = client.get("/instruments/aapl/prices")
+    assert history.status_code == 200
+    data = history.json()
+    assert data["symbol"] == "AAPL"
+    assert data["total"] == 1
+    assert data["base_currency"] == "PLN"
+    assert data["last_updated"].endswith("Z")
+    assert data["latest"]["source"] == "twelvedata"
+    assert Decimal(data["latest"]["price"]) == Decimal("227.79")
+    assert Decimal(data["fx_rate"]) == Decimal("3.9512")
+    assert data["latest_price_in_base_currency"] == "900.04"
+
+    forex = client.get("/instruments/USD/PLN/prices")
+    assert forex.status_code == 200
+    assert forex.json()["symbol"] == "USD/PLN"
+    assert forex.json()["latest_price_in_base_currency"] == "3.95"
+
+
+def test_price_history_for_instrument_without_prices(client: TestClient) -> None:
+    client.post(
+        "/instruments",
+        json={"symbol": "VWCE", "name": "Vanguard", "asset_type": "ETF", "currency": "EUR"},
+    )
+
+    response = client.get("/instruments/VWCE/prices")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "symbol": "VWCE",
+        "base_currency": "PLN",
+        "last_updated": None,
+        "latest": None,
+        "fx_rate": None,
+        "latest_price_in_base_currency": None,
+        "total": 0,
+        "items": [],
+    }
+
+
+def test_price_history_is_newest_first_and_limited(
+    client: TestClient, db: Session
+) -> None:
+    for day in (1, 3, 2):
+        db.add(
+            PriceHistory(
+                symbol="CDR",
+                price=Decimal(f"10{day}"),
+                currency="PLN",
+                timestamp=datetime(2026, 10, day),
+                source="twelvedata",
+            )
+        )
+    db.commit()
+
+    response = client.get("/instruments/CDR/prices", params={"limit": 2})
+
+    data = response.json()
+    assert data["total"] == 3
+    assert [item["timestamp"] for item in data["items"]] == [
+        "2026-10-03T00:00:00Z",
+        "2026-10-02T00:00:00Z",
+    ]
+    assert data["latest_price_in_base_currency"] == "103.00"
+
+
+def test_price_history_unknown_symbol(client: TestClient) -> None:
+    assert client.get("/instruments/NOPE/prices").status_code == 404
+    assert client.get("/instruments/NOPE/prices", params={"limit": 0}).status_code == 422
+
+
+def test_instrument_with_price_history_cannot_be_deleted(
+    client: TestClient, db: Session
+) -> None:
+    client.post("/instruments", json={"symbol": "CDR", "name": "CD Projekt", "asset_type": "STOCK"})
+    db.add(
+        PriceHistory(
+            symbol="CDR",
+            price=Decimal("150"),
+            currency="PLN",
+            timestamp=datetime(2026, 10, 2),
+            source="twelvedata",
+        )
+    )
+    db.commit()
+
+    assert client.delete("/instruments/CDR").status_code == 409
+
+
+def test_forex_instrument_crud_with_slash(client: TestClient) -> None:
+    created = client.post(
+        "/instruments",
+        json={"symbol": "eur/usd", "name": "Euro / US Dollar", "asset_type": "forex", "currency": "USD"},
+    )
+
+    assert created.status_code == 201
+    assert created.json()["asset_type"] == "FOREX"
+    assert client.get("/instruments/EUR/USD").json()["symbol"] == "EUR/USD"
+    assert client.patch("/instruments/EUR/USD", json={"notes": "x"}).status_code == 200
+    assert client.delete("/instruments/EUR/USD").status_code == 204
+
+
+# ============================================================================
+# Symbol validation on POST /instruments
+# ============================================================================
+
+
+def test_create_instrument_verifies_symbol(
+    client: TestClient, use_provider: Callable
+) -> None:
+    use_provider({"AAPL": quote("AAPL", "227.79")})
+
+    created = client.post(
+        "/instruments", json={"symbol": "aapl", "name": "Apple", "asset_type": "STOCK"}
+    )
+    unknown = client.post(
+        "/instruments", json={"symbol": "NOPE", "name": "Nope", "asset_type": "STOCK"}
+    )
+
+    assert created.status_code == 201
+    assert created.json()["currency"] == "USD"  # taken from Twelve Data
+    assert unknown.status_code == 422
+    assert "not found in Twelve Data" in unknown.json()["detail"]
+    assert client.get("/instruments/NOPE").status_code == 404
+
+
+def test_create_instrument_keeps_explicit_currency(
+    client: TestClient, use_provider: Callable
+) -> None:
+    use_provider({"AAPL": quote("AAPL", "227.79")})
+
+    created = client.post(
+        "/instruments",
+        json={"symbol": "AAPL", "name": "Apple", "asset_type": "STOCK", "currency": "EUR"},
+    )
+
+    assert created.status_code == 201
+    assert created.json()["currency"] == "EUR"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        error(429, "You have run out of API credits"),
+        httpx.ConnectError("down"),
+        error(401, "invalid api key"),
+    ],
+)
+def test_create_instrument_unverifiable_symbol(
+    client: TestClient, use_provider: Callable, response: object
+) -> None:
+    use_provider({"AAPL": response})
+
+    created = client.post(
+        "/instruments", json={"symbol": "AAPL", "name": "Apple", "asset_type": "STOCK"}
+    )
+
+    assert created.status_code == 503
+    assert client.get("/instruments/AAPL").status_code == 404
+
+
+def test_create_instrument_symbol_without_price_is_accepted(
+    client: TestClient, use_provider: Callable
+) -> None:
+    use_provider({"NEW": {"symbol": "NEW", "datetime": "2026-10-02"}})
+
+    created = client.post(
+        "/instruments", json={"symbol": "NEW", "name": "New", "asset_type": "STOCK"}
+    )
+
+    assert created.status_code == 201
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"symbol": "PLN", "name": "Cash", "asset_type": "CASH"},
+        {"symbol": "VWCE", "name": "Vanguard", "asset_type": "ETF", "data_source": "stooq"},
+    ],
+)
+def test_create_instrument_skips_verification(
+    client: TestClient, use_provider: Callable, payload: dict
+) -> None:
+    use_provider({})
+
+    assert client.post("/instruments", json=payload).status_code == 201
+
+
+# ============================================================================
+# Scheduler
+# ============================================================================
+
+
+def test_scheduler_runs_daily_at_18_utc() -> None:
+    scheduler = price_scheduler.create_scheduler()
+    job = scheduler.get_job(price_scheduler.JOB_ID)
+    now = datetime(2026, 10, 5, 12, 0, tzinfo=timezone.utc)
+
+    next_run = job.trigger.get_next_fire_time(None, now)
+
+    assert next_run == datetime(2026, 10, 5, 18, 0, tzinfo=timezone.utc)
+    assert job.max_instances == 1
+
+
+def test_scheduler_not_started_without_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PRICE_SCHEDULER_ENABLED", "true")
+    monkeypatch.setenv("TWELVE_DATA_API_KEY", "")
+    assert price_scheduler.start_scheduler() is None
+
+    monkeypatch.setenv("PRICE_SCHEDULER_ENABLED", "false")
+    monkeypatch.setenv("TWELVE_DATA_API_KEY", API_KEY)
+    assert price_scheduler.start_scheduler() is None
+
+
+def test_scheduler_starts_with_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PRICE_SCHEDULER_ENABLED", "true")
+    monkeypatch.setenv("TWELVE_DATA_API_KEY", API_KEY)
+
+    scheduler = price_scheduler.start_scheduler()
+    try:
+        assert scheduler is not None
+        assert scheduler.running
+        next_run = scheduler.get_job(price_scheduler.JOB_ID).next_run_time
+        assert (next_run.hour, next_run.minute) == (18, 0)
+        assert next_run.utcoffset().total_seconds() == 0
+    finally:
+        scheduler.shutdown(wait=False)
+
+
+def job_logs(db: Session) -> list[Log]:
+    db.expire_all()
+    return list(
+        db.scalars(
+            select(Log).where(Log.user_action == price_scheduler.JOB_USER_ACTION)
+        )
+    )
+
+
+def test_scheduled_job_logs_summary_to_database(
+    db: Session, session_factory: sessionmaker[Session]
+) -> None:
+    add_tracked(db)
+    provider = make_provider(
+        {
+            "AAPL": quote("AAPL", "227.79"),
+            "CDR": quote("CDR", "150.5", currency="PLN"),
+            "MSFT": error(404, "symbol not found"),
+            "USD/PLN": forex_quote("USD/PLN", "3.9512"),
+        }
+    )
+
+    summary = price_scheduler.run_scheduled_refresh(
+        session_factory=session_factory, provider_factory=lambda: provider
+    )
+
+    assert summary is not None
+    assert len(summary.refreshed) == 3
+    logs = job_logs(db)
+    assert len(logs) == 1
+    assert logs[0].level == "WARNING"
+    assert "refreshed=3 failed=1" in logs[0].message
+    assert "MSFT" in logs[0].message
+    assert logs[0].endpoint == price_scheduler.JOB_ENDPOINT
+    assert logs[0].logger_name == "eclipsis.prices.scheduler"
+
+
+def test_scheduled_job_success_is_logged_as_info(
+    db: Session, session_factory: sessionmaker[Session]
+) -> None:
+    provider = make_provider({})
+
+    price_scheduler.run_scheduled_refresh(
+        session_factory=session_factory, provider_factory=lambda: provider
+    )
+
+    logs = job_logs(db)
+    assert [log.level for log in logs] == ["INFO"]
+    assert "requested=0 refreshed=0 failed=0" in logs[0].message
+
+
+@pytest.mark.parametrize(
+    ("provider", "level", "text"),
+    [
+        (None, "WARNING", "TWELVE_DATA_API_KEY is not set"),
+        (make_provider({"AAPL": error(401, "invalid api key")}), "ERROR", "401"),
+    ],
+)
+def test_scheduled_job_failures_are_logged(
+    db: Session,
+    session_factory: sessionmaker[Session],
+    provider: TwelveDataProvider | None,
+    level: str,
+    text: str,
+) -> None:
+    add_tracked(db)
+
+    result = price_scheduler.run_scheduled_refresh(
+        session_factory=session_factory, provider_factory=lambda: provider
+    )
+
+    assert result is None
+    logs = job_logs(db)
+    assert [log.level for log in logs] == [level]
+    assert text in logs[0].message
+
+
+def test_scheduled_job_unexpected_error_is_logged_with_traceback(
+    db: Session,
+    session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("database exploded")
+
+    monkeypatch.setattr(price_scheduler, "refresh_prices", boom)
+
+    result = price_scheduler.run_scheduled_refresh(
+        session_factory=session_factory, provider_factory=lambda: make_provider({})
+    )
+
+    assert result is None
+    logs = job_logs(db)
+    assert logs[0].level == "ERROR"
+    assert "database exploded" in logs[0].exception
+
+
+def test_scheduled_job_skips_when_refresh_running(
+    db: Session, session_factory: sessionmaker[Session]
+) -> None:
+    with _refresh_lock:
+        price_scheduler.run_scheduled_refresh(
+            session_factory=session_factory, provider_factory=lambda: make_provider({})
+        )
+
+    assert "another refresh is running" in job_logs(db)[0].message
+
+
+def test_scheduled_job_never_raises_when_database_is_down() -> None:
+    def broken_session() -> Session:
+        raise RuntimeError("database unavailable")
+
+    result = price_scheduler.run_scheduled_refresh(
+        session_factory=broken_session, provider_factory=lambda: make_provider({})
+    )
+
+    assert result is None

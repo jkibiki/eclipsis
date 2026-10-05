@@ -89,7 +89,7 @@ jobs:
       - name: Run pytest with coverage
         run: >-
           python -m pytest -v
-          --cov=main --cov=models --cov=schemas --cov=logging_config --cov=routes
+          --cov=main --cov=models --cov=schemas --cov=logging_config --cov=routes --cov=prices
           --cov-report=term-missing
           --cov-report=xml
           --junitxml=junit.xml

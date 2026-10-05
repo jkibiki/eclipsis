@@ -11,6 +11,8 @@ portfolio.
 | `GET/POST /portfolio`, `GET/PUT/DELETE /portfolio/{symbol}` | Portfolio holdings |
 | `GET/POST /instruments`, `GET/PATCH/DELETE /instruments/{symbol}` | Instrument catalogue (`?asset_type=ETF` filter) |
 | `GET/POST /transactions`, `GET/PATCH /transactions/{id}` | Transaction ledger (`?symbol=VWCE&transaction_type=BUY` filters) |
+| `POST /prices/refresh` | Fetch the latest daily prices from Twelve Data for every portfolio and watchlist symbol, see [Prices](#prices-twelve-data) |
+| `GET /instruments/{symbol}/prices` | Stored price history (newest first, `?limit=100`) with `last_updated` and the latest price in `BASE_CURRENCY` |
 | `GET /logs`, `GET /logs/summary`, `GET /logs/errors` | Application logs stored in PostgreSQL (`?level=ERROR&days=7`); require the `X-API-Key` header (`LOGS_API_KEY`), see [docs/LOGGING.md](docs/LOGGING.md) |
 
 Interactive documentation (Swagger UI): `http://127.0.0.1:8000/docs`.
@@ -25,7 +27,8 @@ Interactive documentation (Swagger UI): `http://127.0.0.1:8000/docs`.
   must be a 3-letter code (`EUR`, `PLN`, ...). ISIN must have the
   `CC` + 9 alphanumerics + check-digit shape (the checksum is not verified).
 - Instrument `asset_type`: `ETF`, `STOCK`, `BOND`, `FUND`, `CRYPTO`,
-  `COMMODITY`, `CASH`, `OTHER`. The instrument symbol is immutable (price
+  `COMMODITY`, `CASH`, `FOREX`, `OTHER`. Forex pairs use a slash
+  (`EUR/USD`, also in URLs: `/instruments/EUR/USD`). The instrument symbol is immutable (price
   history references it); an instrument with price history cannot be deleted
   (`409`).
 - Transaction `transaction_type`: `BUY`, `SELL`, `DIVIDEND`. A transaction
@@ -74,6 +77,10 @@ Copy-Item .env.example .env
 | `ENVIRONMENT`, `LOG_LEVEL`, `LOG_TO_DB`, `LOG_TO_CONSOLE`, `LOG_FILE` | Logging (see [docs/LOGGING.md](docs/LOGGING.md)) | `development` (default): console, DEBUG |
 | `LOGS_API_KEY` | API key for `GET /logs*` (`X-API-Key` header); empty disables those endpoints | output of `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
 | `API_LOG_LEVEL`, `API_LOG_TO_CONSOLE` | Logging of the Compose API container (always `production`) | `INFO`, `false` |
+| `TWELVE_DATA_API_KEY` | Twelve Data price provider; empty disables price refresh, symbol validation and the daily job | key from twelvedata.com (see [Prices](#prices-twelve-data)) |
+| `TWELVE_DATA_REQUESTS_PER_MINUTE` | Throttle for Twelve Data requests | `8` (default, free plan) |
+| `BASE_CURRENCY` | Currency used to value prices | `PLN` (default) |
+| `PRICE_SCHEDULER_ENABLED` | Daily automatic price refresh at 18:00 UTC | `true` (default) |
 
 **Which database URL?**
 
@@ -114,7 +121,7 @@ the database from `DATABASE_URL`, and PostgreSQL does not need to be running:
 ```powershell
 python -m pytest
 python -m pytest -v tests\test_transactions.py   # single file
-python -m pytest --cov=main --cov=models --cov=schemas --cov=logging_config --cov=routes --cov-report=term-missing
+python -m pytest --cov=main --cov=models --cov=schemas --cov=logging_config --cov=routes --cov=prices --cov-report=term-missing
 ```
 
 Optionally run the same tests against a **dedicated** PostgreSQL test
@@ -134,6 +141,64 @@ PostgreSQL service container, with a coverage report. Results appear as
 checks on the commit/PR; details, the coverage summary and the
 `coverage.xml`/`junit.xml` artifacts are under the **Actions** tab. Run the
 tests locally before pushing.
+
+## Prices (Twelve Data)
+
+Daily prices of stocks, ETFs and forex pairs come from
+[Twelve Data](https://twelvedata.com/) (`/quote`, `interval=1day`).
+
+**Getting an API key:** create a free account at
+<https://twelvedata.com/> (*Sign up*), then copy the key from the dashboard
+(*API Keys*). Put it in `.env` (never commit it) and restart the API
+(`docker compose up -d --wait` on the Pi):
+
+```
+TWELVE_DATA_API_KEY=<your key>
+```
+
+The free *Basic* plan allows 8 requests per minute and 800 per day and covers
+US stocks/ETFs and forex. Many non-US listings (e.g. `VWCE` on XETRA) need a
+paid plan; Twelve Data then reports the symbol as unavailable.
+
+**Refresh mechanism:**
+
+- `POST /prices/refresh` fetches the latest daily close for every symbol in
+  the portfolio and the watchlist, then the FX rates `CUR/BASE` needed to
+  value them in `BASE_CURRENCY` (e.g. `USD/PLN`). One request per symbol;
+  requests are throttled to `TWELVE_DATA_REQUESTS_PER_MINUTE` (8 by default),
+  so 20 symbols take about 2.5 minutes. The response lists `refreshed` prices
+  and `failed` symbols with the reason (unknown symbol, missing price,
+  network error). On a rate limit the remaining symbols are skipped and
+  reported as failed; a second refresh while one is running returns `409`.
+  Without an API key the endpoint returns `503`.
+- A scheduled job (APScheduler, inside the API process) runs the same refresh
+  **every day at 18:00 UTC**. Its summary and errors are recorded in the
+  `logs` table (`user_action = prices.scheduled_refresh`, `endpoint =
+  SCHEDULER daily_price_refresh`), visible via `GET /logs`. Disable it with
+  `PRICE_SCHEDULER_ENABLED=false`.
+- Prices are stored in the `price_history` table (`symbol`, `price`,
+  `currency`, `timestamp`, `source`, `fetched_at`) as `NUMERIC` and handled as
+  `Decimal`, never `float`; JSON returns them as strings. One row per symbol,
+  trading day and source: refreshing again the same day updates the row.
+  All times are UTC; daily quotes are stored at 00:00 UTC of the trading
+  date. Run `python models.py` (done on container start) to create the table.
+- `POST /instruments` verifies the symbol in Twelve Data first (`422` if
+  unknown, `503` if it cannot be checked, e.g. rate limit or network error).
+  If `currency` is omitted, the currency reported by Twelve Data is used.
+  Verification is skipped without an API key, for `CASH` and for instruments
+  whose `data_source` is not `twelvedata`.
+
+**Last updated:** `GET /instruments/{symbol}/prices` returns `last_updated`
+(when the price was last fetched, UTC), the `latest` price with its trading
+date (`timestamp`) and `source`, the `fx_rate` to `BASE_CURRENCY` and
+`latest_price_in_base_currency` (rounded half-up to 0.01; `null` when no FX
+rate is stored yet).
+
+```powershell
+Invoke-RestMethod -Method POST http://127.0.0.1:8000/prices/refresh
+Invoke-RestMethod http://127.0.0.1:8000/instruments/AAPL/prices
+Invoke-RestMethod http://127.0.0.1:8000/instruments/USD/PLN/prices
+```
 
 ## Logging
 
