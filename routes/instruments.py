@@ -44,7 +44,7 @@ SYMBOL_RE = re.compile(SYMBOL_PATTERN)
 
 def _normalize_symbol(symbol: str) -> str:
     symbol = symbol.strip().upper()
-    if not SYMBOL_RE.fullmatch(symbol):
+    if len(symbol) > 20 or not SYMBOL_RE.fullmatch(symbol):
         raise HTTPException(status_code=422, detail="Invalid instrument symbol")
     return symbol
 

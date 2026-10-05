@@ -1,10 +1,10 @@
 """Exchange-aware daily-close fallback, with bounded retries and cooldowns."""
 
-import logging
 import time
 from datetime import date, datetime
 from decimal import Decimal
 
+from logging_config import get_logger
 from prices.providers import (
     EXCHANGE_CURRENCIES,
     ISO_CURRENCIES,
@@ -19,14 +19,16 @@ from prices.providers import (
     validate_symbol,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger("prices.router")
 
 
 class PriceProviderRouter:
     """Seven calendar days of tolerance includes weekends and market holidays.
 
     Rate-limited sources cool down without blocking other sources or symbols.
-    Retry delays are at most four seconds; cooldowns are at most five minutes.
+    Retry delays are at most four seconds. Retry-After controls how long a
+    source is skipped, never how long the refresh blocks.
+    Known adjusted/unadjusted closes and unknown adjustment status are retained.
     """
 
     def __init__(
@@ -50,6 +52,8 @@ class PriceProviderRouter:
         if "." not in symbol:
             return ("twelvedata", "yfinance")
         suffix = symbol.rsplit(".", 1)[1]
+        if suffix in ("A", "B"):
+            return ("twelvedata", "yfinance")
         if suffix == "WA":
             return ("stooq", "yfinance")
         if suffix in EXCHANGE_CURRENCIES:
@@ -63,7 +67,7 @@ class PriceProviderRouter:
             or not quote.price.is_finite() or quote.price <= 0
             or not isinstance(quote.currency, str) or quote.currency not in ISO_CURRENCIES
             or not isinstance(quote.timestamp, datetime)
-            or (quote.adjusted is not None and quote.adjusted is not False)
+            or (quote.adjusted is not None and not isinstance(quote.adjusted, bool))
         ):
             raise InvalidResponseError("Invalid daily quote")
         age = (self._today() - quote.trading_date).days
@@ -106,7 +110,12 @@ class PriceProviderRouter:
                 continue
             for attempt in range(self.max_retries + 1):
                 try:
-                    return self._validate(provider.get_daily_quote(symbol), symbol, source)
+                    quote = self._validate(provider.get_daily_quote(symbol), symbol, source)
+                    logger.info(
+                        "Price quote provider=%s source=%s symbol=%s trading_date=%s",
+                        source, quote.source, symbol, quote.trading_date.isoformat(),
+                    )
+                    return quote
                 except PriceProviderError as exc:
                     error = exc
                 except Exception:
@@ -115,7 +124,7 @@ class PriceProviderRouter:
                     delay = error.retry_after
                     if not isinstance(delay, (int, float)) or not Decimal(str(delay)).is_finite():
                         delay = 60.0
-                    self._cooldowns[source] = self._clock() + min(max(delay, 1.0), 300.0)
+                    self._cooldowns[source] = self._clock() + max(delay, 0.0)
                 logger.warning(
                     "Price fallback provider=%s symbol=%s reason=%s",
                     source, symbol, self._reason(error),

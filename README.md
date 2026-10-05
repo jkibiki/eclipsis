@@ -83,6 +83,7 @@ Copy-Item .env.example .env
 | `TWELVE_DATA_REQUESTS_PER_MINUTE` | Throttle for Twelve Data requests | `8` (default, free plan) |
 | `BASE_CURRENCY` | Currency used to value prices | `PLN` (default) |
 | `PRICE_SCHEDULER_ENABLED` | Daily automatic price refresh at 18:00 UTC | `true` (default) |
+| `PRICE_STARTUP_REFRESH_ENABLED` | Background freshness check and missed-run recovery on startup | `true` (default) |
 
 **Which database URL?**
 
@@ -181,6 +182,11 @@ for Warsaw (not `PKO`, which is ambiguous and would be routed as US).
 The Stooq adapter maps `PKO.WA` to Stooq's `pko`; `.DE` stays `.de`.
 Use `EUR/USD` for forex. Invalid/control characters and unknown exchange
 mappings are rejected, rather than guessing a different instrument.
+US share-class notation such as `BRK.B`/`BRK.A` is routed as US; Yahoo's
+adapter translates it to `BRK-B`/`BRK-A` while preserving the canonical symbol.
+Stooq uses structured historical CSV (`/q/d/l/`), not HTML scraping or an
+intraday quote. It conservatively requests bars through the previous calendar
+day; a refresh after today's close may therefore still use the prior session.
 
 **Refresh mechanism:**
 
@@ -216,7 +222,8 @@ mappings are rejected, rather than guessing a different instrument.
   All times are UTC; daily quotes are stored at 00:00 UTC of the trading
   date. `instrument_id` links registered instruments; it is nullable for
   FX/portfolio symbols without an instrument entry. `adjusted=false` identifies
-  Yahoo's unadjusted close; `null` means the source's adjustment basis is
+  Yahoo's `Close` with `auto_adjust=False` (Yahoo may still account for splits);
+  `null` means the source's adjustment basis is
   unspecified (Twelve Data quotes / Stooq). Do not mix adjustment bases for
   performance analysis. Run `python models.py` (done on container start) to
   create/upgrade the table and backfill existing dates and instrument links.
@@ -241,6 +248,10 @@ previous completed close. No cached/fabricated price is returned as a successful
 refresh when all providers fail. Historical rows remain readable, with their
 original dates; failed attempts never advance `last_updated`. Stored FX
 conversions are historical too, not a guarantee of a live exchange rate.
+When Twelve Data reports an open market (including weekday forex), the adapter
+fetches a completed daily bar rather than using an intraday quote. Yahoo's
+same-day bar is accepted only when exchange-session metadata proves the session
+has ended; otherwise the previous completed close is used.
 
 **Access and terms:** `yfinance` is unofficial and Yahoo data is intended for
 personal use; review [yfinance's notice](https://github.com/ranaroussi/yfinance)

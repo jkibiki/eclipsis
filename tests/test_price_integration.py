@@ -126,7 +126,7 @@ def test_no_key_still_enables_free_providers(monkeypatch):
         close_price_provider()
 
 
-@pytest.mark.parametrize("symbol", ["AAPL&apikey=bad", "AAPL\nX", "../AAPL"])
+@pytest.mark.parametrize("symbol", ["AAPL&apikey=bad", "AAPL\nX", "../AAPL", "AAPL..DE", "AAPL."])
 def test_invalid_symbol_is_rejected_before_storage(client, symbol):
     response = client.post("/instruments", json={
         "symbol": symbol, "name": "Invalid", "asset_type": "STOCK",

@@ -55,15 +55,15 @@ def stooq(response, calls=None, **kwargs):
         return response
     return StooqProvider(
         client=httpx.Client(transport=httpx.MockTransport(handler)),
-        requests_per_minute=0, **kwargs,
+        requests_per_minute=0, today=lambda: TODAY, **kwargs,
     )
 
 
-def csv_quote(symbol="PKO", day="2026-10-02", close="51.20"):
+def csv_quote(day="2026-10-02", close="51.20"):
     return httpx.Response(
         200,
-        text=f"Symbol,Date,Time,Open,High,Low,Close,Volume\n"
-        f"{symbol},{day},17:00:00,50,52,49,{close},1000\n",
+        text=f"Date,Open,High,Low,Close,Volume\n"
+        f"{day},50,52,49,{close},1000\n",
     )
 
 
@@ -71,23 +71,25 @@ def csv_quote(symbol="PKO", day="2026-10-02", close="51.20"):
     ("symbol", "mapped", "currency"),
     [("PKO.WA", "pko", "PLN"), ("vwce.de", "vwce.de", "EUR")],
 )
-def test_stooq_uses_structured_latest_endpoint_and_explicit_mappings(symbol, mapped, currency):
+def test_stooq_uses_completed_history_endpoint_and_explicit_mappings(symbol, mapped, currency):
     calls = []
-    quote = stooq(csv_quote(mapped.upper()), calls, timeout=99).get_daily_quote(symbol)
+    quote = stooq(csv_quote(), calls, timeout=99).get_daily_quote(symbol)
     assert quote.symbol == symbol.upper()
     assert quote.price == Decimal("51.20")
     assert quote.currency == currency
     assert quote.trading_date == date(2026, 10, 2)
     assert quote.adjusted is None
     assert calls[0].url.host == "stooq.pl"
-    assert calls[0].url.path == "/q/l/"
+    assert calls[0].url.path == "/q/d/l/"
     assert dict(calls[0].url.params) == {
-        "s": mapped, "f": "sd2t2ohlcv", "h": "", "e": "csv",
+        "s": mapped, "i": "d", "d1": "20260904", "d2": "20261004",
     }
     assert calls[0].extensions["timeout"]["read"] == 10
 
 
-@pytest.mark.parametrize("symbol", ["PKO", "VWCE.XX", "AAPL", "EUR/PLN", "VOD.L"])
+@pytest.mark.parametrize("symbol", [
+    "PKO", "VWCE.XX", "AAPL", "EUR/PLN", "VOD.L", "PKO.DE.WA", "VWCE.DE.WA",
+])
 def test_stooq_never_guesses_mapping_or_currency(symbol):
     calls = []
     with pytest.raises(SymbolNotFoundError):
@@ -99,7 +101,7 @@ def test_stooq_never_guesses_mapping_or_currency(symbol):
     "response",
     [httpx.Response(200, text="<html>secret</html>"),
      csv_quote(day="N/D"), csv_quote(close="NaN"), csv_quote(close="-1"),
-     csv_quote(symbol="OTHER"), csv_quote(day="20261002")],
+     csv_quote(day="2026-10-05"), csv_quote(day="20261002")],
 )
 def test_stooq_rejects_malformed_daily_data(response):
     with pytest.raises(InvalidResponseError):
@@ -109,6 +111,17 @@ def test_stooq_rejects_malformed_daily_data(response):
 def test_stooq_missing_data_is_unsupported():
     with pytest.raises(SymbolNotFoundError):
         stooq(csv_quote(close="N/D")).get_daily_quote("PKO.WA")
+
+
+def test_stooq_selects_latest_completed_bar_from_unsorted_history():
+    response = httpx.Response(200, text=(
+        "Date,Open,High,Low,Close,Volume\n"
+        "2026-10-02,50,52,49,51.20,1000\n"
+        "2026-10-01,50,51,49,50.10,1000\n"
+    ))
+    quote = stooq(response).get_daily_quote("PKO.WA")
+    assert quote.price == Decimal("51.20")
+    assert quote.trading_date == date(2026, 10, 2)
 
 
 @pytest.mark.parametrize(
@@ -131,7 +144,7 @@ class History:
         return iter(self.entries)
 
 
-def yahoo(entries=None, currency="USD", error=None):
+def yahoo(entries=None, currency="USD", error=None, metadata=None, now=None):
     ticker = Mock()
     ticker.history.return_value = History(
         entries if entries is not None else
@@ -139,10 +152,11 @@ def yahoo(entries=None, currency="USD", error=None):
          (datetime(2026, 10, 5), {"Close": "999"})]
     )
     ticker.history.side_effect = error
-    ticker._price_history = SimpleNamespace(_history_metadata={"currency": currency})
+    ticker._price_history = SimpleNamespace(_history_metadata=metadata or {"currency": currency})
     provider = YFinanceProvider(
         ticker_factory=Mock(return_value=ticker), today=lambda: TODAY,
         requests_per_minute=0,
+        now=now or (lambda: datetime(2026, 10, 5, 11, tzinfo=timezone.utc)),
     )
     return provider, ticker
 
@@ -164,6 +178,64 @@ def test_yahoo_selects_latest_completed_unadjusted_close_and_metadata_currency()
 def test_yahoo_uses_exchange_local_index_date():
     provider, _ = yahoo([(datetime(2026, 10, 2, tzinfo=timezone.utc), {"Close": "3"})])
     assert provider.get_daily_quote("AAPL").trading_date == date(2026, 10, 2)
+
+
+@pytest.mark.parametrize(
+    ("hour", "expected_day"), [(15, date(2026, 10, 2)), (16, TODAY)],
+)
+def test_yahoo_includes_today_only_after_proven_exchange_close(hour, expected_day):
+    metadata = {
+        "currency": "EUR", "exchangeTimezoneName": "Europe/Berlin",
+        "currentTradingPeriod": {"regular": {
+            "end": int(datetime(2026, 10, 5, 15, 30, tzinfo=timezone.utc).timestamp()),
+        }},
+    }
+    provider, _ = yahoo(
+        currency="EUR", metadata=metadata,
+        now=lambda: datetime(2026, 10, 5, hour, tzinfo=timezone.utc),
+    )
+    quote = provider.get_daily_quote("VWCE.DE")
+    assert quote.trading_date == expected_day
+    assert quote.price == (Decimal("999") if expected_day == TODAY else Decimal("123.45"))
+
+
+def test_yahoo_different_session_date_does_not_prove_today_completed():
+    provider, ticker = yahoo(now=lambda: datetime(2026, 10, 5, 23, tzinfo=timezone.utc))
+    ticker._price_history._history_metadata.update({
+        "exchangeTimezoneName": "Europe/Berlin",
+        "currentTradingPeriod": {"regular": {
+            "end": int(datetime(2026, 10, 2, 15, 30, tzinfo=timezone.utc).timestamp()),
+        }},
+    })
+    assert provider.get_daily_quote("VWCE.DE").trading_date == date(2026, 10, 2)
+
+
+@pytest.mark.parametrize("hour", [15, 16])
+@pytest.mark.parametrize("as_pandas", [False, True])
+def test_yahoo_formatted_timezone_aware_session_end_is_supported(hour, as_pandas):
+    from zoneinfo import ZoneInfo
+    end = datetime(2026, 10, 5, 17, 30, tzinfo=ZoneInfo("Europe/Berlin"))
+    if as_pandas:
+        import pandas as pd
+        end = pd.Timestamp(end)
+    provider, _ = yahoo(
+        currency="EUR", metadata={
+            "currency": "EUR", "exchangeTimezoneName": "Europe/Berlin",
+            "currentTradingPeriod": {"regular": {"end": end}},
+        },
+        now=lambda: datetime(2026, 10, 5, hour, tzinfo=timezone.utc),
+    )
+    quote = provider.get_daily_quote("VWCE.DE")
+    assert quote.trading_date == (TODAY if hour == 16 else date(2026, 10, 2))
+
+
+@pytest.mark.parametrize("symbol", ["BRK.A", "BRK.B"])
+def test_yahoo_share_classes_map_internal_ticker_and_preserve_canonical_symbol(symbol):
+    provider, _ = yahoo()
+    quote = provider.get_daily_quote(symbol)
+    provider._ticker_factory.assert_called_once_with(symbol.replace(".", "-"))
+    assert quote.symbol == symbol
+    assert router({})._routes(symbol) == ("twelvedata", "yfinance")
 
 
 def test_yahoo_minor_units_are_converted_not_mislabelled():
@@ -264,7 +336,8 @@ def test_invalid_or_unknown_exchange_does_not_call_providers(symbol):
         {"currency": "XYZ"},
         {"symbol": "OTHER"},
         {"source": "wrong"},
-        {"adjusted": True},
+        {"adjusted": "true"},
+        {"adjusted": 0},
     ],
 )
 def test_router_rejects_bad_quotes_and_falls_back_without_retry(invalid):
@@ -282,6 +355,19 @@ def test_weekend_and_seven_calendar_day_tolerance():
     for day in (date(2026, 10, 2), date(2026, 9, 28)):
         quote = daily(timestamp=datetime.combine(day, datetime.min.time()))
         assert router({"yfinance": adapter(quote)}).get_daily_quote("AAPL") == quote
+
+
+@pytest.mark.parametrize("adjusted", [True, False, None])
+def test_router_preserves_known_or_unknown_adjustment_state(adjusted):
+    quote = daily(adjusted=adjusted)
+    assert router({"yfinance": adapter(quote)}).get_daily_quote("AAPL").adjusted is adjusted
+
+
+def test_router_logs_success_to_application_logger(caplog):
+    caplog.set_level("INFO", logger="eclipsis.prices.router")
+    router({"yfinance": adapter()}).get_daily_quote("AAPL")
+    assert "provider=yfinance source=yfinance symbol=AAPL trading_date=2026-10-02" in caplog.text
+    assert any(record.name == "eclipsis.prices.router" for record in caplog.records)
 
 
 def test_network_retries_are_bounded_and_backoff_is_injected():
@@ -339,6 +425,9 @@ def test_rate_limit_cools_down_source_across_symbols_without_sleeping():
     assert primary.get_daily_quote.call_count == 1
     assert sleeps == []
     now[0] = 301
+    routed.get_daily_quote("MSFT")
+    assert primary.get_daily_quote.call_count == 1
+    now[0] = 1000000
     routed.get_daily_quote("MSFT")
     assert primary.get_daily_quote.call_count == 2
 
@@ -405,6 +494,139 @@ def test_twelve_data_parses_rate_limit_header_and_masks_error_text():
         provider.get_daily_quote("AAPL")
     assert info.value.retry_after == 75
     assert "secret" not in str(info.value)
+
+
+def test_twelve_data_does_not_accept_explicitly_in_progress_daily_quote():
+    provider = TwelveDataProvider(
+        "secret", requests_per_minute=0,
+        client=httpx.Client(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={
+                "close": "123.45", "currency": "USD", "datetime": "2026-10-05",
+                "is_market_open": True,
+            })
+        )),
+    )
+    with pytest.raises(PriceProviderError):
+        provider.get_daily_quote("AAPL")
+
+
+@pytest.mark.parametrize("symbol", ["EUR/USD", "AAPL"])
+def test_twelve_data_open_market_fetches_previous_completed_daily_bar_with_throttle(symbol):
+    calls, sleeps = [], []
+    now = [0.0]
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    def handler(request):
+        calls.append(request)
+        if request.url.path == "/quote":
+            return httpx.Response(200, json={
+                "symbol": symbol, "close": "999", "currency": "USD",
+                "datetime": "2026-10-05", "is_market_open": True,
+            })
+        return httpx.Response(200, json={
+            "meta": {"symbol": symbol, "currency": "USD"},
+            "values": [
+                {"datetime": "2026-10-05", "close": "999"},
+                {"datetime": "2026-10-02", "close": "1.2345"},
+                {"datetime": "2026-10-01", "close": "1.2"},
+            ],
+        })
+
+    provider = TwelveDataProvider(
+        "secret", today=lambda: TODAY, clock=lambda: now[0], sleep=sleep,
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    quote = provider.get_daily_quote(symbol)
+    assert quote.price == Decimal("1.2345")
+    assert quote.trading_date == date(2026, 10, 2)
+    assert quote.currency == "USD"
+    assert quote.adjusted is None
+    assert [request.url.path for request in calls] == ["/quote", "/time_series"]
+    assert dict(calls[1].url.params) == {
+        "symbol": symbol, "interval": "1day", "outputsize": "3", "adjust": "none",
+    }
+    assert sleeps == [7.5]
+    assert all("secret" not in str(request.url) for request in calls)
+
+
+@pytest.mark.parametrize("returned_symbol", ["MSFT", "", None, 123])
+def test_twelve_data_rejects_mismatched_or_invalid_response_symbol(returned_symbol):
+    provider = TwelveDataProvider(
+        "secret", requests_per_minute=0,
+        client=httpx.Client(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={
+                "symbol": returned_symbol, "close": "123.45", "currency": "USD",
+                "datetime": "2026-10-02",
+            })
+        )),
+    )
+    with pytest.raises(InvalidResponseError):
+        provider.get_daily_quote("AAPL")
+
+
+def test_twelve_data_normalizes_matching_response_symbol():
+    provider = TwelveDataProvider(
+        "secret", requests_per_minute=0,
+        client=httpx.Client(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={
+                "symbol": " aapl ", "close": "123.45", "currency": "USD",
+                "datetime": "2026-10-02",
+            })
+        )),
+    )
+    assert provider.get_daily_quote("AAPL").symbol == "AAPL"
+
+
+@pytest.mark.parametrize("message", [
+    "This symbol is available starting with the Grow plan. secret",
+    "Upgrade your plan for this instrument. secret",
+    "The current plan does not provide access. secret",
+    "Access denied for this instrument. secret",
+])
+@pytest.mark.parametrize("http_status", [200, 404])
+def test_twelve_data_plan_refusal_404_is_permission_not_unknown_symbol(message, http_status):
+    provider = TwelveDataProvider(
+        "secret", requests_per_minute=0,
+        client=httpx.Client(transport=httpx.MockTransport(
+            lambda request: httpx.Response(http_status, json={
+                "status": "error", "code": 404, "message": message,
+            })
+        )),
+    )
+    with pytest.raises(PermissionDeniedError) as info:
+        provider.get_daily_quote("VWCE.DE")
+    assert "secret" not in str(info.value)
+    assert "plan" not in str(info.value)
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"), [(429, RateLimitError), (503, ProviderNetworkError)],
+)
+def test_twelve_data_http_status_takes_priority_over_conflicting_payload(status, expected):
+    provider = TwelveDataProvider(
+        "secret", requests_per_minute=0,
+        client=httpx.Client(transport=httpx.MockTransport(
+            lambda request: httpx.Response(status, json={
+                "status": "error", "code": 404, "message": "Upgrade your plan secret",
+            }, headers={"Retry-After": "120"})
+        )),
+    )
+    with pytest.raises(expected) as info:
+        provider.get_daily_quote("AAPL")
+    assert "secret" not in str(info.value)
+    if isinstance(info.value, RateLimitError):
+        assert info.value.retry_after == 120
+
+
+def test_provider_symbol_validation_supports_leading_digits_without_malformed_separators():
+    from prices.providers import validate_symbol
+    assert validate_symbol("3MINDIA.DE") == "3MINDIA.DE"
+    assert validate_symbol("1ETF") == "1ETF"
+    with pytest.raises(SymbolNotFoundError):
+        validate_symbol("PKO..WA")
 
 
 @pytest.mark.parametrize("status", [200, 403, 401, 500])

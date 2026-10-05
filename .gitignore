@@ -4,6 +4,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+.live-yahoo-cache/
 # Database backups may contain private data
 *.sql
 # Application logs and coverage reports

@@ -1,0 +1,80 @@
+{
+  "checked_at": "2026-10-05T11:47:59.392333+00:00",
+  "status": "blocked",
+  "network_diagnostics": {
+    "method": "Credential-free HTTPS HEAD requests with a 10-second timeout",
+    "result": "DNS resolution failed; curl exit code 6 and HTTP status 000",
+    "hosts": [
+      "api.twelvedata.com",
+      "query1.finance.yahoo.com",
+      "stooq.pl"
+    ],
+    "coverage_verified": false,
+    "api_key_validity_verified": false
+  },
+  "router_max_retries": 0,
+  "direct_results": [
+    {
+      "status": "blocked",
+      "symbol": "AAPL",
+      "reason": "network_or_upstream_unavailable",
+      "requested_source": "twelvedata"
+    },
+    {
+      "status": "blocked",
+      "symbol": "VOO",
+      "reason": "network_or_upstream_unavailable",
+      "requested_source": "twelvedata"
+    },
+    {
+      "status": "blocked",
+      "symbol": "EUR/USD",
+      "reason": "network_or_upstream_unavailable",
+      "requested_source": "twelvedata"
+    },
+    {
+      "status": "blocked",
+      "symbol": "VWCE.DE",
+      "reason": "network_or_upstream_unavailable",
+      "requested_source": "yfinance"
+    },
+    {
+      "status": "blocked",
+      "symbol": "PKO.WA",
+      "reason": "network_or_upstream_unavailable",
+      "requested_source": "stooq"
+    }
+  ],
+  "fallback_results": [
+    {
+      "status": "blocked",
+      "symbol": "AAPL",
+      "reason": "all_sources_unavailable_or_invalid",
+      "failed_direct_source": "twelvedata"
+    },
+    {
+      "status": "blocked",
+      "symbol": "VOO",
+      "reason": "all_sources_unavailable_or_invalid",
+      "failed_direct_source": "twelvedata"
+    },
+    {
+      "status": "blocked",
+      "symbol": "EUR/USD",
+      "reason": "all_sources_unavailable_or_invalid",
+      "failed_direct_source": "twelvedata"
+    },
+    {
+      "status": "blocked",
+      "symbol": "VWCE.DE",
+      "reason": "all_sources_unavailable_or_invalid",
+      "failed_direct_source": "yfinance"
+    },
+    {
+      "status": "blocked",
+      "symbol": "PKO.WA",
+      "reason": "all_sources_unavailable_or_invalid",
+      "failed_direct_source": "stooq"
+    }
+  ]
+}

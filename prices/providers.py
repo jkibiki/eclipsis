@@ -1,9 +1,8 @@
-"""Price provider adapters.
+"""Twelve Data, Yahoo and Stooq daily price adapters.
 
-``TwelveDataProvider`` fetches daily quotes (stocks, ETFs and forex pairs such
-as ``EUR/PLN``) from the Twelve Data ``/quote`` endpoint. Prices are parsed
-as ``Decimal`` (never ``float``) and timestamps are returned as naive UTC
-datetimes, matching the rest of the database.
+Prices use Decimal and historical bars use naive midnight datetimes. Twelve
+Data retains its /quote interface and unknown adjustment status. Yahoo uses
+unadjusted historical closes; Stooq historical adjustment status is unknown.
 """
 
 import csv
@@ -13,10 +12,11 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
@@ -50,6 +50,16 @@ class PermissionDeniedError(SymbolNotFoundError):
     """The provider's plan does not permit this request."""
 
 
+def _plan_denied(message: str) -> bool:
+    text = message.lower()
+    if any(phrase in text for phrase in ("access denied", "access restricted", "permission denied")):
+        return True
+    return bool(
+        re.search(r"\bplan\b", text)
+        and re.search(r"\b(?:available|access|upgrade|subscription|premium|paid|requires?|restricted)\b", text)
+    )
+
+
 class ProviderNetworkError(PriceProviderError):
     """The provider could not be reached or returned an invalid response."""
 
@@ -74,7 +84,7 @@ ISO_CURRENCIES = frozenset(
     TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XOF XPF
     YER ZAR ZMW ZWG""".split()
 )
-SYMBOL_PATTERN = re.compile(r"(?:[A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)*|[A-Z]{3}/[A-Z]{3})\Z")
+SYMBOL_PATTERN = re.compile(r"(?:[A-Z0-9]+(?:[.-][A-Z0-9]+)*|[A-Z]{3}/[A-Z]{3})\Z")
 EXCHANGE_CURRENCIES = {
     "WA": "PLN", "DE": "EUR", "L": "GBP", "PA": "EUR", "AS": "EUR",
     "MI": "EUR", "BR": "EUR", "LS": "EUR", "MC": "EUR", "HE": "EUR",
@@ -228,6 +238,7 @@ class TwelveDataProvider:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         throttle: RequestThrottle | None = None,
+        today: Callable[[], date] = date.today,
     ) -> None:
         if not api_key or not api_key.strip():
             raise ProviderConfigurationError("TWELVE_DATA_API_KEY is not set")
@@ -236,6 +247,7 @@ class TwelveDataProvider:
         self._timeout = min(max(timeout, 0.1), 10.0)
         self._client = client or httpx.Client(timeout=self._timeout)
         self._limiter = _throttle_for(self.source, requests_per_minute, sleep, clock, throttle)
+        self._today = today
 
     def close(self) -> None:
         self._client.close()
@@ -261,19 +273,23 @@ class TwelveDataProvider:
             ) from None
 
         retry_after = parse_retry_after(response.headers.get("Retry-After"))
-        if response.status_code >= 400:
-            self._raise_for_error(response.status_code, "", symbol, retry_after)
-
         try:
             payload = response.json(parse_float=Decimal)
         except ValueError:
             payload = None
+        if response.status_code >= 400:
+            message = payload.get("message") if isinstance(payload, dict) else None
+            self._raise_for_error(
+                response.status_code, message[:300] if isinstance(message, str) else "",
+                symbol, retry_after,
+            )
         if not isinstance(payload, dict):
             raise InvalidResponseError("Invalid response from Twelve Data")
 
-        if payload.get("status") == "error" or response.status_code >= 400:
+        if payload.get("status") == "error":
             code = payload.get("code", response.status_code)
-            message = str(payload.get("message") or "")[:300]
+            raw_message = payload.get("message")
+            message = raw_message[:300] if isinstance(raw_message, str) else ""
             self._raise_for_error(code, message, symbol, retry_after)
         return payload
 
@@ -291,7 +307,7 @@ class TwelveDataProvider:
             raise RateLimitError(detail, retry_after)
         if code == 401:
             raise ProviderConfigurationError(detail)
-        if code == 403:
+        if code == 403 or (code in (400, 404) and _plan_denied(message)):
             raise PermissionDeniedError(detail)
         if code in (400, 404):
             raise SymbolNotFoundError(detail)
@@ -303,6 +319,39 @@ class TwelveDataProvider:
         """Return the latest daily close for a stock, ETF or forex pair."""
         symbol = validate_symbol(symbol)
         payload = self._request("/quote", {"symbol": symbol, "interval": "1day"})
+        if "symbol" in payload:
+            returned_symbol = payload["symbol"]
+            if not isinstance(returned_symbol, str) or returned_symbol.strip().upper() != symbol:
+                raise InvalidResponseError("Twelve Data returned a different symbol")
+        if payload.get("is_market_open") is True:
+            bars = self._request(
+                "/time_series", {"symbol": symbol, "interval": "1day", "outputsize": "3", "adjust": "none"},
+            )
+            meta = bars.get("meta")
+            values = bars.get("values")
+            if not isinstance(meta, dict) or not isinstance(values, list):
+                raise InvalidResponseError("Invalid Twelve Data historical response")
+            if "symbol" in meta:
+                returned_symbol = meta["symbol"]
+                if not isinstance(returned_symbol, str) or returned_symbol.strip().upper() != symbol:
+                    raise InvalidResponseError("Twelve Data returned a different symbol")
+            completed = []
+            for bar in values:
+                if not isinstance(bar, dict):
+                    raise InvalidResponseError("Invalid Twelve Data historical bar")
+                timestamp = _parse_timestamp(bar, symbol)
+                if timestamp.date() < self._today():
+                    completed.append((timestamp, bar))
+            if not completed:
+                raise MissingPriceDataError("Twelve Data has no completed daily close")
+            timestamp, bar = max(completed, key=lambda entry: entry[0])
+            currency = _parse_currency(meta) or _parse_currency(payload)
+            if currency is None and "/" in symbol:
+                currency = symbol.split("/")[1]
+            return PriceQuote(
+                symbol, _parse_price(bar.get("close"), symbol), currency,
+                timestamp, self.source, adjusted=None,
+            )
         return PriceQuote(
             symbol=symbol,
             price=_parse_price(payload.get("close"), symbol),
@@ -325,7 +374,7 @@ class TwelveDataProvider:
 
 
 class StooqProvider:
-    """Latest structured daily close; only explicitly supported exchanges."""
+    """Completed historical daily bars for explicitly supported exchanges."""
 
     source = "stooq"
     _currencies = {"WA": "PLN", "DE": "EUR"}
@@ -334,10 +383,12 @@ class StooqProvider:
         self, *, client: httpx.Client | None = None, timeout: float = 10.0,
         requests_per_minute: int = 30, sleep=time.sleep, clock=time.monotonic,
         throttle: RequestThrottle | None = None,
+        today: Callable[[], date] = date.today,
     ) -> None:
         self._timeout = min(max(timeout, 0.1), 10.0)
         self._client = client or httpx.Client(timeout=self._timeout)
         self._limiter = _throttle_for(self.source, requests_per_minute, sleep, clock, throttle)
+        self._today = today
 
     def close(self) -> None:
         self._client.close()
@@ -347,12 +398,19 @@ class StooqProvider:
         ticker, separator, exchange = symbol.rpartition(".")
         if not separator or exchange not in self._currencies or "/" in symbol:
             raise SymbolNotFoundError("Stooq does not support this exchange")
+        if exchange == "WA" and "." in ticker:
+            raise SymbolNotFoundError("Stooq does not support nested Warsaw suffixes")
         mapped = ticker.lower() if exchange == "WA" else symbol.lower()
+        today = self._today()
+        earliest = today - timedelta(days=31)
         self._limiter.wait()
         try:
             response = self._client.get(
-                "https://stooq.pl/q/l/",
-                params={"s": mapped, "f": "sd2t2ohlcv", "h": "", "e": "csv"},
+                "https://stooq.pl/q/d/l/",
+                params={
+                    "s": mapped, "i": "d", "d1": earliest.strftime("%Y%m%d"),
+                    "d2": (today - timedelta(days=1)).strftime("%Y%m%d"),
+                },
                 timeout=self._timeout,
             )
         except httpx.HTTPError:
@@ -364,18 +422,23 @@ class StooqProvider:
                 provider="Stooq",
             )
         try:
-            rows = list(csv.DictReader(io.StringIO(response.text)))
-            if len(rows) != 1 or not {"Symbol", "Date", "Close"}.issubset(rows[0]):
-                raise InvalidResponseError("Invalid Stooq CSV")
-            row = rows[0]
-            if row["Symbol"].lower() != mapped:
-                raise InvalidResponseError("Stooq returned a different symbol")
-            if row["Close"] in ("N/D", "-", ""):
+            if response.text.strip() in ("No data", "No data."):
                 raise SymbolNotFoundError("Stooq has no daily data")
-            day = date.fromisoformat(row["Date"])
-            if len(row["Date"]) != 10:
-                raise ValueError
-            price = _parse_price(row["Close"], symbol)
+            reader = csv.DictReader(io.StringIO(response.text))
+            if not {"Date", "Open", "High", "Low", "Close"}.issubset(reader.fieldnames or []):
+                raise InvalidResponseError("Invalid Stooq CSV")
+            rows = list(reader)
+            if not rows:
+                raise SymbolNotFoundError("Stooq has no daily data")
+            bars = []
+            for row in rows:
+                if row["Close"] in ("N/D", "-", ""):
+                    raise SymbolNotFoundError("Stooq has no daily data")
+                day = date.fromisoformat(row["Date"])
+                if len(row["Date"]) != 10 or not earliest <= day < today:
+                    raise InvalidResponseError("Invalid Stooq trading date")
+                bars.append((day, _parse_price(row["Close"], symbol)))
+            day, price = max(bars, key=lambda bar: bar[0])
         except (ValueError, TypeError, AttributeError, csv.Error):
             raise InvalidResponseError("Invalid Stooq CSV") from None
         return PriceQuote(
@@ -393,10 +456,12 @@ class YFinanceProvider:
         self, *, ticker_factory: Callable | None = None,
         today: Callable[[], date] = date.today, requests_per_minute: int = 30,
         sleep=time.sleep, clock=time.monotonic, throttle: RequestThrottle | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
         self._ticker_factory = ticker_factory
         self._session = None
         self._today = today
+        self._now = now
         self._limiter = _throttle_for(self.source, requests_per_minute, sleep, clock, throttle)
 
     def close(self) -> None:
@@ -405,8 +470,9 @@ class YFinanceProvider:
             self._session = None
 
     def _ticker(self, symbol: str):
+        yahoo_symbol = symbol[:-2] + "-" + symbol[-1] if symbol.endswith((".A", ".B")) else symbol
         if self._ticker_factory is not None:
-            return self._ticker_factory(symbol)
+            return self._ticker_factory(yahoo_symbol)
         import yfinance
         from curl_cffi import requests
 
@@ -419,7 +485,27 @@ class YFinanceProvider:
                     return super().request(*args, **kwargs)
 
             self._session = BoundedSession(impersonate="chrome")
-        return yfinance.Ticker(symbol, session=self._session)
+        return yfinance.Ticker(yahoo_symbol, session=self._session)
+
+    def _completed_today(self, metadata: dict, day: date) -> bool:
+        """Only a matching exchange-local regular session end proves completion."""
+        try:
+            end = metadata["currentTradingPeriod"]["regular"]["end"]
+            zone = ZoneInfo(metadata["exchangeTimezoneName"])
+            if isinstance(end, datetime):
+                if end.tzinfo is None:
+                    return False
+                ended = end.astimezone(timezone.utc)
+            elif not isinstance(end, bool) and isinstance(end, (int, float)):
+                ended = datetime.fromtimestamp(end, timezone.utc)
+            else:
+                return False
+            now = self._now()
+            if now.tzinfo is None:
+                now = now.replace(tzinfo=timezone.utc)
+            return ended.astimezone(zone).date() == day and now >= ended
+        except (KeyError, TypeError, ValueError, OverflowError, OSError, ZoneInfoNotFoundError):
+            return False
 
     def get_daily_quote(self, symbol: str) -> PriceQuote:
         symbol = validate_symbol(symbol)
@@ -450,6 +536,7 @@ class YFinanceProvider:
                 (index.date(), row["Close"])
                 for index, row in history.iterrows()
                 if index.date() < self._today()
+                or (index.date() == self._today() and self._completed_today(metadata, index.date()))
             ]
             if not candidates:
                 raise MissingPriceDataError("Yahoo has no completed daily close")

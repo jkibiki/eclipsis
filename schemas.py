@@ -7,7 +7,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 
 
 CURRENCY_PATTERN = r"^[A-Z]{3}$"
-SYMBOL_PATTERN = r"^(?:[A-Z0-9][A-Z0-9.^-]{0,19}|[A-Z]{3}/[A-Z]{3})$"
+SYMBOL_PATTERN = r"^(?:[A-Z0-9]+(?:[.-][A-Z0-9]+)*|[A-Z]{3}/[A-Z]{3})$"
 ISIN_PATTERN = r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$"
 
 Currency = Annotated[str, Field(min_length=3, max_length=3, pattern=CURRENCY_PATTERN)]
