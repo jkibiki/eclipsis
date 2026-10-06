@@ -1,6 +1,6 @@
 # API Eclipsis (FastAPI)
 
-> **Status:** kontrakt projektowy, nie lista istniejących endpointów. W MVP głównym interfejsem jest Telegram; HTTP API jest lokalnym interfejsem dla webhooka/healthchecków i ewentualnych integracji technicznych, nie hostingiem dashboardu.
+> **Status:** dokument opisuje zarówno dostępne endpointy MVP, jak i planowany kontrakt. W MVP głównym interfejsem jest Telegram; bot pollingowy korzysta z HTTP API, które nie jest hostingiem dashboardu.
 
 ## Konwencje
 
@@ -9,6 +9,10 @@
 - Zasoby wymagające użytkownika są ograniczone do tożsamości ustalonej przez aplikację, nigdy przez dowolne `user_id` z body.
 - Mutacje portfela i ustawień tworzą propozycję; nie zapisują od razu.
 - Telegram polling może działać bez publicznego endpointu webhook. Jeśli użyty zostanie webhook, wymagaj TLS i weryfikacji `X-Telegram-Bot-Api-Secret-Token`.
+
+## Dostępne endpointy MVP
+
+Backend udostępnia obecnie `GET /health`, `GET /portfolio` oraz `GET /watchlist`. `/watchlist` zwraca `{"total": 0, "items": []}` dla pustej listy i uporządkowane wpisy z tabeli `watched_instruments` w pozostałych przypadkach. Nie ma jeszcze endpointu do modyfikowania watchlisty.
 
 ## Endpointy planowane
 

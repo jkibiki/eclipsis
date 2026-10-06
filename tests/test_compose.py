@@ -18,3 +18,14 @@ def test_postgres_binding_stays_localhost_only():
     assert compose_services()["db"]["ports"] == [
         "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
     ]
+
+
+def test_telegram_bot_is_an_opt_in_service_depending_on_api_health():
+    telegram = compose_services()["telegram"]
+
+    assert telegram["profiles"] == ["telegram"]
+    assert telegram["command"] == ["python", "telegram_bot.py"]
+    assert telegram["depends_on"]["api"]["condition"] == "service_healthy"
+    assert telegram["environment"]["BACKEND_BASE_URL"] == (
+        "${BACKEND_BASE_URL:-http://api:8000}"
+    )

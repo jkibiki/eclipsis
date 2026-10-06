@@ -9,6 +9,7 @@ portfolio.
 |---|---|
 | `GET /health`, `GET /db-check` | Liveness and database connectivity |
 | `GET/POST /portfolio`, `GET/PUT/DELETE /portfolio/{symbol}` | Portfolio holdings |
+| `GET /watchlist` | Read-only list of watched instruments |
 | `GET/POST /instruments`, `GET/PATCH/DELETE /instruments/{symbol}` | Instrument catalogue (`?asset_type=ETF` filter) |
 | `GET/POST /transactions`, `GET/PATCH /transactions/{id}` | Transaction ledger (`?symbol=VWCE.DE&transaction_type=BUY` filters) |
 | `POST /prices/refresh` | Fetch daily prices with provider fallback for portfolio/watchlist symbols, see [Prices](#prices-multi-provider) |
@@ -74,6 +75,9 @@ Copy-Item .env.example .env
 | `POSTGRES_HOST_PORT` | Compose host port for PostgreSQL | `5433` (default) |
 | `API_BIND_HOST` | Compose host binding for the API | `0.0.0.0` (default, includes LAN); `127.0.0.1` for localhost only |
 | `API_HOST_PORT` | Compose host port for the API | `8000` (default) |
+| `TELEGRAM_BOT_TOKEN` | Telegram polling bot (keep secret; see [Telegram MVP](docs/TELEGRAM_INTERFACE.md)) | BotFather token |
+| `TELEGRAM_ALLOWED_USER_ID` | The single Telegram user allowed to read portfolio data | Numeric Telegram user ID |
+| `BACKEND_BASE_URL` | Backend URL used by bot | `http://api:8000` in Compose |
 | `ENVIRONMENT`, `LOG_LEVEL`, `LOG_TO_DB`, `LOG_TO_CONSOLE`, `LOG_FILE` | Logging (see [docs/LOGGING.md](docs/LOGGING.md)) | `development` (default): console, DEBUG |
 | `LOGS_API_KEY` | API key for `GET /logs*` (`X-API-Key` header); empty disables those endpoints | output of `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
 | `API_LOG_LEVEL`, `API_LOG_TO_CONSOLE` | Logging of the Compose API container (always `production`) | `INFO`, `false` |
@@ -325,6 +329,19 @@ Invoke-RestMethod http://127.0.0.1:8000/db-check
 Start-Process http://127.0.0.1:8000/docs
 docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'
 ```
+
+### Telegram polling MVP
+
+Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ALLOWED_USER_ID` in `.env`, then start
+the opt-in bot service alongside the API and database:
+
+```sh
+docker compose --profile telegram up -d --build --wait
+docker compose logs -f telegram
+```
+
+The bot supports `/start`, `/health`, `/portfolio`, and `/watchlist`. Setup and
+security details are in [docs/TELEGRAM_INTERFACE.md](docs/TELEGRAM_INTERFACE.md).
 
 ### Raspberry Pi / Linux: apply the LAN binding update
 
