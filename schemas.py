@@ -143,6 +143,22 @@ class InstrumentListResponse(BaseModel):
     items: list[InstrumentResponse]
 
 
+class WatchlistItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    symbol: str
+    name: str | None
+    asset_type: str | None
+    reason: str | None
+    added_at: datetime
+
+
+class WatchlistResponse(BaseModel):
+    total: int
+    items: list[WatchlistItemResponse]
+
+
 class TransactionType(str, Enum):
     BUY = "BUY"
     SELL = "SELL"

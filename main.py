@@ -13,6 +13,7 @@ from routes.logs import router as logs_router
 from routes.portfolio import router as portfolio_router
 from routes.prices import router as prices_router
 from routes.transactions import router as transactions_router
+from routes.watchlist import router as watchlist_router
 
 
 configure_logging()
@@ -39,6 +40,7 @@ app.include_router(instruments_router)
 app.include_router(transactions_router)
 app.include_router(prices_router)
 app.include_router(logs_router)
+app.include_router(watchlist_router)
 app.add_middleware(RequestContextMiddleware)
 
 
