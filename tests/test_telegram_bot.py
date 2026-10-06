@@ -6,7 +6,7 @@ import pytest
 
 from models import PriceHistory
 from telegram_bot import (
-    BackendClient, BackendError, Confirmations, Settings, TelegramClient,
+    BackendClient, BackendError, Confirmations, Settings, TelegramApiError, TelegramClient,
     _format_list, _format_price, handle_callback, handle_message, main, run_polling,
 )
 
@@ -292,6 +292,29 @@ def test_confirmation_rechecks_backend_and_consumes_failed_action():
     assert confirmations.pending is None
 
 
+@pytest.mark.parametrize("decision", ["confirm", "cancel"])
+def test_callback_acknowledgement_failure_does_not_discard_action(monkeypatch, decision):
+    backend = FakeBackend({"total": 0, "items": []})
+    telegram, confirmations = FakeTelegram(), Confirmations()
+    pending = confirmations.propose("watch", "VWCE", 42, 100)
+
+    def fail_acknowledgement(*args):
+        raise TelegramApiError("Telegram API is unavailable")
+
+    monkeypatch.setattr(telegram, "answer_callback", fail_acknowledgement)
+    handle_callback(callback_for(pending, decision), 42, backend, telegram, confirmations)
+    assert confirmations.pending is None
+    if decision == "confirm":
+        assert backend.calls == ["watchlist", ("watch", "VWCE")]
+        assert telegram.messages[-1][1] == "Dodano VWCE do watchlisty."
+    else:
+        assert backend.calls == []
+        assert "nic nie zapisano" in telegram.messages[-1][1]
+    with pytest.raises(TelegramApiError):
+        handle_callback(callback_for(pending, decision), 42, backend, telegram, confirmations)
+    assert len(telegram.messages) == 1
+
+
 @pytest.mark.parametrize(
     ("status", "expected"),
     [(409, "już na watchliście"), (404, "nie ma na watchliście"),
@@ -463,6 +486,7 @@ def test_bot_watchlist_and_prices_with_real_backend(client, db):
 
     handle_message(telegram_message("/watchlist"), 42, backend, telegram, confirmations)
     assert "cena: brak danych" in telegram.messages[-1][1]
+    assert "None" not in telegram.messages[-1][1]
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     db.add(PriceHistory(
         symbol="EUR/PLN", price="4.25", currency="PLN", source="twelvedata",

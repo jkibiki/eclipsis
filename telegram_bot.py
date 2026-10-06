@@ -290,7 +290,7 @@ def _format_list(payload: dict[str, Any], portfolio: bool, backend: BackendClien
     lines = [f"{label} ({total}):"]
     for item in items[:50]:
         symbol = _clean_text(item.get("symbol", ""))
-        name = _clean_text(item.get("name", ""))
+        name = _clean_text(item.get("name") or "")
         prefix = f"{symbol} — {name}" if name else symbol
         if portfolio:
             required = ("quantity", "avg_purchase_price", "currency")
@@ -429,7 +429,12 @@ def handle_callback(
     if pending is None:
         telegram.answer_callback(callback_id, "Propozycja wygasła lub została już obsłużona.")
         return
-    telegram.answer_callback(callback_id, "Anulowano." if decision == "cancel" else "Przyjęto.")
+    try:
+        telegram.answer_callback(
+            callback_id, "Anulowano." if decision == "cancel" else "Przyjęto."
+        )
+    except TelegramApiError:
+        logger.warning("Unable to acknowledge Telegram callback")
     if decision == "cancel":
         answer = f"Anulowano zmianę dla {pending.symbol}; nic nie zapisano."
     else:
