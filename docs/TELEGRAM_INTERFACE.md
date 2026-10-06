@@ -2,6 +2,42 @@
 
 > **Założenie produktowe:** Telegram jest głównym interfejsem Eclipsis. Nie planujemy dashboardu WWW ani e-maila w MVP.
 
+## Zaimplementowany Telegram MVP
+
+Bot działa jako osobny proces z długim pollingiem Telegram Bot API. Nie używa webhooków ani LLM; odczytuje dane wyłącznie z backendu Eclipsis przez HTTP.
+
+Obsługiwane komendy:
+
+| Komenda | Działanie |
+|---|---|
+| `/start` | Powitanie i lista komend |
+| `/health` | Sprawdzenie endpointu backendu `/health` |
+| `/portfolio` | Odczyt `/portfolio`; pusty portfel jest jawnie zgłaszany |
+| `/watchlist` | Odczyt `/watchlist`; pusta watchlista jest jawnie zgłaszana |
+
+Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
+
+### Konfiguracja i uruchomienie w Docker Compose
+
+1. Skopiuj `.env.example` do `.env`.
+2. Ustaw `TELEGRAM_BOT_TOKEN` z BotFather i `TELEGRAM_ALLOWED_USER_ID` na numeryczny Telegram user ID, któremu wolno czytać dane.
+3. Uruchom API i bota:
+
+   ```sh
+   docker compose --profile telegram up -d --build
+   docker compose logs -f telegram
+   ```
+
+Serwis bot czeka na gotowość API i używa domyślnie `BACKEND_BASE_URL=http://api:8000` w sieci Compose. Bez tokena lub dozwolonego ID bot kończy się z czytelnym błędem konfiguracji; reszta usług działa bez profilu `telegram`.
+
+Lokalny proces można uruchomić po zainstalowaniu `requirements.txt` i ustawieniu tych samych envów, z `BACKEND_BASE_URL=http://127.0.0.1:8000`:
+
+```sh
+python telegram_bot.py
+```
+
+Nigdy nie commituj `.env` ani nie wklejaj tokena do issue/PR. Jeśli token został ujawniony, unieważnij go przez BotFather i skonfiguruj nowy token wyłącznie lokalnie.
+
 ## Zasada działania
 
 Użytkownik może wpisać komendę lub zwykłe zdanie. Pytania informacyjne mogą otrzymać odpowiedź bez modyfikowania danych. Każda operacja zmieniająca portfel, watchlistę lub ustawienia wymaga osobnego potwierdzenia przyciskami inline.

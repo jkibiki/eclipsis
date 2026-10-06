@@ -1,6 +1,6 @@
 # API Eclipsis (FastAPI)
 
-> **Status:** kontrakt projektowy, nie lista istniejących endpointów. W MVP głównym interfejsem jest Telegram; HTTP API jest lokalnym interfejsem dla webhooka/healthchecków i ewentualnych integracji technicznych, nie hostingiem dashboardu.
+> **Status:** dokument opisuje zarówno dostępne endpointy MVP, jak i planowany kontrakt. W MVP głównym interfejsem jest Telegram; bot pollingowy korzysta z HTTP API, które nie jest hostingiem dashboardu.
 
 ## Konwencje
 
@@ -9,6 +9,20 @@
 - Zasoby wymagające użytkownika są ograniczone do tożsamości ustalonej przez aplikację, nigdy przez dowolne `user_id` z body.
 - Mutacje portfela i ustawień tworzą propozycję; nie zapisują od razu.
 - Telegram polling może działać bez publicznego endpointu webhook. Jeśli użyty zostanie webhook, wymagaj TLS i weryfikacji `X-Telegram-Bot-Api-Secret-Token`.
+
+## Dostępne endpointy MVP
+
+Backend udostępnia obecnie `GET /health`, `GET /portfolio` oraz CRUD watchlisty:
+
+| Metoda | Ścieżka | Zastosowanie |
+|---|---|---|
+| `GET` | `/watchlist` | Lista obserwowanych, uporządkowana po symbolu |
+| `POST` | `/watchlist` | Dodanie symbolu i opcjonalnych pól `name`, `asset_type`, `reason` |
+| `GET` | `/watchlist/{symbol}` | Odczyt wpisu |
+| `PATCH` | `/watchlist/{symbol}` | Częściowa edycja pól `name`, `asset_type`, `reason` |
+| `DELETE` | `/watchlist/{symbol}` | Usunięcie wpisu |
+
+`GET /watchlist` zwraca `{"total": 0, "items": []}` dla pustej listy. Symbole są normalizowane do wielkich liter; powtórny `POST` zwraca `409`, nieznany symbol przy edycji/usunięciu zwraca `404`, a nieprawidłowe dane `422`. `PATCH` akceptuje `null` dla opcjonalnych pól, aby je wyczyścić.
 
 ## Endpointy planowane
 

@@ -59,6 +59,19 @@ services:
       retries: 5
       start_period: 15s
 
+  telegram:
+    build: .
+    command: ["python", "telegram_bot.py"]
+    restart: unless-stopped
+    profiles: ["telegram"]
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_USER_ID: ${TELEGRAM_ALLOWED_USER_ID:-}
+      BACKEND_BASE_URL: ${BACKEND_BASE_URL:-http://api:8000}
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   api_logs:
