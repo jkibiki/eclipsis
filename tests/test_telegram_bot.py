@@ -1,7 +1,14 @@
+import logging
+from datetime import datetime, timedelta, timezone
+
 import httpx
 import pytest
 
-from telegram_bot import BackendClient, BackendError, Settings, handle_message
+from models import PriceHistory
+from telegram_bot import (
+    BackendClient, BackendError, Confirmations, Settings, TelegramClient,
+    _format_list, _format_price, handle_callback, handle_message, main, run_polling,
+)
 
 
 class FakeBackend:
@@ -38,13 +45,27 @@ class FakeBackend:
             raise self.error
         return self.response or {"total": 1, "items": [{"symbol": "VWCE"}]}
 
+    def prices(self, symbol):
+        return {"latest": None}
+
+    def mutate_watchlist(self, action, symbol):
+        self.calls.append((action, symbol))
+        if self.error:
+            raise self.error
+
 
 class FakeTelegram:
     def __init__(self):
         self.messages = []
+        self.markups = []
+        self.callbacks = []
 
-    def send_message(self, chat_id, text):
+    def send_message(self, chat_id, text, reply_markup=None):
         self.messages.append((chat_id, text))
+        self.markups.append(reply_markup)
+
+    def answer_callback(self, callback_id, text):
+        self.callbacks.append((callback_id, text))
 
 
 def telegram_message(text="/start", user_id=42, chat_type="private"):
@@ -75,9 +96,9 @@ def test_commands_cover_start_health_portfolio_and_watchlist():
     assert telegram.messages[0][1].startswith("Eclipsis jest gotowy.")
     assert telegram.messages[1][1] == "Backend działa."
     assert telegram.messages[2][1] == (
-        "Portfel (1):\nVWCE: 10.000000, średnia 108.00 EUR"
+        "Portfel (1):\nVWCE: 10.000000, średnia 108.00 EUR\n  cena: brak danych"
     )
-    assert telegram.messages[3][1] == "Watchlista (1):\nVWCE"
+    assert telegram.messages[3][1] == "Watchlista (1):\nVWCE\n  cena: brak danych"
     assert backend.calls == ["health", "portfolio", "watchlist"]
 
 
@@ -155,3 +176,323 @@ def test_backend_client_rejects_malformed_list_contract():
         backend = BackendClient("http://backend", client=client)
         with pytest.raises(BackendError, match="nieprawidłową listę portfela"):
             backend.portfolio()
+
+
+def callback_for(pending, decision="confirm", user_id=42, chat_id=100, chat_type="private"):
+    return {
+        "id": "callback-id",
+        "from": {"id": user_id},
+        "message": {"chat": {"id": chat_id, "type": chat_type}},
+        "data": f"{decision}:{pending.token}",
+    }
+
+
+@pytest.mark.parametrize(
+    ("command", "items", "action", "symbol"),
+    [
+        ("/watch vwce.de", [], "watch", "VWCE.DE"),
+        ("/unwatch vwce", [{"symbol": "VWCE"}], "unwatch", "VWCE"),
+        ("/watch EUR/PLN", [], "watch", "EUR/PLN"),
+    ],
+)
+def test_mutations_require_confirmation_and_execute_only_once(command, items, action, symbol):
+    backend = FakeBackend({"total": len(items), "items": items})
+    telegram, confirmations = FakeTelegram(), Confirmations()
+    handle_message(telegram_message(command), 42, backend, telegram, confirmations)
+
+    assert backend.calls == ["watchlist"]
+    pending = confirmations.pending
+    assert pending.symbol == symbol
+    buttons = telegram.markups[0]["inline_keyboard"][0]
+    assert buttons[0]["callback_data"] == f"confirm:{pending.token}"
+    assert buttons[1]["callback_data"] == f"cancel:{pending.token}"
+    assert len(buttons[0]["callback_data"].encode()) <= 64
+
+    callback = callback_for(pending)
+    handle_callback(callback, 42, backend, telegram, confirmations)
+    handle_callback(callback, 42, backend, telegram, confirmations)
+    assert backend.calls == ["watchlist", "watchlist", (action, symbol)]
+    assert "watchlisty." in telegram.messages[-1][1]
+    assert "już obsłużona" in telegram.callbacks[-1][1]
+
+
+@pytest.mark.parametrize("command", ["/watch", "/unwatch", "/watch A B", "/watch ../bad",
+                                          "/watch A" + "B" * 20])
+def test_invalid_mutation_arguments_do_not_call_backend(command):
+    backend, telegram = FakeBackend(), FakeTelegram()
+    handle_message(telegram_message(command), 42, backend, telegram, Confirmations())
+    assert "Użycie:" in telegram.messages[-1][1]
+    assert not backend.calls
+
+
+@pytest.mark.parametrize(
+    ("command", "response", "error"),
+    [
+        ("/watch VWCE", {"total": 1, "items": [{"symbol": "VWCE"}]}, "już na watchliście"),
+        ("/unwatch VWCE", {"total": 0, "items": []}, "nie ma na watchliście"),
+    ],
+)
+def test_duplicate_and_missing_watchlist_entry_are_explicit(command, response, error):
+    backend, telegram, confirmations = FakeBackend(response), FakeTelegram(), Confirmations()
+    handle_message(telegram_message(command), 42, backend, telegram, confirmations)
+    assert error in telegram.messages[-1][1]
+    assert confirmations.pending is None
+
+
+@pytest.mark.parametrize("decision", ["cancel", "expired", "replaced", "restart"])
+def test_cancel_and_stale_proposals_never_mutate(monkeypatch, decision):
+    backend, telegram, confirmations = FakeBackend(), FakeTelegram(), Confirmations()
+    monkeypatch.setattr("telegram_bot.time.monotonic", lambda: 100)
+    pending = confirmations.propose("unwatch", "VWCE", 42, 100)
+    if decision == "expired":
+        monkeypatch.setattr("telegram_bot.time.monotonic", lambda: 400)
+    elif decision == "replaced":
+        confirmations.propose("watch", "AAPL", 42, 100)
+    elif decision == "restart":
+        confirmations = Confirmations()
+    handle_callback(
+        callback_for(pending, "cancel" if decision == "cancel" else "confirm"),
+        42, backend, telegram, confirmations,
+    )
+    assert backend.calls == []
+    if decision == "cancel":
+        assert "nic nie zapisano" in telegram.messages[-1][1]
+    else:
+        assert "wygasła" in telegram.callbacks[-1][1]
+
+
+@pytest.mark.parametrize(
+    "overrides", [{"user_id": 7}, {"chat_type": "group"}, {"chat_id": 101}],
+)
+def test_callbacks_are_bound_to_authorized_private_chat(overrides):
+    backend, telegram, confirmations = FakeBackend(), FakeTelegram(), Confirmations()
+    pending = confirmations.propose("unwatch", "VWCE", 42, 100)
+    handle_callback(callback_for(pending, **overrides), 42, backend, telegram, confirmations)
+    assert backend.calls == []
+    assert confirmations.pending == pending
+
+
+@pytest.mark.parametrize("command", ["/watch AAPL", "/unwatch VWCE"])
+@pytest.mark.parametrize("overrides", [{"user_id": 7}, {"chat_type": "group"}])
+def test_mutation_commands_require_authorized_private_chat(command, overrides):
+    backend, telegram, confirmations = FakeBackend(), FakeTelegram(), Confirmations()
+    handle_message(telegram_message(command, **overrides), 42, backend, telegram, confirmations)
+    assert backend.calls == []
+    assert confirmations.pending is None
+
+
+def test_confirmation_rechecks_backend_and_consumes_failed_action():
+    backend, telegram, confirmations = FakeBackend(), FakeTelegram(), Confirmations()
+    handle_message(telegram_message("/unwatch VWCE"), 42, backend, telegram, confirmations)
+    pending = confirmations.pending
+    backend.response = {"total": 0, "items": []}
+    handle_callback(callback_for(pending), 42, backend, telegram, confirmations)
+    assert backend.calls == ["watchlist", "watchlist"]
+    assert "nie ma na watchliście" in telegram.messages[-1][1]
+    assert confirmations.pending is None
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [(409, "już na watchliście"), (404, "nie ma na watchliście"),
+     (422, "nieprawidłowy symbol"), (503, "Wynik zmiany może być nieznany")],
+)
+def test_mutation_http_errors_are_not_silent_successes(status, expected):
+    with httpx.Client(
+        base_url="http://backend",
+        transport=httpx.MockTransport(lambda request: httpx.Response(status)),
+    ) as client:
+        backend = BackendClient("http://backend", client=client)
+        with pytest.raises(BackendError, match=expected):
+            backend.mutate_watchlist("watch", "VWCE")
+
+
+def test_backend_mutation_endpoints_and_forex_encoding():
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(201 if request.method == "POST" else 204)
+
+    with httpx.Client(base_url="http://backend", transport=httpx.MockTransport(respond)) as client:
+        backend = BackendClient("http://backend", client=client)
+        backend.mutate_watchlist("watch", "EUR/PLN")
+        backend.mutate_watchlist("unwatch", "EUR/PLN")
+    assert requests[0].url.path == "/watchlist"
+    assert requests[0].content == b'{"symbol":"EUR/PLN"}'
+    assert requests[1].method == "DELETE"
+    assert requests[1].url.raw_path == b"/watchlist/EUR%2FPLN"
+
+
+@pytest.mark.parametrize("portfolio", [True, False])
+@pytest.mark.parametrize(
+    ("days_ago", "status"),
+    [(0, "dane dzienne z dziś (nie live)"), (3, "nieaktualna"), (-1, "czas w przyszłości")],
+)
+def test_price_freshness_distinguishes_quote_time_from_fetch_time(portfolio, days_ago, status):
+    now = datetime.now(timezone.utc)
+    timestamp = (now - timedelta(days=days_ago)).replace(hour=0, minute=0)
+    payload = {"latest": {
+        "price": "123.45", "currency": "EUR", "source": "yfinance",
+        "timestamp": timestamp.isoformat(), "fetched_at": now.isoformat(),
+    }}
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json=payload)
+
+    with httpx.Client(base_url="http://backend", transport=httpx.MockTransport(respond)) as client:
+        backend = BackendClient("http://backend", client=client)
+        response = FakeBackend().portfolio() if portfolio else FakeBackend().watchlist()
+        answer = _format_list(response, portfolio, backend)
+    assert status in answer
+    assert "źródło: yfinance" in answer
+    assert f"czas ceny: {timestamp:%Y-%m-%d %H:%M} UTC" in answer
+    assert f"pobrano: {now:%Y-%m-%d %H:%M} UTC" in answer
+    assert requests[0].url.path == "/instruments/VWCE/prices"
+    assert requests[0].url.query == b"limit=1"
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [(httpx.Response(404), "brak danych"),
+     (httpx.Response(503), "status niedostępny"),
+     (httpx.Response(200, json={"latest": None}), "brak danych"),
+     (httpx.Response(200, json={"latest": {"price": "1", "timestamp": "bad"}}),
+      "aktualność nieznana"),
+     (httpx.Response(200, json={"latest": []}), "nieprawidłowe dane")],
+)
+def test_price_missing_and_unknown_statuses_are_explicit(response, expected):
+    with httpx.Client(
+        base_url="http://backend", transport=httpx.MockTransport(lambda request: response),
+    ) as client:
+        assert expected in _format_price(BackendClient("http://backend", client), "VWCE")
+
+
+def test_large_list_keeps_message_limit_and_reports_omitted_items():
+    backend = FakeBackend()
+    response = {"total": 100, "items": [
+        {"symbol": f"SYM{i}", "name": "x" * 160} for i in range(100)
+    ]}
+    answer = _format_list(response, False, backend)
+    assert len(answer) <= 3900
+    assert "Pokazano" in answer
+    assert "z 100 pozycji" in answer
+
+
+def test_telegram_client_sends_inline_keyboard_and_acknowledges_callbacks(monkeypatch):
+    calls = []
+    telegram = TelegramClient("test-token")
+    monkeypatch.setattr(telegram, "_call", lambda method, data: calls.append((method, data)))
+    markup = {"inline_keyboard": [[{"text": "Anuluj", "callback_data": "cancel:123"}]]}
+    telegram.send_message(100, "Propozycja", markup)
+    telegram.answer_callback("callback-id", "Anulowano.")
+    assert calls == [
+        ("sendMessage", {"chat_id": 100, "text": "Propozycja", "reply_markup": markup}),
+        ("answerCallbackQuery", {"callback_query_id": "callback-id", "text": "Anulowano."}),
+    ]
+    telegram.client.close()
+
+
+def test_polling_dispatches_callbacks_and_messages(monkeypatch):
+    backend, telegram = FakeBackend({"total": 0, "items": []}), FakeTelegram()
+    offsets = []
+
+    def get_updates(offset):
+        offsets.append(offset)
+        if offset is None:
+            return [{"update_id": 1, "message": telegram_message("/watch AAPL")}]
+        if offset == 2:
+            data = telegram.markups[0]["inline_keyboard"][0][0]["callback_data"]
+            return [{"update_id": 2, "callback_query": {
+                "id": "callback-id", "from": {"id": 42},
+                "message": {"chat": {"id": 100, "type": "private"}}, "data": data,
+            }}]
+        raise KeyboardInterrupt
+
+    telegram.get_updates = get_updates
+    monkeypatch.setattr("telegram_bot.TelegramClient", lambda token: telegram)
+    monkeypatch.setattr("telegram_bot.BackendClient", lambda url: backend)
+    with pytest.raises(KeyboardInterrupt):
+        run_polling(Settings("test-token", 42, "http://backend"))
+    assert backend.calls == ["watchlist", "watchlist", ("watch", "AAPL")]
+    assert offsets == [None, 2, 3]
+
+
+def test_polling_explicitly_requests_callback_updates(monkeypatch):
+    telegram = TelegramClient("test-token")
+    calls = []
+    monkeypatch.setattr(
+        telegram, "_call", lambda method, data: calls.append((method, data)) or [],
+    )
+    assert telegram.get_updates(123) == []
+    assert calls == [("getUpdates", {
+        "timeout": 25, "allowed_updates": ["message", "callback_query"], "offset": 123,
+    })]
+    telegram.client.close()
+
+
+def test_timeout_after_mutation_does_not_retry_or_report_success():
+    requests = []
+
+    def respond(request):
+        requests.append(request.method)
+        if request.method == "GET":
+            return httpx.Response(200, json={"total": 0, "items": []})
+        raise httpx.ReadTimeout("timeout", request=request)
+
+    telegram, confirmations = FakeTelegram(), Confirmations()
+    with httpx.Client(base_url="http://backend", transport=httpx.MockTransport(respond)) as client:
+        backend = BackendClient("http://backend", client)
+        pending = confirmations.propose("watch", "VWCE", 42, 100)
+        handle_callback(callback_for(pending), 42, backend, telegram, confirmations)
+        handle_callback(callback_for(pending), 42, backend, telegram, confirmations)
+    assert requests == ["GET", "POST"]
+    assert "Wynik zmiany może być nieznany" in telegram.messages[-1][1]
+    assert confirmations.pending is None
+
+
+def test_bot_watchlist_and_prices_with_real_backend(client, db):
+    backend = BackendClient("http://backend", client=client)
+    telegram, confirmations = FakeTelegram(), Confirmations()
+    handle_message(telegram_message("/watch eur/pln"), 42, backend, telegram, confirmations)
+    assert client.get("/watchlist").json()["total"] == 0
+    handle_callback(callback_for(confirmations.pending), 42, backend, telegram, confirmations)
+    assert client.get("/watchlist/EUR/PLN").status_code == 200
+
+    handle_message(telegram_message("/watchlist"), 42, backend, telegram, confirmations)
+    assert "cena: brak danych" in telegram.messages[-1][1]
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.add(PriceHistory(
+        symbol="EUR/PLN", price="4.25", currency="PLN", source="twelvedata",
+        timestamp=now - timedelta(days=3), fetched_at=now,
+    ))
+    db.commit()
+    handle_message(telegram_message("/watchlist"), 42, backend, telegram, confirmations)
+    assert "źródło: twelvedata" in telegram.messages[-1][1]
+    assert "nieaktualna" in telegram.messages[-1][1]
+    assert f"pobrano: {now:%Y-%m-%d %H:%M} UTC" in telegram.messages[-1][1]
+    handle_message(telegram_message("/unwatch EUR/PLN"), 42, backend, telegram, confirmations)
+    handle_callback(callback_for(confirmations.pending), 42, backend, telegram, confirmations)
+    assert client.get("/watchlist").json()["total"] == 0
+
+
+def test_main_disables_token_bearing_http_logs(monkeypatch, caplog):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("TELEGRAM_ALLOWED_USER_ID", "42")
+    monkeypatch.setenv("BACKEND_BASE_URL", "http://backend")
+    for name in ("httpx", "httpcore"):
+        monkeypatch.setattr(logging.getLogger(name), "level", logging.DEBUG)
+
+    def poll(settings):
+        with httpx.Client(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={"ok": True, "result": []}),
+        )) as client:
+            client.post(f"https://api.telegram.org/bot{settings.token}/getUpdates")
+        logging.getLogger("httpcore").debug("test-token")
+
+    monkeypatch.setattr("telegram_bot.run_polling", poll)
+    with caplog.at_level(logging.DEBUG):
+        main()
+    assert "test-token" not in caplog.text

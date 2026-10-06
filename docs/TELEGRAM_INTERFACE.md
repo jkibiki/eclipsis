@@ -4,7 +4,7 @@
 
 ## Zaimplementowany Telegram MVP
 
-Bot działa jako osobny proces z długim pollingiem Telegram Bot API. Nie używa webhooków ani LLM; odczytuje dane wyłącznie z backendu Eclipsis przez HTTP.
+Bot działa jako osobny proces z długim pollingiem Telegram Bot API. Nie używa webhooków ani LLM; odczytuje dane i zmienia watchlistę wyłącznie przez HTTP backendu Eclipsis.
 
 Obsługiwane komendy:
 
@@ -12,15 +12,17 @@ Obsługiwane komendy:
 |---|---|
 | `/start` | Powitanie i lista komend |
 | `/health` | Sprawdzenie endpointu backendu `/health` |
-| `/portfolio` | Odczyt `/portfolio`; pusty portfel jest jawnie zgłaszany |
-| `/watchlist` | Odczyt `/watchlist`; pusta watchlista jest jawnie zgłaszana |
+| `/portfolio` | Odczyt `/portfolio` ze statusem cen; pusty portfel jest jawnie zgłaszany |
+| `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |
+| `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
+| `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 
 ### Konfiguracja i uruchomienie w Docker Compose
 
 1. Skopiuj `.env.example` do `.env`.
-2. Ustaw `TELEGRAM_BOT_TOKEN` z BotFather i `TELEGRAM_ALLOWED_USER_ID` na numeryczny Telegram user ID, któremu wolno czytać dane.
+2. Ustaw `TELEGRAM_BOT_TOKEN` z BotFather i `TELEGRAM_ALLOWED_USER_ID` na numeryczny Telegram user ID, któremu wolno czytać dane i zatwierdzać zmiany watchlisty.
 3. Uruchom API i bota:
 
    ```sh
@@ -30,6 +32,8 @@ Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko 
 
 Serwis bot czeka na gotowość API i używa domyślnie `BACKEND_BASE_URL=http://api:8000` w sieci Compose. Bez tokena lub dozwolonego ID bot kończy się z czytelnym błędem konfiguracji; reszta usług działa bez profilu `telegram`.
 
+Deploy na Raspberry Pi zawsze buduje i uruchamia profil `telegram`. Przed deployem ustaw oba parametry Telegrama w istniejącym `.env` na Pi. Workflow zachowuje `up --wait --wait-timeout 180`, health checki API/bazy i wolumeny; nie wykonuje `down`. Bot nie ma osobnego health checka łączności z Telegramem: po deployu sprawdź `/start` i `/health` w Telegramie.
+
 Lokalny proces można uruchomić po zainstalowaniu `requirements.txt` i ustawieniu tych samych envów, z `BACKEND_BASE_URL=http://127.0.0.1:8000`:
 
 ```sh
@@ -38,7 +42,49 @@ python telegram_bot.py
 
 Nigdy nie commituj `.env` ani nie wklejaj tokena do issue/PR. Jeśli token został ujawniony, unieważnij go przez BotFather i skonfiguruj nowy token wyłącznie lokalnie.
 
-## Zasada działania
+### Potwierdzenia watchlisty
+
+- `/watch vwce.de` normalizuje symbol do `VWCE.DE`; obsługiwane są też np. `EUR/PLN`. Brak lub błędny argument pokazuje sposób użycia.
+- Bot sprawdza bieżącą watchlistę i pokazuje przyciski **Zatwierdź / Anuluj**. Dopiero zatwierdzenie wywołuje `POST /watchlist` lub `DELETE /watchlist/{symbol}`; anulowanie nic nie zmienia.
+- Jedna propozycja jest przechowywana w pamięci procesu przez **5 minut**. Nowa poprawna propozycja zastępuje poprzednią. Restart bota unieważnia wszystkie propozycje.
+- Potwierdzenie jest związane z losowym identyfikatorem, właścicielem i prywatnym czatem. Powtórne, wygasłe, zastąpione lub nieprawidłowe callbacki nie zapisują danych. Stare przyciski mogą pozostać widoczne, ale są nieaktywne po stronie bota.
+- Bot ponownie sprawdza watchlistę przed zapisem. Duplikat, brak wpisu i błędy backendu są jawne. Każdy callback zużywa propozycję przed próbą zapisu, również przy błędzie. Przy niepewnym wyniku (np. timeout) sprawdź `/watchlist` przed nową próbą; bot nie ponawia mutacji automatycznie.
+- Dodanie do watchlisty nie tworzy instrumentu ani nie weryfikuje pokrycia przez providerów. Syntaktycznie poprawny symbol może nie mieć cen.
+
+### Status cen
+
+Dla każdej pokazanej pozycji bot odczytuje `GET /instruments/{symbol}/prices?limit=1`. Pokazuje ostatnią zapisaną cenę, walutę, źródło, **czas notowania** (`timestamp`) i **czas pobrania tego rekordu** (`fetched_at`) w UTC. Odczyt nie uruchamia refreshu.
+
+- Notowanie z bieżącej daty UTC: „dane dzienne z dziś (nie live)”.
+- Starsza data: „nieaktualna (starsza niż dziś)”, nawet jeśli cenę pobrano dziś.
+- Brak ceny/historii: „brak danych”; błąd odczytu: „status niedostępny”. Lista nadal pokazuje pozycje.
+- Brak prawidłowego czasu lub czas z przyszłej daty: aktualność nieznana.
+
+To konserwatywna reguła dzienna, **bez kalendarza sesji giełdowych**: w weekend lub święto ostatnie notowanie też będzie opisane jako starsze niż dziś. Timestamp pobrania nie dowodzi, że provider opublikował nowe notowanie. Brak źródła lub czasu jest jawnie oznaczony. Długie listy są skracane z liczbą pominiętych pozycji.
+
+### Testowanie
+
+```sh
+python -m pytest -q tests/test_telegram_bot.py tests/test_deploy_workflow.py tests/test_compose.py
+python -m pytest -q
+```
+
+Po deployu sprawdź w prywatnym czacie:
+
+1. `/start`, `/health`, `/portfolio`, `/watchlist` — w tym pozycję bez ceny.
+2. `/watch SYMBOL` dla symbolu nieobecnego na watchliście: przed zatwierdzeniem `/watchlist` nie może pokazać nowego wpisu. Zatwierdź i sprawdź listę.
+3. Ponownie kliknij **Zatwierdź**: brak drugiego zapisu. Wyślij ponownie `/watch SYMBOL`: jawny duplikat.
+4. `/unwatch SYMBOL` → **Anuluj**: wpis pozostaje; powtórz i zatwierdź: wpis znika. Ponowna komenda pokazuje brak wpisu.
+5. Sprawdź propozycję po 5 minutach, po nowej propozycji i po restarcie: stary callback nic nie zmienia.
+6. Sprawdź odmowę dla innego użytkownika i czatu grupowego oraz jawny błąd przy niedostępnym backendzie.
+
+Backup/restore PostgreSQL nie jest częścią tego rozszerzenia.
+
+## Kierunek rozwoju (poza obecnym MVP)
+
+Poniższe komendy portfela/ustawień, język naturalny, LLM i edycja propozycji to plan, nie zaimplementowane funkcje.
+
+### Zasada działania
 
 Użytkownik może wpisać komendę lub zwykłe zdanie. Pytania informacyjne mogą otrzymać odpowiedź bez modyfikowania danych. Każda operacja zmieniająca portfel, watchlistę lub ustawienia wymaga osobnego potwierdzenia przyciskami inline.
 

@@ -36,12 +36,12 @@ jobs:
       - name: Build Docker image
         run: |
           cd "$HOME/eclipsis" || exit 1
-          docker compose build --no-cache
+          docker compose --profile telegram build --no-cache
 
       - name: Deploy application
         run: |
           cd "$HOME/eclipsis" || exit 1
-          docker compose up -d --wait --wait-timeout 180
+          docker compose --profile telegram up -d --wait --wait-timeout 180
 
       - name: Check health endpoints
         run: |

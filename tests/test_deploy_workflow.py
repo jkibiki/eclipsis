@@ -36,8 +36,8 @@ def test_deploy_workflow_security_and_trigger():
     ("name", "command"),
     [
         ("Pull latest main", "git switch main\ngit pull --ff-only origin main\n"),
-        ("Build Docker image", "docker compose build --no-cache\n"),
-        ("Deploy application", "docker compose up -d --wait --wait-timeout 180\n"),
+        ("Build Docker image", "docker compose --profile telegram build --no-cache\n"),
+        ("Deploy application", "docker compose --profile telegram up -d --wait --wait-timeout 180\n"),
     ],
 )
 def test_deployment_commands_use_persistent_clone(tmp_path, name, command):
