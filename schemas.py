@@ -159,6 +159,38 @@ class WatchlistResponse(BaseModel):
     items: list[WatchlistItemResponse]
 
 
+class WatchlistCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str = Field(min_length=1, max_length=20, pattern=SYMBOL_PATTERN)
+    name: str | None = Field(default=None, max_length=255)
+    asset_type: AssetType | None = None
+    reason: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("symbol", mode="before")
+    @classmethod
+    def normalize_symbol(cls, value: object) -> object:
+        return _normalize_code(value)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
+class WatchlistUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, max_length=255)
+    asset_type: AssetType | None = None
+    reason: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
 class TransactionType(str, Enum):
     BUY = "BUY"
     SELL = "SELL"

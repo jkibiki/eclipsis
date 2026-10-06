@@ -12,7 +12,17 @@
 
 ## Dostępne endpointy MVP
 
-Backend udostępnia obecnie `GET /health`, `GET /portfolio` oraz `GET /watchlist`. `/watchlist` zwraca `{"total": 0, "items": []}` dla pustej listy i uporządkowane wpisy z tabeli `watched_instruments` w pozostałych przypadkach. Nie ma jeszcze endpointu do modyfikowania watchlisty.
+Backend udostępnia obecnie `GET /health`, `GET /portfolio` oraz CRUD watchlisty:
+
+| Metoda | Ścieżka | Zastosowanie |
+|---|---|---|
+| `GET` | `/watchlist` | Lista obserwowanych, uporządkowana po symbolu |
+| `POST` | `/watchlist` | Dodanie symbolu i opcjonalnych pól `name`, `asset_type`, `reason` |
+| `GET` | `/watchlist/{symbol}` | Odczyt wpisu |
+| `PATCH` | `/watchlist/{symbol}` | Częściowa edycja pól `name`, `asset_type`, `reason` |
+| `DELETE` | `/watchlist/{symbol}` | Usunięcie wpisu |
+
+`GET /watchlist` zwraca `{"total": 0, "items": []}` dla pustej listy. Symbole są normalizowane do wielkich liter; powtórny `POST` zwraca `409`, nieznany symbol przy edycji/usunięciu zwraca `404`, a nieprawidłowe dane `422`. `PATCH` akceptuje `null` dla opcjonalnych pól, aby je wyczyścić.
 
 ## Endpointy planowane
 

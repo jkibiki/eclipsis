@@ -9,7 +9,7 @@ portfolio.
 |---|---|
 | `GET /health`, `GET /db-check` | Liveness and database connectivity |
 | `GET/POST /portfolio`, `GET/PUT/DELETE /portfolio/{symbol}` | Portfolio holdings |
-| `GET /watchlist` | Read-only list of watched instruments |
+| `GET/POST /watchlist`, `GET/PATCH/DELETE /watchlist/{symbol}` | Watched instruments |
 | `GET/POST /instruments`, `GET/PATCH/DELETE /instruments/{symbol}` | Instrument catalogue (`?asset_type=ETF` filter) |
 | `GET/POST /transactions`, `GET/PATCH /transactions/{id}` | Transaction ledger (`?symbol=VWCE.DE&transaction_type=BUY` filters) |
 | `POST /prices/refresh` | Fetch daily prices with provider fallback for portfolio/watchlist symbols, see [Prices](#prices-multi-provider) |
