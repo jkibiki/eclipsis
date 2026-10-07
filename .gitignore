@@ -7,9 +7,12 @@ __pycache__/
 .live-yahoo-cache/
 # Database backups may contain private data
 *.sql
+*.sql.gz
+*.sql.gz.partial
 # Application logs and coverage reports
 logs/
 deploy.log
+rclone.conf
 .coverage
 .coverage.*
 coverage.xml
