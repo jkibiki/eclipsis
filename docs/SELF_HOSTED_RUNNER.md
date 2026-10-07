@@ -48,7 +48,7 @@ docker compose config --quiet
 ```
 
 If starting from a new checkout, copy `.env.example` to `.env` and set
-`POSTGRES_PASSWORD` and other production values before proceeding; see
+`POSTGRES_PASSWORD`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_ID`, and other production values before proceeding; see
 [the Compose instructions](../README.md#docker-compose-api--postgresql).
 Do not overwrite an existing `.env` or delete database volumes.
 Compose also discovers `docker-compose.yml`, but do not leave an old second
@@ -212,8 +212,8 @@ Under **Actions → Deploy to Raspberry Pi**, verify these steps:
 
 1. Checkout into `_work` with `contents: read` and no persisted credentials.
 2. Switch `~/eclipsis` to `main` and pull with `--ff-only`.
-3. Run `docker compose build --no-cache` in `~/eclipsis`.
-4. Run `docker compose up -d --wait --wait-timeout 180` there, preserving volumes.
+3. Run `docker compose --profile telegram build --no-cache` in `~/eclipsis`.
+4. Run `docker compose --profile telegram up -d --wait --wait-timeout 180` there, preserving volumes.
 5. Verify **exactly HTTP 200** from both `/health` and `/db-check`. The workflow
    discovers the published API binding/port, so `API_HOST_PORT` overrides work.
 6. Append a UTC timestamp, deployed commit, and Actions run URL to
@@ -241,6 +241,11 @@ tail -n 20 deploy.log
 Both requests should print `200`. The log is excluded from Git and Docker
 build contexts. Rotate it locally as needed. Deployment failure does not
 automatically roll back; inspect the run and containers before retrying.
+
+The deployment includes the Telegram polling service. Configure its token and
+allowed user ID in the Pi's existing `.env` before deploying. `--wait` checks
+API/database health and that the bot is running, not Telegram connectivity;
+verify `/start` and `/health` in the authorized user's private Telegram chat.
 
 ## Security checklist
 

@@ -1,20 +1,30 @@
 import logging
 import os
+import re
+import secrets
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from dotenv import load_dotenv
+
+from schemas import SYMBOL_PATTERN
 
 load_dotenv()
 
 logger = logging.getLogger("telegram_bot")
 MAX_MESSAGE_LENGTH = 3900
+CONFIRMATION_TTL = 300
+COMMANDS = "/health, /portfolio, /watchlist, /watch SYMBOL, /unwatch SYMBOL"
 
 
 class BackendError(Exception):
-    pass
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class TelegramApiError(Exception):
@@ -58,15 +68,22 @@ class BackendClient:
     ) -> None:
         self.client = client or httpx.Client(base_url=base_url, timeout=10)
 
-    def _get_json(self, path: str) -> dict[str, Any]:
+    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
-            response = self.client.get(path)
+            response = self.client.request(method, path, **kwargs)
         except httpx.RequestError:
             raise BackendError(
                 "Backend niedostępny; sprawdź jego adres i stan."
             ) from None
         if response.status_code >= 400:
-            raise BackendError(f"Backend zwrócił błąd HTTP {response.status_code}.")
+            raise BackendError(
+                f"Backend zwrócił błąd HTTP {response.status_code}.",
+                response.status_code,
+            )
+        return response
+
+    def _get_json(self, path: str) -> dict[str, Any]:
+        response = self._request("GET", path)
         try:
             payload = response.json()
         except ValueError:
@@ -87,6 +104,35 @@ class BackendClient:
 
     def watchlist(self) -> dict[str, Any]:
         return self._get_list("/watchlist", "watchlisty")
+
+    def prices(self, symbol: str) -> dict[str, Any]:
+        return self._get_json(f"/instruments/{quote(symbol, safe='')}/prices?limit=1")
+
+    def mutate_watchlist(self, action: str, symbol: str) -> None:
+        try:
+            if action == "watch":
+                response = self._request("POST", "/watchlist", json={"symbol": symbol})
+                expected_status = 201
+            elif action == "unwatch":
+                response = self._request(
+                    "DELETE", f"/watchlist/{quote(symbol, safe='')}"
+                )
+                expected_status = 204
+            else:
+                raise BackendError("Nieprawidłowe działanie.")
+        except BackendError as exc:
+            if exc.status_code == 409:
+                raise BackendError(f"{symbol} jest już na watchliście.") from None
+            if exc.status_code == 404:
+                raise BackendError(f"{symbol} nie ma na watchliście.") from None
+            if exc.status_code == 422:
+                raise BackendError("Backend odrzucił nieprawidłowy symbol.") from None
+            raise BackendError(
+                f"{exc} Wynik zmiany może być nieznany; sprawdź /watchlist "
+                "przed ponowną próbą."
+            ) from None
+        if response.status_code != expected_status:
+            raise BackendError("Nieoczekiwana odpowiedź; sprawdź /watchlist.")
 
     def _get_list(self, path: str, resource: str) -> dict[str, Any]:
         payload = self._get_json(path)
@@ -128,7 +174,11 @@ class TelegramClient:
     def get_updates(self, offset: int | None) -> list[dict[str, Any]]:
         result = self._call(
             "getUpdates",
-            {"timeout": 25, **({"offset": offset} if offset is not None else {})},
+            {
+                "timeout": 25,
+                "allowed_updates": ["message", "callback_query"],
+                **({"offset": offset} if offset is not None else {}),
+            },
         )
         if not isinstance(result, list) or not all(
             isinstance(update, dict) for update in result
@@ -136,15 +186,101 @@ class TelegramClient:
             raise TelegramApiError("Telegram API returned invalid updates")
         return result
 
-    def send_message(self, chat_id: int, text: str) -> None:
-        self._call("sendMessage", {"chat_id": chat_id, "text": text})
+    def send_message(
+        self, chat_id: int, text: str, reply_markup: dict[str, Any] | None = None
+    ) -> None:
+        data: dict[str, Any] = {"chat_id": chat_id, "text": text}
+        if reply_markup is not None:
+            data["reply_markup"] = reply_markup
+        self._call("sendMessage", data)
+
+    def answer_callback(self, callback_id: str, text: str) -> None:
+        self._call("answerCallbackQuery", {"callback_query_id": callback_id, "text": text})
+
+
+@dataclass(frozen=True)
+class PendingAction:
+    token: str
+    action: str
+    symbol: str
+    user_id: int
+    chat_id: int
+    expires_at: float
+
+
+class Confirmations:
+    def __init__(self) -> None:
+        self.pending: PendingAction | None = None
+
+    def propose(self, action: str, symbol: str, user_id: int, chat_id: int) -> PendingAction:
+        self.pending = PendingAction(
+            secrets.token_hex(16), action, symbol, user_id, chat_id,
+            time.monotonic() + CONFIRMATION_TTL,
+        )
+        return self.pending
+
+    def take(self, token: str, user_id: int, chat_id: int) -> PendingAction | None:
+        pending = self.pending
+        if pending is None or (
+            pending.token != token or pending.user_id != user_id
+            or pending.chat_id != chat_id
+        ):
+            return None
+        # Consume before any backend request, including failures and timeouts.
+        self.pending = None
+        return pending if time.monotonic() < pending.expires_at else None
 
 
 def _clean_text(value: Any, limit: int = 160) -> str:
     return str(value).replace("\r", " ").replace("\n", " ")[:limit]
 
 
-def _format_list(payload: dict[str, Any], portfolio: bool) -> str:
+def _price_time(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(timezone.utc)
+    except ValueError:
+        pass
+    return None
+
+
+def _format_price(backend: BackendClient, symbol: str) -> str:
+    try:
+        payload = backend.prices(symbol)
+    except BackendError as exc:
+        if exc.status_code == 404:
+            return "cena: brak danych"
+        return "cena: status niedostępny (błąd backendu)"
+    latest = payload.get("latest")
+    if latest is None:
+        return "cena: brak danych"
+    if not isinstance(latest, dict) or latest.get("price") is None:
+        return "cena: status niedostępny (nieprawidłowe dane)"
+    timestamp = _price_time(latest.get("timestamp"))
+    fetched_at = _price_time(latest.get("fetched_at"))
+    today = datetime.now(timezone.utc).date()
+    if timestamp is None:
+        status = "aktualność nieznana"
+    elif timestamp.date() < today:
+        status = "nieaktualna (starsza niż dziś)"
+    elif timestamp.date() > today:
+        status = "aktualność nieznana (czas w przyszłości)"
+    else:
+        status = "dane dzienne z dziś (nie live)"
+    price_time = timestamp.strftime("%Y-%m-%d %H:%M UTC") if timestamp else "nieznany"
+    fetch_time = fetched_at.strftime("%Y-%m-%d %H:%M UTC") if fetched_at else "nieznany"
+    source = _clean_text(latest.get("source") or "nieznane", 40)
+    return (
+        f"cena: {_clean_text(latest['price'], 30)} "
+        f"{_clean_text(latest.get('currency') or '?', 3)} — {status}; "
+        f"źródło: {source}; czas ceny: {price_time}; pobrano: {fetch_time}"
+    )
+
+
+def _format_list(payload: dict[str, Any], portfolio: bool, backend: BackendClient) -> str:
     items = payload["items"]
     total = payload["total"]
     label = "Portfel" if portfolio else "Watchlista"
@@ -154,7 +290,7 @@ def _format_list(payload: dict[str, Any], portfolio: bool) -> str:
     lines = [f"{label} ({total}):"]
     for item in items[:50]:
         symbol = _clean_text(item.get("symbol", ""))
-        name = _clean_text(item.get("name", ""))
+        name = _clean_text(item.get("name") or "")
         prefix = f"{symbol} — {name}" if name else symbol
         if portfolio:
             required = ("quantity", "avg_purchase_price", "currency")
@@ -173,7 +309,10 @@ def _format_list(payload: dict[str, Any], portfolio: bool) -> str:
             line = f"{prefix}{f' ({asset_type})' if asset_type else ''}"
             if reason:
                 line += f" — {reason}"
-        if sum(map(len, lines)) + len(line) + 1 > MAX_MESSAGE_LENGTH - 80:
+        if len(symbol) > 20 or not re.fullmatch(SYMBOL_PATTERN, symbol):
+            raise BackendError("Backend zwrócił nieprawidłowy symbol.")
+        line += f"\n  {_format_price(backend, symbol)}"
+        if sum(map(len, lines)) + len(line) + len(lines) > MAX_MESSAGE_LENGTH - 80:
             break
         lines.append(line)
 
@@ -188,6 +327,7 @@ def handle_message(
     allowed_user_id: int,
     backend: BackendClient,
     telegram: TelegramClient,
+    confirmations: Confirmations | None = None,
 ) -> None:
     user = message.get("from")
     chat = message.get("chat")
@@ -216,24 +356,102 @@ def handle_message(
     try:
         if command == "/start":
             answer = (
-                "Eclipsis jest gotowy. Komendy: /health, /portfolio, /watchlist."
+                f"Eclipsis jest gotowy. Komendy: {COMMANDS}."
             )
         elif command == "/health":
             answer = backend.health()
         elif command == "/portfolio":
-            answer = _format_list(backend.portfolio(), portfolio=True)
+            answer = _format_list(backend.portfolio(), portfolio=True, backend=backend)
         elif command == "/watchlist":
-            answer = _format_list(backend.watchlist(), portfolio=False)
+            answer = _format_list(backend.watchlist(), portfolio=False, backend=backend)
+        elif command in {"/watch", "/unwatch"}:
+            parts = text.split()
+            symbol = parts[1].upper() if len(parts) == 2 else ""
+            if len(symbol) > 20 or not re.fullmatch(SYMBOL_PATTERN, symbol):
+                answer = f"Użycie: {command} SYMBOL (np. VWCE.DE lub EUR/PLN)."
+            elif confirmations is None:
+                answer = "Potwierdzenia niedostępne; zmiana nie została wykonana."
+            else:
+                action = command[1:]
+                _check_watchlist(backend, action, symbol)
+                pending = confirmations.propose(action, symbol, allowed_user_id, chat_id)
+                verb = "Dodać" if action == "watch" else "Usunąć"
+                telegram.send_message(
+                    chat_id, f"{verb} {symbol} {'do' if action == 'watch' else 'z'} "
+                    "watchlisty? Potwierdź w ciągu 5 minut.",
+                    {"inline_keyboard": [[
+                        {"text": "Zatwierdź", "callback_data": f"confirm:{pending.token}"},
+                        {"text": "Anuluj", "callback_data": f"cancel:{pending.token}"},
+                    ]]},
+                )
+                return
         else:
-            answer = "Nieznana komenda. Dostępne: /health, /portfolio, /watchlist."
+            answer = f"Nieznana komenda. Dostępne: {COMMANDS}."
     except BackendError as exc:
         answer = f"Błąd backendu: {exc}"
     telegram.send_message(chat_id, answer[:MAX_MESSAGE_LENGTH])
 
 
+def _check_watchlist(backend: BackendClient, action: str, symbol: str) -> None:
+    exists = any(item.get("symbol") == symbol for item in backend.watchlist()["items"])
+    if action == "watch" and exists:
+        raise BackendError(f"{symbol} jest już na watchliście.")
+    if action == "unwatch" and not exists:
+        raise BackendError(f"{symbol} nie ma na watchliście.")
+
+
+def handle_callback(
+    callback: dict[str, Any], allowed_user_id: int, backend: BackendClient,
+    telegram: TelegramClient, confirmations: Confirmations,
+) -> None:
+    callback_id = callback.get("id")
+    if not isinstance(callback_id, str):
+        return
+    user = callback.get("from")
+    message = callback.get("message")
+    chat = message.get("chat") if isinstance(message, dict) else None
+    if not isinstance(user, dict) or user.get("id") != allowed_user_id:
+        telegram.answer_callback(callback_id, "Brak autoryzacji.")
+        return
+    if not isinstance(chat, dict) or chat.get("type") != "private":
+        telegram.answer_callback(callback_id, "Użyj prywatnej rozmowy.")
+        return
+    chat_id = chat.get("id")
+    data = callback.get("data")
+    if not isinstance(chat_id, int) or not isinstance(data, str):
+        telegram.answer_callback(callback_id, "Nieprawidłowe potwierdzenie.")
+        return
+    decision, _, token = data.partition(":")
+    if decision not in {"confirm", "cancel"}:
+        telegram.answer_callback(callback_id, "Nieprawidłowe potwierdzenie.")
+        return
+    pending = confirmations.take(token, allowed_user_id, chat_id)
+    if pending is None:
+        telegram.answer_callback(callback_id, "Propozycja wygasła lub została już obsłużona.")
+        return
+    try:
+        telegram.answer_callback(
+            callback_id, "Anulowano." if decision == "cancel" else "Przyjęto."
+        )
+    except TelegramApiError:
+        logger.warning("Unable to acknowledge Telegram callback")
+    if decision == "cancel":
+        answer = f"Anulowano zmianę dla {pending.symbol}; nic nie zapisano."
+    else:
+        try:
+            _check_watchlist(backend, pending.action, pending.symbol)
+            backend.mutate_watchlist(pending.action, pending.symbol)
+            verb = "Dodano" if pending.action == "watch" else "Usunięto"
+            answer = f"{verb} {pending.symbol} {'do' if pending.action == 'watch' else 'z'} watchlisty."
+        except BackendError as exc:
+            answer = f"Błąd backendu: {exc}"
+    telegram.send_message(chat_id, answer)
+
+
 def run_polling(settings: Settings) -> None:
     telegram = TelegramClient(settings.token)
     backend = BackendClient(settings.backend_base_url)
+    confirmations = Confirmations()
     offset = None
     logger.info("Starting Telegram long polling")
     while True:
@@ -247,16 +465,21 @@ def run_polling(settings: Settings) -> None:
             update_id = update.get("update_id")
             if isinstance(update_id, int):
                 offset = update_id + 1
-            message = update.get("message")
-            if isinstance(message, dict):
-                try:
-                    handle_message(
-                        message, settings.allowed_user_id, backend, telegram
+            try:
+                callback = update.get("callback_query")
+                message = update.get("message")
+                if isinstance(callback, dict):
+                    handle_callback(
+                        callback, settings.allowed_user_id, backend, telegram, confirmations
                     )
-                except TelegramApiError:
-                    logger.warning("Unable to send Telegram response")
-                except Exception:
-                    logger.error("Unable to process Telegram update")
+                elif isinstance(message, dict):
+                    handle_message(
+                        message, settings.allowed_user_id, backend, telegram, confirmations
+                    )
+            except TelegramApiError:
+                logger.warning("Unable to send Telegram response")
+            except Exception:
+                logger.error("Unable to process Telegram update")
 
 
 def main() -> None:
@@ -264,6 +487,9 @@ def main() -> None:
         level=os.getenv("LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    # Telegram request URLs contain the token; never emit HTTP client request logs.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     try:
         settings = Settings.from_env()
     except ValueError as exc:
