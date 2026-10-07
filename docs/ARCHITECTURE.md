@@ -1,131 +1,240 @@
 # Architektura Eclipsis
 
-> **Status dokumentu:** proponowany projekt. Repozytorium nie zawiera jeszcze implementacji systemu, dlatego poniższe decyzje są punktem wyjścia do realizacji, a nie opisem działającego wdrożenia.
+> **Status dokumentu:** proponowany projekt. Repozytorium nie zawiera jeszcze pełnej implementacji systemu, dlatego poniższe decyzje są punktem wyjścia do realizacji, a nie opisem działającego wdrożenia.
 
 ## Cel i założenia
 
-Eclipsis to osobisty asystent portfela inwestycyjnego uruchamiany lokalnie, docelowo na Raspberry Pi. **Telegram jest głównym i jedynym interfejsem użytkownika w MVP** — nie zakładamy hostingu WWW ani raportów e-mail. Użytkownik może pytać o portfel, obserwować walory i zlecać operacje w języku naturalnym lub komendami. Każda zmiana danych wymaga jawnego potwierdzenia.
+Eclipsis to osobisty asystent briefingowo-analityczny dla inwestora, uruchamiany lokalnie, docelowo na Raspberry Pi. **Telegram jest głównym i jedynym interfejsem użytkownika w MVP** — nie zakładamy hostingu WWW ani raportów e-mail. Nadrzędną funkcją systemu jest codzienny raport „wczoraj / dziś” oraz odpowiadanie na pytania użytkownika w języku naturalnym z uwzględnieniem jego portfela, watchlisty, wcześniejszych rozmów i zapisanych tez.
+
+W tym modelu:
+
+- portfel i ETF-y są **kontekstem decyzyjno-analitycznym**, a nie celem samym w sobie;
+- dane rynkowe są osobną warstwą wejściową;
+- logika deterministyczna pozostaje poza LLM;
+- LLM interpretuje, streszcza i odpowiada, ale nie jest źródłem prawdy;
+- pamięć rozmów i wcześniejszych wniosków jest kontrolowana oraz ograniczona do informacji potrzebnych w bieżącym kontekście.
 
 System ma oddzielać:
 
 - stan portfela i ustawienia, przechowywane w PostgreSQL;
-- pobieranie i oznaczanie czasem danych rynkowych;
-- deterministyczne obliczenia od generowania tekstu przez LLM;
-- interpretację zamiaru od wykonania operacji;
-- zewnętrzne źródła danych od logiki domenowej.
+- pobieranie, normalizację i ocenę aktualności danych rynkowych;
+- wyliczenia deterministyczne od narracji generowanej przez LLM;
+- wykrywanie istotnych wydarzeń od ich interpretacji;
+- warstwę raportowania codziennego od zwykłych odpowiedzi dialogowych;
+- pamięć konwersacji krótkoterminową od trwałej pamięci preferencji i tez.
 
 ## Widok systemu
 
 ```text
 ┌──────────────────┐       Telegram Bot API
-│ Użytkownik       │◄─────────────────────────┐
-└────────┬─────────┘                          │
-         │ wiadomość / callback               │ odpowiedź / klawiatura
-         ▼                                    │
-┌────────────────────────────────────────────┴─────┐
-│ Telegram Interface                                │
-│ routing komend • kontrola dostępu • potwierdzenia │
-└────────┬───────────────────────┬──────────────────┘
+│ Użytkownik       │◄──────────────────────────────┐
+└────────┬─────────┘                               │
+         │ wiadomość / callback / briefing         │ odpowiedź / klawiatura
+         ▼                                         │
+┌─────────────────────────────────────────────────┴─────┐
+│ Telegram Interface                                     │
+│ routing komend • kontrola dostępu • wysyłka raportów  │
+└────────┬───────────────────────┬───────────────────────┘
          │                       │
          ▼                       ▼
-┌────────────────────┐   ┌────────────────────────┐
-│ Conversation       │   │ Action Workflow        │
-│ Service            │   │ walidacja → pending    │
-└────────┬───────────┘   │ → zatwierdzenie → zapis│
-         │               └──────────┬─────────────┘
-         ▼                          │
-┌────────────────────┐              │
-│ LLM Service        │              │
-│ odpowiedzi /       │              │
-│ strukturyzowany    │              │
-│ zamiar (bez zapisu)│              │
-└────────┬───────────┘              │
-         │                           │
-         └──────────────┬────────────┘
+┌────────────────────┐   ┌─────────────────────────────┐
+│ Conversation       │   │ Action Workflow             │
+│ Service            │   │ walidacja → pending → zapis │
+└────────┬───────────┘   └─────────────┬───────────────┘
+         │                             │
+         ▼                             │
+┌───────────────────────────────┐      │
+│ Portfolio Context Builder     │      │
+│ portfel + watchlista + raport │      │
+│ + pamięć + wydarzenia         │      │
+└────────┬──────────────────────┘      │
+         ▼                             │
+┌───────────────────────────────┐      │
+│ LLM Analyst Service           │      │
+│ interpretacja • odpowiedzi    │      │
+│ porównanie tez • synteza      │      │
+└────────┬──────────────────────┘      │
+         │                             │
+         └──────────────┬──────────────┘
                         ▼
-┌───────────────────────────────────────────────────┐
-│ Domain Services: Portfolio • Analytics • Reports  │
-└──────────────────────┬────────────────────────────┘
+┌────────────────────────────────────────────────────────┐
+│ Domain Services                                        │
+│ Portfolio • Analytics • Market Events • Reports • Memory │
+└──────────────────────┬─────────────────────────────────┘
                        ▼
                ┌───────────────┐
                │ PostgreSQL    │
                │ źródło prawdy │
                └───────┬───────┘
                        ▲
-          ┌────────────┴─────────────┐
-          │                          │
-┌─────────┴────────┐       ┌─────────┴────────┐
-│ Data Collector   │       │ Scheduler        │
-└─────────┬────────┘       └──────────────────┘
-          │ API dostawców / źródła publiczne
-          ▼
-  ceny • kursy • metadane
+          ┌────────────┴──────────────┐
+          │                           │
+┌─────────┴──────────┐      ┌─────────┴──────────┐
+│ Data Collector     │      │ Scheduler          │
+│ ceny • FX • newsy  │      │ briefing • collect │
+│ earnings • holdingi│      │ retry • alerting   │
+└────────────────────┘      └────────────────────┘
 ```
 
-## Przepływy danych
+## Kluczowe przepływy danych
 
-### Pytanie o portfel
+### 1. Codzienny briefing „wczoraj / dziś”
+
+```text
+Scheduler
+  → uruchomienie zadania daily_brief
+  → Data Collector pobiera wydarzenia i dane potrzebne do mapowania portfela
+  → Market Events Service normalizuje i deduplikuje zdarzenia
+  → Analytics wyznacza istotność względem portfela / ETF / watchlisty
+  → Report Generator składa strukturalny briefing wejściowy
+  → LLM Analyst Service tworzy końcową narrację
+  → zapis daily_report + użytego kontekstu
+  → wysyłka wiadomości Telegram
+```
+
+Raport ma odpowiadać przede wszystkim na pytania:
+
+- co wydarzyło się od wczoraj, co ma znaczenie dla mojego portfela;
+- co dziś może być ważne;
+- które spółki, sektory lub ETF-y są najbardziej dotknięte;
+- czy nowe zdarzenia potwierdzają lub osłabiają wcześniejsze tezy.
+
+Jeżeli dane wejściowe są niepełne, system ma to jawnie zaznaczyć.
+
+### 2. Pytanie użytkownika o znaczenie wydarzenia
 
 ```text
 Wiadomość Telegram
-  → uwierzytelnienie nadawcy i wczytanie kontekstu rozmowy
-  → pobranie spójnych danych portfela oraz aktualnych wycen
-  → obliczenia Analytics (wartości i ekspozycje)
-  → opcjonalna synteza odpowiedzi przez LLM
-  → odpowiedź Telegram z informacją o czasie/źródle danych
+  → uwierzytelnienie nadawcy i wczytanie aktywnej rozmowy
+  → Conversation Service określa typ pytania
+  → Portfolio Context Builder pobiera:
+       portfel
+       watchlistę
+       ostatnie raporty
+       bieżące wydarzenia
+       skróconą pamięć rozmowy
+       zapisane tezy / preferencje
+  → Analytics dostarcza wyliczenia deterministyczne
+  → LLM Analyst Service odpowiada w języku naturalnym
+  → odpowiedź Telegram z zaznaczeniem ograniczeń i czasu danych
 ```
 
-Obliczenia finansowe wykonują moduły domenowe na typach dziesiętnych. LLM nie jest źródłem cen ani kalkulatorem będącym źródłem prawdy.
+Przykładowe pytania tego typu:
 
-### Zmiana portfela lub ustawień
+- „czy dzisiejsze wyniki spółki X są ważne dla mnie?”
+- „co dziś najbardziej wpływa na mój ETF?”
+- „czy to zmienia to, co mówiłeś tydzień temu?”
+
+### 3. Zmiana portfela lub ustawień
 
 ```text
 Żądanie użytkownika
   → parser komendy lub LLM zwracający ograniczony, typowany zamiar
-  → walidacja pól, instrumentu, uprawnień, duplikatów i ryzyka
+  → walidacja pól, instrumentu, uprawnień i ryzyka
   → zapis pending_action i pokazanie podsumowania
-  → callback „Zatwierdź” / „Anuluj” (powiązany z właścicielem i terminem ważności)
+  → callback „Zatwierdź” / „Anuluj”
   → ponowna walidacja → transakcja PostgreSQL → audit log
-  → unieważnienie odpowiedniego cache → potwierdzenie
+  → odświeżenie snapshotów i unieważnienie cache
+  → opcjonalne oznaczenie, że przyszły briefing ma uwzględnić zmianę
 ```
 
-Brak potwierdzenia, wygaśnięcie propozycji, niejednoznaczność albo błąd walidacji nie może zmienić portfela. Callback potwierdzający można wykonać tylko raz (idempotencja).
+Brak potwierdzenia, wygaśnięcie propozycji, niejednoznaczność albo błąd walidacji nie może zmienić danych użytkownika.
 
-### Zbieranie danych i harmonogram
+## Warstwy systemu
 
-```text
-Scheduler → zadanie collect → Data Collector → adapter źródła
-                                             ↓
-                                  walidacja i normalizacja
-                                             ↓
-                            zapis quote / FX / status zadania
-                                             ↓
-                            raport / alert (jeśli skonfigurowany)
-```
+### Telegram Interface
 
-Źródła danych są wymienne. Częstotliwość odświeżania i dozwolone użycie danych zależą od dostawcy. Brak lub nieaktualność danych muszą być widoczne — nie wolno prezentować starej ceny jako bieżącej.
+Odpowiada za:
+
+- odbiór wiadomości i callbacków;
+- autoryzację po `telegram_user_id`;
+- wysyłkę odpowiedzi i briefingów;
+- komendy twarde, które nie wymagają LLM.
+
+### Conversation Service
+
+Odpowiada za:
+
+- śledzenie aktywnej rozmowy i ostatnich wiadomości;
+- rozróżnienie między dialogiem informacyjnym a akcją oczekującą na potwierdzenie;
+- dobór minimalnego kontekstu dla odpowiedzi.
+
+### Portfolio Context Builder
+
+To warstwa sklejająca dane wejściowe dla LLM. Buduje kontekst z:
+
+- aktualnego portfela i watchlisty;
+- ekspozycji sektorowych i top holdings;
+- ostatnich raportów dziennych;
+- bieżących wydarzeń rynkowych;
+- pamięci krótkiej i długiej;
+- wcześniejszych tez, preferencji i ograniczeń użytkownika.
+
+### LLM Analyst Service
+
+Odpowiada za:
+
+- syntezę raportów dziennych;
+- odpowiedzi portfolio-aware w języku naturalnym;
+- porównywanie nowych wydarzeń z wcześniejszymi tezami;
+- zwracanie odpowiedzi ustrukturyzowanych albo końcowej narracji.
+
+LLM nie ma bezpośredniego dostępu do bazy, sekretów, wykonywania zapisu ani zewnętrznych narzędzi modyfikujących stan systemu.
+
+### Domain Services
+
+Obejmują logicznie rozdzielone obszary:
+
+- Portfolio Service;
+- Analytics;
+- Market Events Service;
+- Report Generator;
+- Memory Service.
+
+### Data Collector
+
+Pobiera i normalizuje:
+
+- ceny i kursy FX;
+- metadane instrumentów;
+- kalendarz wyników;
+- newsy i zdarzenia rynkowe;
+- opcjonalnie składniki ETF i dane do mapowania ekspozycji.
+
+### Scheduler
+
+Uruchamia zadania cykliczne:
+
+- odświeżanie danych;
+- generację porannego raportu;
+- retry dla nieudanych pobrań;
+- alerty proaktywne, jeśli zostaną wprowadzone.
 
 ## Granice zaufania i niezawodność
 
 - Akceptuj aktualizacje Telegrama wyłącznie od skonfigurowanych `user_id`; nie ufaj nazwie użytkownika jako jedynej kontroli dostępu.
-- Sekrety trzymaj poza repozytorium (np. plik `.env` chroniony uprawnieniami lub Docker secrets).
-- Odpowiedź LLM traktuj jako niezaufane dane: waliduj schemat i dozwolone enumy; model nie dostaje bezpośredniego dostępu do SQL ani narzędzi wykonujących zapis.
-- Zatwierdzenie wiąż z konkretnym użytkownikiem, identyfikatorem akcji, podsumowaniem i terminem ważności. Po zmianie danych bazowych wymagaj ponownego potwierdzenia.
-- Stosuj timeouty, ograniczenia ponowień i backoff dla zewnętrznych API. Błędy jednego źródła nie mogą usuwać ostatniego poprawnego odczytu.
-- Cache jest optymalizacją, nie źródłem prawdy; ustaw TTL i unieważniaj go po zmianie danych.
-- Loguj zdarzenia operacyjne bez tokenów i wrażliwej treści rozmów. Ogranicz retencję i kopie zapasowe.
+- Sekrety trzymaj poza repozytorium (np. `.env` chroniony uprawnieniami lub Docker secrets).
+- Odpowiedź LLM traktuj jako niezaufane dane: waliduj schemat, enumy i strukturę sekcji raportu.
+- LLM nie może samodzielnie wykonywać zmian danych ani omijać wymogu potwierdzenia.
+- Dane rynkowe przechowuj z oznaczeniem źródła, czasu obserwacji, czasu pobrania i statusu aktualności.
+- Błędy jednego źródła nie mogą usuwać ostatniego poprawnego odczytu ani generować fałszywego poczucia kompletności briefingu.
+- Cache jest optymalizacją, nie źródłem prawdy; ustaw TTL i unieważniaj go po zmianie portfela lub aktualizacji danych wejściowych.
+- Loguj zdarzenia operacyjne bez sekretów i bez pełnej, nieograniczonej treści rozmów.
+- Pamięć konwersacyjna musi mieć retencję i kontrolowany zakres; do LLM nie wysyłamy całej historii bez potrzeby.
 
 ## Decyzje do potwierdzenia przed wdrożeniem
 
-1. Dostawcy cen, kursów walut i metadanych oraz ich warunki/licencje.
-2. Czy portfel ewidencjonuje pozycje bieżące, czy transakcje (zalecane: transakcje jako źródło wyliczanych pozycji).
-3. Dostawca LLM, lokalny lub zewnętrzny, koszt i zasady prywatności.
-4. Czy `@xbtlin/ai-berkshire` będzie zintegrowany jako narzędzie researchowe. Trzeba zweryfikować licencję, interfejs, zależności, klucze i aktualne możliwości; nie zakładamy, że zastępuje feed cen.
-5. Strefa czasowa, waluta bazowa, progi alertów, zasady wygaśnięcia potwierdzeń i retencja danych.
+1. Dostawcy cen, kursów walut, newsów, earnings calendar i mapowania holdings ETF.
+2. Zakres portfela w MVP: pozycje ręczne czy transakcje jako źródło wyliczanych pozycji.
+3. Dostawca LLM, koszt, prywatność i budżet tokenowy dla raportów cyklicznych.
+4. Model pamięci: jak długo przechowujemy pełne wiadomości, a jak długo tylko streszczenia i tezy.
+5. Kontrakt raportu dziennego: sekcje, długość, godzina wysyłki, fallback przy brakach danych.
+6. Czy `@xbtlin/ai-berkshire` będzie zintegrowany jako opcjonalne narzędzie researchowe po osobnej weryfikacji.
+7. Jak głęboko chcemy mapować ETF-y: tylko top holdings czy pełna ekspozycja sektorowa / geograficzna.
 
 ## Praktyczne notatki
 
-- Uruchamiaj aplikację i PostgreSQL w Docker Compose; utrzymuj wolumen bazy i regularne kopie zapasowe poza urządzeniem.
-- Zacznij od prostego procesu aplikacji i tabeli zadań; kolejkę zewnętrzną dodawaj dopiero przy rzeczywistej potrzebie.
-- PostgreSQL może zapewnić trwały cache MVP. Redis nie jest wymagany na starcie.
-- System dostarcza informacje i narzędzia ewidencyjne, nie rekomendacje ani automatyczne zlecenia brokerskie.
+- Zaczynamy od modularnego monolitu i PostgreSQL; mikroserwisy nie są potrzebne na starcie.
+- Najpierw budujemy stabilny pipeline danych i codzienny briefing, dopiero potem rozbudowaną pamięć i proaktywność.
+- Redis lub osobna kolejka są opcjonalne i powinny pojawić się dopiero wtedy, gdy realnie uproszczą harmonogramowanie lub cache.
+- System dostarcza analityczny kontekst i interpretacje, ale nie automatyczne rekomendacje brokerskie ani zlecenia.
