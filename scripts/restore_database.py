@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import logging
 import os
-import re
 import subprocess
 import tempfile
 import time
@@ -94,6 +93,7 @@ def main() -> int:
         )
     except Exception:
         logging.basicConfig(level=logging.INFO)
+    result = 0
     try:
         args = parse_args()
         database_url = args.database_url or os.getenv("DATABASE_URL")
@@ -102,10 +102,13 @@ def main() -> int:
         selected = args.filename or latest_backup(args.remote)
         elapsed = restore(selected, database_url, args.remote)
         logger.info("Database restore completed: %s (%.1f seconds)", selected, elapsed)
-        return 0
     except Exception as error:
         logger.error("Database restore failed: %s", error)
-        return 1
+        result = 1
+    finally:
+        for handler in logging.getLogger("eclipsis").handlers:
+            handler.flush()
+    return result
 
 
 if __name__ == "__main__":

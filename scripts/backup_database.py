@@ -8,6 +8,7 @@ import fcntl
 import logging
 import os
 import re
+import selectors
 import shutil
 import subprocess
 import sys
@@ -100,7 +101,7 @@ def run_rclone(*args: str) -> subprocess.CompletedProcess[str]:
 def upload_and_verify(path: Path, remote: str) -> None:
     remote_path = f"{remote}/{path.name}"
     run_rclone("copyto", str(path), remote_path)
-    run_rclone("check", "--one-way", "--size-only", str(path), remote_path)
+    run_rclone("check", "--one-way", str(path), remote_path)
 
 
 def prune_remote(remote: str, daily_count: int, weekly_count: int, monthly_count: int) -> None:
@@ -112,6 +113,19 @@ def prune_remote(remote: str, daily_count: int, weekly_count: int, monthly_count
             run_rclone("deletefile", f"{remote}/{filename}")
 
 
+def stop_process(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is None:
+        try:
+            process.terminate()
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
 def create_dump(
     path: Path,
     database_url: str,
@@ -119,6 +133,7 @@ def create_dump(
     min_free_bytes: int,
     timeout_seconds: int = 3600,
 ) -> None:
+    temporary_path = path.with_name(path.name + ".partial")
     pg_args, environment = postgres_environment(database_url)
     command = [
         os.getenv("PG_DUMP_BIN", "pg_dump"),
@@ -128,35 +143,60 @@ def create_dump(
         *pg_args,
     ]
     started = time.monotonic()
+    process = None
     try:
-        with path.open("wb") as output:
+        temporary_path.unlink(missing_ok=True)
+        with temporary_path.open("xb") as output:
             process = subprocess.Popen(
-                command, stdout=output, stderr=subprocess.DEVNULL, env=environment
+                command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=environment
             )
-            while process.poll() is None:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    if time.monotonic() - started > timeout_seconds:
+                        stop_process(process)
+                        raise RuntimeError("pg_dump exceeded its time limit")
+                    events = selector.select(timeout=0.5)
+                    if not events:
+                        free_bytes = shutil.disk_usage(path.parent).free
+                        if free_bytes < min_free_bytes:
+                            stop_process(process)
+                            raise RuntimeError(
+                                "Free disk space fell below BACKUP_MIN_FREE_BYTES"
+                            )
+                        continue
+                    chunk = os.read(process.stdout.fileno(), 1024 * 1024)
+                    if not chunk:
+                        break
+                    if output.tell() + len(chunk) > max_bytes:
+                        stop_process(process)
+                        raise RuntimeError("Database dump exceeded BACKUP_MAX_BYTES")
+                    if shutil.disk_usage(path.parent).free - len(chunk) < min_free_bytes:
+                        stop_process(process)
+                        raise RuntimeError(
+                            "Free disk space fell below BACKUP_MIN_FREE_BYTES"
+                        )
+                    output.write(chunk)
                 output.flush()
-                if path.stat().st_size > max_bytes:
-                    process.terminate()
-                    process.wait()
-                    raise RuntimeError("Database dump exceeded BACKUP_MAX_BYTES")
-                if shutil.disk_usage(path.parent).free < min_free_bytes:
-                    process.terminate()
-                    process.wait()
-                    raise RuntimeError("Free disk space fell below BACKUP_MIN_FREE_BYTES")
-                if time.monotonic() - started > timeout_seconds:
-                    process.terminate()
-                    process.wait()
-                    raise RuntimeError("pg_dump exceeded its time limit")
-                time.sleep(0.5)
-            output.flush()
+            process.stdout.close()
+            try:
+                process.wait(
+                    timeout=max(0.1, timeout_seconds - (time.monotonic() - started))
+                )
+            except subprocess.TimeoutExpired:
+                stop_process(process)
+                raise RuntimeError("pg_dump exceeded its time limit")
         if process.returncode:
             raise RuntimeError(f"pg_dump failed with exit code {process.returncode}")
-        if path.stat().st_size > max_bytes:
-            raise RuntimeError("Database dump exceeded BACKUP_MAX_BYTES")
-        if shutil.disk_usage(path.parent).free < min_free_bytes:
+        if shutil.disk_usage(temporary_path.parent).free < min_free_bytes:
             raise RuntimeError("Free disk space fell below BACKUP_MIN_FREE_BYTES")
+        temporary_path.replace(path)
     except Exception:
-        path.unlink(missing_ok=True)
+        if process is not None:
+            stop_process(process)
+            if process.stdout:
+                process.stdout.close()
+        temporary_path.unlink(missing_ok=True)
         raise
 
 
@@ -164,16 +204,26 @@ def perform_backup(args: argparse.Namespace) -> str:
     database_url = args.database_url or os.getenv("DATABASE_URL")
     if not database_url:
         raise ValueError("DATABASE_URL is required")
+    if args.max_bytes <= 0 or args.min_free_bytes < 0:
+        raise ValueError("Backup size limits must be positive (minimum free space may be zero)")
+    if min(args.daily_retention, args.weekly_retention, args.monthly_retention) < 1:
+        raise ValueError("All backup retention counts must be at least one")
 
     backup_dir = Path(args.backup_dir).expanduser()
     backup_dir.mkdir(parents=True, exist_ok=True)
     max_bytes = args.max_bytes
     min_free_bytes = args.min_free_bytes
-    if shutil.disk_usage(backup_dir).free < min_free_bytes:
-        raise RuntimeError("Not enough free disk space to start a database backup")
 
     remote = backup_remote()
     with backup_lock(backup_dir / ".backup.lock"):
+        for partial in backup_dir.glob("*.sql.gz.partial"):
+            if (
+                partial.is_file()
+                and backup_time(partial.name.removesuffix(".partial")) is not None
+            ):
+                partial.unlink()
+        if shutil.disk_usage(backup_dir).free < min_free_bytes:
+            raise RuntimeError("Not enough free disk space to start a database backup")
         pending = sorted(
             path for path in backup_dir.iterdir()
             if path.is_file() and backup_time(path.name) is not None
@@ -234,18 +284,24 @@ def main() -> int:
         configure_logging(
             environment="production",
             log_to_db=True,
-            log_to_console=True,
+            log_to_console=False,
             log_file="",
         )
     except Exception:
         logging.basicConfig(level=logging.INFO)
+    result = 0
     try:
+        logger.info("Database backup started")
         filename = perform_backup(parse_args())
         logger.info("Database backup uploaded and verified: %s", filename)
-        return 0
     except Exception as error:
         logger.error("Database backup failed: %s", error)
-        return 1
+        print("Database backup failed; inspect protected host logs.", file=sys.stderr)
+        result = 1
+    finally:
+        for handler in logging.getLogger("eclipsis").handlers:
+            handler.flush()
+    return result
 
 
 if __name__ == "__main__":

@@ -73,6 +73,9 @@ Copy-Item .env.example .env
 | `DATABASE_URL` | API/scripts started on Windows | `postgresql+psycopg://postgres:<password>@localhost:5432/eclipsis` |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Docker Compose | `eclipsis`, `eclipsis`, a long random password (letters/digits) |
 | `POSTGRES_HOST_PORT` | Compose host port for PostgreSQL | `5433` (default) |
+| `BACKUP_DIR`, `BACKUP_MAX_BYTES`, `BACKUP_MIN_FREE_BYTES` | Local backup buffer and disk safety thresholds | `/var/tmp/eclipsis-backups`, `1073741824`, `4294967296` |
+| `BACKUP_DAILY_RETENTION`, `BACKUP_WEEKLY_RETENTION`, `BACKUP_MONTHLY_RETENTION` | OneDrive retention counts | `7`, `4`, `12` |
+| `RCLONE_REMOTE`, `RCLONE_CONFIG` | Encrypted OneDrive remote and rclone config path | `eclipsis-crypt:eclipsis`, `~/.config/rclone/rclone.conf` |
 | `API_BIND_HOST` | Compose host binding for the API | `0.0.0.0` (default, includes LAN); `127.0.0.1` for localhost only |
 | `API_HOST_PORT` | Compose host port for the API | `8000` (default) |
 | `TELEGRAM_BOT_TOKEN` | Telegram polling bot (keep secret; see [Telegram MVP](docs/TELEGRAM_INTERFACE.md)) | BotFather token |
@@ -387,6 +390,13 @@ No `docker compose down` is needed for this update. **Never use
 `docker compose down -v` for this update**: it deletes the named volumes.
 `up` recreates the API as needed while preserving both the database volume
 (`eclipsis_postgres_data`) and log volume (`eclipsis_api_logs`).
+
+### PostgreSQL backup and restore
+
+Daily encrypted PostgreSQL backups are created on the Pi host and copied to
+OneDrive through rclone. The guide covers OAuth setup, crypt key handling,
+retention, cron scheduling, and a laptop restore drill:
+[Database backup and restore](docs/DATABASE_BACKUP.md).
 
 Example requests:
 
