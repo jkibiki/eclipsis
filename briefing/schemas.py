@@ -75,10 +75,10 @@ class RelevantMarketEvent(ContractModel):
 
 
 class MemoryScope(ContractModel):
-    """Trusted internal owner/conversation identifiers, excluded from LLM prompts."""
+    """Trusted internal scope; explicit None means authorized user-wide memory."""
 
     user_id: Identifier
-    conversation_id: Identifier
+    conversation_id: Identifier | None
 
 
 class ConversationMemorySummary(ContractModel):

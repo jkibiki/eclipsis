@@ -28,5 +28,5 @@ class ConversationMemoryManager:
         raise NotImplementedError("Thesis storage is not implemented")
 
     def forget(self, *, scope: MemoryScope) -> None:
-        """Delete scoped memory and derived summaries, theses, reports and caches."""
+        """Delete scoped memory and derivatives; user-wide requests cover all chats."""
         raise NotImplementedError("Conversation memory deletion is not implemented")

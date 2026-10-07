@@ -40,7 +40,7 @@ Jeżeli użytkownik pyta o okres poza retencją, system wyjaśnia brak historii.
 4. Przy nadmiarze odrzuca najmniej istotne wydarzenia, stare raporty i niezwiązane tezy. Nie usuwa ostrzeżeń, źródeł wybranych faktów ani zasad bezpieczeństwa; odnotowuje pominięcia.
 5. Nie wysyła danych dostępowych, identyfikatorów Telegrama, pełnych notesów portfela ani surowych dokumentów/newsów. Wagi ekspozycji zwykle wystarczą zamiast ilości i wartości majątku.
 
-`MemoryScope` pozostaje metadanymi wewnętrznymi do kontroli dostępu. Adapter LLM serializuje tylko treść potrzebną modelowi, bez `user_id` i `conversation_id`. Limity kolekcji/tokenów, zgodność zakresów i dat wymagają walidacji przez aplikację; modele Pydantic zapewniają jedynie podstawowy schemat.
+`MemoryScope` pozostaje metadanymi wewnętrznymi do kontroli dostępu. Wymaga jawnego `conversation_id`: identyfikator oznacza zakres rozmowy, `None` zakres użytkownika dopuszczony przez politykę aplikacji. Usunięcie w zakresie użytkownika obejmuje wszystkie jego rozmowy i pochodną pamięć. Adapter LLM serializuje tylko treść potrzebną modelowi, bez `user_id` i `conversation_id`. Limity kolekcji/tokenów, zgodność zakresów i dat wymagają walidacji przez aplikację; modele Pydantic zapewniają jedynie podstawowy schemat.
 
 ## Pamięć i retencja
 

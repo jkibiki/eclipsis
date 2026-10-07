@@ -139,6 +139,20 @@ def test_context_is_read_only_and_preferences_have_independent_defaults():
         UserPreferences(max_events=0)
 
 
+def test_thesis_can_have_explicit_user_wide_scope(context):
+    user_scope = MemoryScope(user_id=1, conversation_id=None)
+    fields = context.stored_theses[0].model_dump()
+    fields["scope"] = user_scope
+    thesis = ThesisRecord.model_validate(fields)
+
+    assert ThesisRecord.model_validate_json(thesis.model_dump_json()).scope == user_scope
+    assert thesis.scope != SCOPE
+    with pytest.raises(ValidationError):
+        MemoryScope(user_id=1)
+    with pytest.raises(ValidationError):
+        MemoryScope(user_id=1, conversation_id=0)
+
+
 def test_brief_output_preserves_fallback_and_separates_facts_from_interpretation():
     output = BriefOutput(
         report_date=AS_OF.date(),
