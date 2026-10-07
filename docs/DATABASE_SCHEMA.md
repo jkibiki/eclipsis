@@ -1,6 +1,10 @@
 # Schemat bazy danych
 
-> **Status:** propozycja schematu PostgreSQL. Migracje i szczegóły typów należy dostosować do przyjętego modelu portfela oraz źródeł danych. Poniższy szkic nie jest jeszcze migracją produkcyjną.
+> **Status:** propozycja schematu PostgreSQL dla asystenta briefingowo-analitycznego. Poniższy szkic nie jest migracją produkcyjną ani opisem wszystkich istniejących modeli ORM.
+
+## Zakres
+
+Model wspiera codzienny briefing Telegram, portfolio-aware Q&A oraz pamięć rozmów i tez. Portfel jest źródłem kontekstu. Istniejące `portfolios`, `transactions`, `watched_instruments`, `price_observations`, `price_history`, `reports` i `logs` pozostają bez zmian w tym PR. Nazwy docelowe poniżej wymagają późniejszego mapowania/migracji, a nie równoległego wdrożenia dwóch źródeł prawdy.
 
 ## Zasady modelowania
 
@@ -9,28 +13,48 @@
 - Czas przechowujemy w UTC (`TIMESTAMPTZ`); walutę jako kod ISO.
 - Każdy walor wskazujemy przez wewnętrzny `instrument_id`; symbol sam w sobie nie musi być unikalny globalnie (rynek/identyfikator dostawcy ma znaczenie).
 - Zapis akcji użytkownika i zmiana domenowa odbywają się w transakcji.
+- Snapshoty są wersjonowanymi pochodnymi danych, nie księgą portfela; zawsze wskazują źródło i czas.
+- Dane użytkownika mają `user_id`; pamięć dodatkowo zakres rozmowy. LLM nie otrzymuje połączenia do bazy.
+- Fakty rynkowe i obliczone ekspozycje przechowujemy oddzielnie od narracji oraz tez LLM.
 
 ## Tabele
 
 | Tabela | Rola | Kluczowe pola |
 |---|---|---|
 | `app_users` | Autoryzowani użytkownicy | `id`, `telegram_user_id` (UNIQUE), `created_at`, `is_active` |
-| `user_settings` | Preferencje użytkownika | `user_id` (PK/FK), `base_currency`, `timezone`, `alert_threshold_pct`, `updated_at` |
+| `user_settings` | Preferencje użytkownika i briefingu | `user_id` (PK/FK), `base_currency`, `timezone` (IANA), `briefing_enabled`, `briefing_local_time`, `language`, `max_events`, `excluded_topics`, `memory_enabled`, `updated_at` |
 | `instruments` | Instrumenty finansowe | `id`, `symbol`, `name`, `asset_type`, `exchange`, `currency`, `provider`, `provider_symbol`, `active` |
 | `watchlist_items` | Obserwowane walory | `id`, `user_id`, `instrument_id`, `created_at`; UNIQUE (`user_id`,`instrument_id`) |
-| `portfolio_transactions` | Księga transakcji (zalecany model) | `id`, `user_id`, `instrument_id`, `transaction_type`, `quantity`, `unit_price`, `currency`, `occurred_at`, `created_at` |
+| `portfolio_positions` | Ręcznie utrzymywany kontekst MVP | `id`, `user_id`, `instrument_id`, `quantity`, `updated_at` |
+| `portfolio_transactions` | Istniejący obszar transakcji; nie priorytet rozwoju | `id`, `user_id`, `instrument_id`, `transaction_type`, `quantity`, `unit_price`, `currency`, `occurred_at`, `created_at` |
 | `market_quotes` | Historyczne obserwacje cen | `id`, `instrument_id`, `price`, `currency`, `observed_at`, `fetched_at`, `source`; indeks (`instrument_id`,`observed_at`) |
 | `fx_rates` | Kursy walut | `id`, `base_currency`, `quote_currency`, `rate`, `observed_at`, `fetched_at`, `source` |
 | `conversations` | Rozmowy | `id`, `user_id`, `telegram_chat_id`, `created_at`, `last_activity_at` |
-| `conversation_messages` | Historia wiadomości | `id`, `conversation_id`, `telegram_message_id`, `role`, `content`, `created_at`; UNIQUE dla identyfikatora aktualizacji/wiadomości |
+| `conversation_messages` | Krótkoterminowa historia wiadomości | `id`, `conversation_id`, `telegram_message_id`, `role`, `content`, `created_at`, `expires_at`; UNIQUE (`conversation_id`, `telegram_message_id`) |
+| `conversation_summaries` | Ograniczona pamięć krótkoterminowa | `id`, `user_id`, `conversation_id`, `summary`, `source_message_ids`, `as_of`, `expires_at`, `version` |
+| `memory_items` | Wybrane długoterminowe ustalenia, nie pełny czat | `id`, `user_id`, `conversation_id` (NULL = jawny zakres użytkownika), `kind`, `content`, `source_refs`, `created_at`, `expires_at`, `status` |
+| `thesis_records` | Tezy / rekomendacje robocze jako interpretacje | `id`, `user_id`, `conversation_id` (opcjonalne), `statement`, `author`, `instrument_ids`, `source_refs`, `created_at`, `review_after`, `expires_at`, `status`, `supersedes_id` |
+| `portfolio_snapshots` | Stan portfela użyty w analizie | `id`, `user_id`, `as_of`, `created_at`, `base_currency`, `positions` (JSONB), `source_refs`, `data_status` |
+| `etf_holdings_snapshots` | Skład ETF i jego pokrycie | `id`, `etf_instrument_id`, `as_of`, `fetched_at`, `source`, `holdings` (JSONB), `coverage_weight`, `data_status` |
+| `exposure_snapshots` | Deterministyczne ekspozycje, w tym pośrednie | `id`, `portfolio_snapshot_id`, `holdings_snapshot_ids`, `exposures` (JSONB), `calculation_version`, `warnings` |
+| `market_events` | Wyniki, newsy i kalendarz makro | `id`, `provider`, `external_id`, `event_type`, `title`, `fact_summary`, `status`, `event_at` (opcjonalne), `event_date`, `event_timezone`, `published_at`, `fetched_at`, `source_url`, `data_status` |
+| `market_event_instruments` | Powiązania wydarzeń ze spółkami/ETF | `event_id`, `instrument_id`, `relation_type`, `source`; UNIQUE (`event_id`, `instrument_id`, `relation_type`) |
+| `portfolio_event_relevance` | Ranking wydarzeń dla snapshotu | `event_id`, `portfolio_snapshot_id`, `exposure_snapshot_id`, `score`, `reason`, `rule_version`; UNIQUE (`event_id`, `portfolio_snapshot_id`, `rule_version`) |
 | `pending_actions` | Oczekujące propozycje zmian | `id`, `user_id`, `action_type`, `payload` (JSONB), `summary`, `status`, `expires_at`, `created_at`, `confirmed_at` |
 | `executed_actions` | Dziennik wykonania | `id`, `pending_action_id`, `user_id`, `action_type`, `result`, `data_before` (JSONB), `data_after` (JSONB), `executed_at`, `error_code` |
 | `scheduled_jobs` | Stan zadań okresowych | `id`, `job_type`, `status`, `scheduled_at`, `started_at`, `finished_at`, `attempts`, `error_code` |
-| `reports` | Wygenerowane raporty (opcjonalne) | `id`, `user_id`, `report_type`, `content`, `data_as_of`, `created_at` |
+| `reports` | Dzienne briefingi i ich dostarczenie | `id`, `user_id`, `report_type`, `report_date` (lokalna), `timezone`, `portfolio_snapshot_id` (opcjonalne), `sections` (JSONB), `content`, `data_as_of`, `generated_at`, `status`, `warnings`, `context_refs`, `contract_version`, `delivered_at`, `telegram_message_ids`, `expires_at` |
+| `thesis_assessments` | Porównania tez z nowymi danymi | `id`, `thesis_id`, `report_id` (opcjonalne), `event_ids`, `assessment`, `explanation`, `created_at`, `expires_at` |
 
 ### Pozycje portfela
 
-Preferowanym źródłem jest `portfolio_transactions`; bieżące pozycje wylicza Portfolio Service, uwzględniając `buy`, `sell`, ewentualne opłaty i akcje korporacyjne. Wczesny MVP może użyć tabeli `portfolio_positions` z ręcznie wpisaną ilością i ceną nabycia, ale nie należy równolegle traktować obu modeli jako niezależnego źródła prawdy. Wybór wymaga decyzji produktowej.
+MVP może bazować na istniejących ręcznych pozycjach `portfolios` (docelowo `portfolio_positions`). Jeżeli później pozycje będą wyliczane z transakcji, Portfolio Service pozostaje jedynym właścicielem tej logiki. Nie traktujemy obu modeli ani snapshotów jako niezależnych źródeł prawdy. Rozliczenia opłat/dywidend nie są warunkiem wdrożenia briefingu.
+
+### Snapshoty i wydarzenia
+
+Ekspozycja spółki w portfelu przez ETF to udział ETF w portfelu × udział spółki w ETF, liczony poza LLM z `NUMERIC`/Decimal. Snapshot przechowuje datę składu, źródło, pokrycie (np. tylko top holdings), walutę i brakujące wyceny. Niepełnego składu nie normalizujemy do 100% bez ostrzeżenia. JSONB jest dopuszczalne dla niezmiennego snapshotu MVP; relacje instrumentów i wydarzeń pozostają jawne.
+
+Wydarzenia sektorowe/makro mogą mieć powiązania sektor/kraj zamiast konkretnej spółki. Relevance zapisuje również powód „watchlista”, który nie oznacza posiadanej ekspozycji. Data wydarzenia bez dokładnej godziny nie powinna być zapisywana jako zmyślona północ UTC.
 
 ## Relacje
 
@@ -38,9 +62,16 @@ Preferowanym źródłem jest `portfolio_transactions`; bieżące pozycje wylicza
 app_users ─┬─ 1:N ─ watchlist_items ─ N:1 ─ instruments ─ 1:N ─ market_quotes
            ├─ 1:1 ─ user_settings
            ├─ 1:N ─ portfolio_transactions ─ N:1 ─ instruments
+           ├─ 1:N ─ portfolio_snapshots ─ 1:N ─ exposure_snapshots
            ├─ 1:N ─ conversations ─ 1:N ─ conversation_messages
+           │                       └─ 1:N ─ conversation_summaries
+           ├─ 1:N ─ memory_items / thesis_records ─ 1:N ─ thesis_assessments
            ├─ 1:N ─ pending_actions ─ 0:1 ─ executed_actions
            └─ 1:N ─ reports
+
+market_events ─ 1:N ─ market_event_instruments ─ N:1 ─ instruments
+market_events ─ 1:N ─ portfolio_event_relevance ─ N:1 ─ portfolio_snapshots
+instruments (ETF) ─ 1:N ─ etf_holdings_snapshots
 ```
 
 ## Ograniczenia i indeksy
@@ -51,6 +82,11 @@ app_users ─┬─ 1:N ─ watchlist_items ─ N:1 ─ instruments ─ 1:N ─ 
 - Unikalny klucz idempotencji dla aktualizacji Telegrama oraz wykonania `pending_action_id`.
 - Indeksy na kluczach obcych, `market_quotes(instrument_id, observed_at DESC)`, zadaniach po statusie i czasie oraz akcjach po `user_id/status`.
 - `pending_actions.status`: `pending`, `approved`, `rejected`, `expired`, `failed`. Dozwolone przejścia muszą być wymuszone przez warstwę domenową.
+- Wszystkie odczyty pamięci/raportów/tez filtrują właściciela, zakres i `expires_at`; relacja rozmowa–użytkownik musi być walidowana również przy zapisie.
+- Indeksy `market_events(event_date, event_type)`, `portfolio_snapshots(user_id, as_of DESC)` oraz pamięci na `(user_id, conversation_id, expires_at)`.
+- Deduplikacja wydarzeń według `(provider, external_id)` i reguł łączenia źródeł; podobny tytuł nie wystarcza.
+- `UNIQUE (user_id, report_type, report_date)` dla jednego briefingu dziennie; retry dostarcza istniejący raport. Stany: `ready`, `partial`, `fallback`, `failed`; dostarczenie ma osobny stan.
+- Tezy: `active`, `superseded`, `withdrawn`; oceny: `supports`, `weakens`, `unchanged`, `insufficient_data`. Ocena modelu nie nadpisuje historycznej tezy.
 
 ## Przykładowy fragment SQL
 
@@ -86,6 +122,10 @@ CREATE INDEX market_quotes_latest
 ## Retencja, audyt i kopie
 
 - Nie kasuj historii transakcji ani dziennika zatwierdzonych operacji bez jawnej polityki.
-- Historia rozmów może mieć krótszą retencję; raporty i wyceny powinny mieć odrębne zasady.
+- Proponowane limity MVP: wiadomości do 7 dni (do kontekstu maks. 20), streszczenia do 30 dni, tezy/ustalenia do 90 dni, raporty do 30 dni. To ustawienia aplikacji do potwierdzenia, nie wdrożona polityka.
+- Każdy rekord pamięci ma `expires_at`. Odczyt wyklucza wygasłe rekordy niezależnie od opóźnienia zadania czyszczącego; utworzenie streszczenia nie przedłuża automatycznie retencji danych źródłowych.
+- `context_refs` to wersje/identyfikatory źródeł i parametry generacji, nie pełny prompt. Odtwarzanie kontekstu jest możliwe tylko w granicach jego retencji. Usunięcie pamięci obejmuje pochodne streszczenia, tezy, oceny, cache i raporty zawierające usuwaną treść.
+- Zasady ograniczania kontekstu i usuwania opisuje [LLM_CONTEXT.md](LLM_CONTEXT.md); strukturę raportu [DAILY_BRIEF_CONTRACT.md](DAILY_BRIEF_CONTRACT.md).
 - Kopie zapasowe PostgreSQL przechowuj poza Raspberry Pi, szyfruj i okresowo testuj odtworzenie.
+- Kopie mają skończoną retencję; po odtworzeniu zastosuj rejestr usunięć przed udostępnieniem pamięci użytkownika.
 - Nie przechowuj tokenów bota, kluczy API ani surowych danych uwierzytelniających w tabelach aplikacyjnych.
