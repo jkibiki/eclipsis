@@ -40,18 +40,29 @@ class _ConfiguredSearch(WebSearchEngine):
                 raise
             return _create(WEB_SEARCH_ENGINES, self.fallback).ask(question)
 
+    def health_check(self) -> dict:
+        try:
+            return _create(WEB_SEARCH_ENGINES, self.primary).health_check()
+        except ServiceError as exc:
+            return {"status": "error", "engine": self.primary, "error": exc.kind}
+
 
 class _ConfiguredLLM(LocalLLMService):
     def __init__(self, primary, fallback):
         self.primary, self.fallback = primary, fallback
 
+        # Last formatting failure hidden by the raw-text passthrough, for notifications.
+        self.last_error: ServiceError | None = None
+
     def format_response(self, text: str, prompt: str) -> str:
+        self.last_error = None
         for name in dict.fromkeys((self.primary, self.fallback)):
             if not name or name == "none":
                 continue
             try:
                 return _create(LOCAL_LLM_ENGINES, name).format_response(text, prompt)
             except ServiceError as exc:
+                self.last_error = exc
                 get_logger("llm").warning("Formatting unavailable; trying fallback", extra={
                     "action": "fallback", "context": {
                         "engine": name, "error_kind": exc.kind,
@@ -59,6 +70,14 @@ class _ConfiguredLLM(LocalLLMService):
                 })
         get_logger("llm").warning("Returning original web answer", extra={"action": "passthrough"})
         return text
+
+    def health_check(self) -> dict:
+        if not self.primary or self.primary == "none":
+            return {"status": "disabled"}
+        try:
+            return _create(LOCAL_LLM_ENGINES, self.primary).health_check()
+        except ServiceError as exc:
+            return {"status": "error", "engine": self.primary, "error": exc.kind}
 
 
 def web_search_factory(engine: str | None = None) -> WebSearchEngine:

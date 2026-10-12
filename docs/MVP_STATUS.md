@@ -25,6 +25,9 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
   fabryki `.env`, fallback oraz strukturalne, redagowane logi komponentów.
 - [x] Dodano `/ask` z autoryzacją, formatowaniem i dzieleniem odpowiedzi.
   Setup i rozszerzanie: [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md).
+- [x] Obsługa błędów `/ask`: typowane wyjątki, natychmiastowe powiadomienia
+  Telegram, `bot_errors.log`, retry z backoffem, alert admina, health check,
+  `/status`. Opis: [ERROR_HANDLING.md](ERROR_HANDLING.md).
 
 Powyższy stan kodu sprawdzono w repozytorium; nie jest dowodem aktualnego
 stanu usług ani odtworzenia backupu na Pi.
@@ -130,5 +133,6 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 Usługi i `/ask` są zaimplementowane w `services/llm/` i `telegram_bot.py`.
 Najpierw zweryfikuj setup oraz logowanie na Pi według `LLM_ARCHITECTURE.md`.
 Starsze szczegółowe checklisty obejmują też niezrealizowane rozszerzenia (kolejka,
-retry, klasyfikacja CAPTCHA); nie traktuj ich jako dowodu ukończenia.
+klasyfikacja CAPTCHA); nie traktuj ich jako dowodu ukończenia. Retry błędów
+przejściowych web search jest zaimplementowany (`services/error_handling.py`).
 Nie deklaruj zainstalowanych usług ani zaliczonego testu live.
