@@ -34,12 +34,12 @@ ChromeDriver dla x86 na ARM. Uruchamiaj jako zwykły użytkownik, nie root.
 W aktywnym środowisku Python projektu zainstaluj Selenium:
 
 ```bash
-python -m pip install selenium
+python -m pip install -r requirements.txt
 python -m pip show selenium
 ```
 
-To ręczny test infrastruktury. Przy implementacji agent ma sprawdzić
-podatności i przypiąć przetestowaną wersję w `requirements.txt`.
+To ręczny test infrastruktury. Selenium jest przypięte w `requirements.txt`;
+adaptery i konfigurację opisuje [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md).
 Nie potrzeba nowej biblioteki Telegram; bot już używa `httpx`.
 
 W tym samym terminalu GUI sprawdź sterownik i inspekcję elementu:

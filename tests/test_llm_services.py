@@ -1,0 +1,376 @@
+import json
+import logging
+import sys
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from selenium.common.exceptions import TimeoutException, WebDriverException
+
+from services.llm import (
+    GeminiWebSearchEngine, LMStudioLLMService, LocalLLMService,
+    OllamaLLMService, WebSearchEngine, llm_factory, web_search_factory,
+)
+from services.llm.base import ServiceError
+from services.llm.factory import LOCAL_LLM_ENGINES, WEB_SEARCH_ENGINES
+from services.logging_config import ComponentFormatter, get_logger, request_id, setup_logging
+
+
+def test_contracts_are_abstract():
+    for contract in (LocalLLMService, WebSearchEngine):
+        with pytest.raises(TypeError):
+            contract()
+
+
+@pytest.mark.parametrize("service,body,path", [
+    (OllamaLLMService, {"response": "  Summary  "}, "/api/generate"),
+    (LMStudioLLMService, {"choices": [{"message": {"content": "Summary"}}]},
+     "/v1/chat/completions"),
+])
+def test_local_adapters_send_model_instructions_and_source(service, body, path, caplog):
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        return httpx.Response(200, json=body)
+
+    with caplog.at_level(logging.INFO), httpx.Client(
+        transport=httpx.MockTransport(respond)
+    ) as client:
+        result = service(host="http://localhost:9000", model="mistral", client=client
+                         ).format_response("Source", "Instructions")
+    assert result == "Summary"
+    assert calls[0].url.path == path
+    payload = json.loads(calls[0].content)
+    assert payload["model"] == "mistral"
+    assert payload["stream"] is False
+    assert "Instructions" in calls[0].content.decode()
+    assert "Source" in calls[0].content.decode()
+    records = [r for r in caplog.records if r.name.endswith(".llm")]
+    assert [r.action for r in records] == ["request", "response"]
+    assert records[-1].context["model"] == "mistral"
+    assert records[-1].latency_ms >= 0
+
+
+@pytest.mark.parametrize("response,kind", [
+    (httpx.Response(401), "auth"),
+    (httpx.Response(403), "auth"),
+    (httpx.Response(500, text="model requires more system memory"), "oom"),
+    (httpx.Response(503), "http"),
+    (httpx.Response(200, text="not json"), "response"),
+    (httpx.Response(200, json={"response": ""}), "response"),
+    (httpx.Response(200, json=[]), "response"),
+    (httpx.Response(200, json={"error": "failure"}), "response"),
+    (httpx.Response(200, json={"error": "out of memory"}), "oom"),
+])
+def test_ollama_error_categories(response, kind, caplog):
+    with httpx.Client(transport=httpx.MockTransport(lambda request: response)) as client:
+        with pytest.raises(ServiceError) as caught:
+            OllamaLLMService(client=client).format_response("Source", "Instructions")
+    assert caught.value.kind == kind
+    assert caplog.records[-1].context["error_kind"] == kind
+
+
+@pytest.mark.parametrize("error,kind", [
+    (httpx.ConnectError("offline"), "connection"),
+    (httpx.ReadTimeout("slow"), "timeout"),
+])
+def test_local_network_errors(error, kind):
+    def fail(request):
+        raise error
+
+    with httpx.Client(transport=httpx.MockTransport(fail)) as client:
+        with pytest.raises(ServiceError) as caught:
+            OllamaLLMService(client=client).format_response("Source", "Instructions")
+    assert caught.value.kind == kind
+
+
+def test_local_configuration_and_lm_studio_invalid_content(monkeypatch):
+    monkeypatch.setenv("OLLAMA_MODEL", "mistral:7b")
+    monkeypatch.setenv("OLLAMA_HOST", "http://localhost:11435")
+    monkeypatch.setenv("OLLAMA_TIMEOUT", "120")
+    service = OllamaLLMService()
+    assert (service.model, service.host, service.timeout) == (
+        "mistral:7b", "http://localhost:11435", 120
+    )
+    with pytest.raises(ValueError):
+        OllamaLLMService(timeout=0)
+    with pytest.raises(ValueError):
+        OllamaLLMService(host="file:///tmp/model")
+    with httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"choices": []})
+    )) as client:
+        with pytest.raises(ServiceError, match="invalid"):
+            LMStudioLLMService(client=client).format_response("Source", "Instructions")
+
+
+def test_factories_are_configurable_and_fallback_is_explicit(monkeypatch, caplog):
+    calls = []
+
+    class Search(WebSearchEngine):
+        def ask(self, question):
+            calls.append(question)
+            return "Raw answer"
+
+    class Formatter(LocalLLMService):
+        def format_response(self, text, prompt):
+            return f"{prompt}: {text}"
+
+    monkeypatch.setitem(WEB_SEARCH_ENGINES, "test", Search)
+    monkeypatch.setitem(LOCAL_LLM_ENGINES, "test", Formatter)
+    monkeypatch.setenv("WEB_SEARCH_ENGINE", "missing")
+    monkeypatch.delenv("WEB_SEARCH_FALLBACK", raising=False)
+    with pytest.raises(ServiceError):
+        web_search_factory().ask("Question")
+    assert calls == []
+    monkeypatch.setenv("WEB_SEARCH_FALLBACK", "test")
+    assert web_search_factory().ask("Question") == "Raw answer"
+    monkeypatch.setenv("LOCAL_LLM_ENGINE", "test")
+    assert llm_factory().format_response("Raw", "Short") == "Short: Raw"
+    monkeypatch.setenv("LOCAL_LLM_ENGINE", "missing")
+    monkeypatch.setenv("LOCAL_LLM_FALLBACK", "test")
+    assert llm_factory().format_response("Raw", "Short") == "Short: Raw"
+    monkeypatch.delenv("LOCAL_LLM_FALLBACK")
+    assert llm_factory().format_response("Raw", "Short") == "Raw"
+    assert "Returning original web answer" in caplog.text
+
+
+@pytest.mark.parametrize("engine,prefix", [("ollama", "OLLAMA"), ("lm_studio", "LM_STUDIO")])
+def test_invalid_local_model_url_returns_original_answer(monkeypatch, engine, prefix):
+    monkeypatch.setenv(f"{prefix}_HOST", "http://localhost:bad-port")
+    monkeypatch.delenv("LOCAL_LLM_FALLBACK", raising=False)
+    assert llm_factory(engine).format_response("Raw web answer", "Short") == "Raw web answer"
+
+
+class Element:
+    def __init__(self, text=""):
+        self.text = text
+        self.keys = []
+
+    def is_displayed(self):
+        return True
+
+    def is_enabled(self):
+        return True
+
+    def click(self):
+        pass
+
+    def send_keys(self, keys):
+        self.keys.append(keys)
+
+    def find_elements(self, by, selector):
+        return []
+
+
+class Browser:
+    current_url = "https://gemini.google.com/app"
+
+    def __init__(self, mode="ok"):
+        self.mode = mode
+        self.editor = Element()
+        self.polls = 0
+        self.closed = False
+
+    def set_page_load_timeout(self, timeout):
+        self.timeout = timeout
+
+    def get(self, url):
+        self.url = url
+        if self.mode == "network":
+            raise WebDriverException("offline")
+
+    def find_elements(self, by, selector):
+        if selector == GeminiWebSearchEngine.auth_selector:
+            return [Element()] if self.mode == "auth" else []
+        if selector == GeminiWebSearchEngine.input_selector:
+            return [self.editor]
+        if selector == GeminiWebSearchEngine.busy_selector:
+            return [Element()] if self.polls == 2 else []
+        if selector == GeminiWebSearchEngine.response_selector:
+            if not self.editor.keys or self.mode == "timeout":
+                return [Element("Stale answer")]
+            self.polls += 1
+            return [Element("Stale answer"), Element("Partial" if self.polls < 3 else "Final answer")]
+        return []
+
+    def quit(self):
+        self.closed = True
+
+
+@pytest.fixture
+def browser_clock(monkeypatch):
+    clock = [0]
+
+    def tick():
+        clock[0] += .5
+        return clock[0]
+
+    class Wait:
+        def __init__(self, driver, timeout):
+            self.driver = driver
+
+        def until(self, condition):
+            for _ in range(20):
+                value = condition(self.driver)
+                if value:
+                    return value
+            raise TimeoutException()
+
+    monkeypatch.setattr("services.llm.gemini_service.time", SimpleNamespace(monotonic=tick))
+    monkeypatch.setattr("services.llm.gemini_service.WebDriverWait", Wait)
+
+
+def test_gemini_waits_for_new_complete_response_and_closes_browser(browser_clock, caplog):
+    browser = Browser()
+    with caplog.at_level(logging.INFO):
+        answer = GeminiWebSearchEngine(driver_factory=lambda: browser).ask("Question")
+    assert answer == "Final answer"
+    assert browser.closed
+    assert browser.timeout == 30
+    assert browser.editor.keys[0] == "Question"
+    assert browser.polls >= 5
+    assert caplog.records[-1].context["response"] == "Final answer"
+
+
+@pytest.mark.parametrize("mode,kind", [
+    ("auth", "auth"), ("timeout", "timeout"), ("network", "connection"),
+])
+def test_browser_failures_close_driver(browser_clock, mode, kind):
+    browser = Browser(mode)
+    with pytest.raises(ServiceError) as caught:
+        GeminiWebSearchEngine(driver_factory=lambda: browser).ask("Question")
+    assert caught.value.kind == kind
+    assert browser.closed
+
+
+@pytest.mark.parametrize("url,requires_login", [
+    ("https://accounts.google.com/login", True),
+    ("https://gemini.google.com/app?return=accounts.google.com", False),
+    ("https://accounts.google.com.example.org/", False),
+])
+def test_browser_login_detection_checks_exact_hostname(browser_clock, url, requires_login):
+    browser = Browser()
+    browser.current_url = url
+    engine = GeminiWebSearchEngine(driver_factory=lambda: browser)
+    if requires_login:
+        with pytest.raises(ServiceError) as caught:
+            engine.ask("Question")
+        assert caught.value.kind == "auth"
+    else:
+        assert engine.ask("Question") == "Final answer"
+    assert browser.closed
+
+
+def test_missing_chromium_is_a_service_error():
+    def unavailable():
+        raise WebDriverException("missing")
+
+    with pytest.raises(ServiceError) as caught:
+        GeminiWebSearchEngine(driver_factory=unavailable).ask("Question")
+    assert caught.value.kind == "connection"
+
+
+def test_browser_preserves_source_urls(browser_clock):
+    class Source(Element):
+        def get_attribute(self, name):
+            return "https://example.org/market"
+
+    class Response(Element):
+        def find_elements(self, by, selector):
+            return [Source(), Source()]
+
+    class SourceBrowser(Browser):
+        def find_elements(self, by, selector):
+            elements = super().find_elements(by, selector)
+            if selector == GeminiWebSearchEngine.response_selector and self.editor.keys:
+                elements[-1] = Response(elements[-1].text)
+            return elements
+
+    browser = SourceBrowser()
+    answer = GeminiWebSearchEngine(driver_factory=lambda: browser).ask("Question")
+    assert answer == "Final answer\n\nŹródła/linki:\nhttps://example.org/market"
+
+
+@pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf")])
+def test_timeout_configuration_must_be_finite_and_positive(timeout):
+    for service in (OllamaLLMService, GeminiWebSearchEngine):
+        with pytest.raises(ValueError):
+            service(timeout=timeout)
+
+
+@pytest.mark.parametrize("json_format", [True, False])
+def test_structured_logging_redacts_context_messages_and_tracebacks(monkeypatch, json_format):
+    monkeypatch.setenv("EXAMPLE_API_KEY", "private-example-value")
+    record = logging.LogRecord("eclipsis.ai.llm", logging.ERROR, "", 1,
+                               "api_key=private-example-value", (), None)
+    record.context = {
+        "token": "private-example-value",
+        "nested": [{"response": "Bearer " + "example-bearer-value" +
+                    " https://api.telegram.org/bot123:abc/sendMessage"}],
+    }
+    record.action = "error"
+    record.latency_ms = 123
+    error_message = "Bearer " + "traceback-example-value"
+    try:
+        raise RuntimeError(error_message)
+    except RuntimeError:
+        record.exc_info = sys.exc_info()
+    token = request_id.set("request-123")
+    try:
+        output = ComponentFormatter(json_format).format(record)
+    finally:
+        request_id.reset(token)
+    assert "private-example-value" not in output
+    assert "123:abc" not in output
+    assert "example-bearer-value" not in output
+    assert "traceback-example-value" not in output
+    if json_format:
+        data = json.loads(output)
+        assert data["component"] == "llm"
+        assert data["request_id"] == "request-123"
+        assert data["action"] == "error"
+        assert data["latency_ms"] == 123
+        assert "Traceback" in data["error"]
+
+
+def test_structured_and_environment_redaction_cover_password_and_access_key_aliases(monkeypatch):
+    password = "example-password-alias-value"
+    access_key = "example-access-alias-value"
+    monkeypatch.setenv("DB_PWD", password)
+    monkeypatch.setenv("SERVICE_ACCESS_KEY", access_key)
+    record = logging.LogRecord("eclipsis.ai.llm", logging.INFO, "", 1,
+                               f"question: {password} {access_key}", (), None)
+    record.context = {"pwd": password, "access_key": access_key, "access-key": access_key}
+    output = ComponentFormatter().format(record)
+    assert password not in output
+    assert access_key not in output
+    assert all(value == "***" for value in json.loads(output)["context"].values())
+
+
+def test_rotating_component_logs_are_separate_and_setup_is_idempotent(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOG_DIR", str(tmp_path))
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    names = ["eclipsis.ai", "eclipsis.ai.llm", "eclipsis.ai.web_search", "eclipsis.ai.bot"]
+    previous = [(logging.getLogger(name), logging.getLogger(name).handlers[:],
+                 logging.getLogger(name).level, logging.getLogger(name).propagate) for name in names]
+    try:
+        setup_logging()
+        setup_logging()
+        for component in ("llm", "web_search", "bot"):
+            get_logger(component).info(component, extra={"action": "test"})
+        for component in ("llm", "web_search", "bot"):
+            lines = (tmp_path / f"{component}.log").read_text().splitlines()
+            assert len(lines) == 1
+            assert json.loads(lines[0])["component"] == component
+            handler = get_logger(component).handlers[0]
+            assert handler.maxBytes > 0 and handler.backupCount == 3
+    finally:
+        for logger, handlers, level, propagate in previous:
+            for handler in logger.handlers:
+                if handler not in handlers:
+                    handler.close()
+            logger.handlers = handlers
+            logger.setLevel(level)
+            logger.propagate = propagate

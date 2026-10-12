@@ -1,7 +1,7 @@
 # MVP Status
 
 Ostatnia aktualizacja: 2026-10-12.
-**Bieżący sprint: przygotowanie infrastruktury.**
+**Bieżący sprint: implementacja usług; weryfikacja live na Pi pozostaje otwarta.**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
@@ -21,6 +21,10 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 - [x] Istnieje bot: portfolio, watchlista, healthcheck, autoryzacja i potwierdzenia.
 - [x] Istnieją DTO analityczne i stuby w `briefing/` — to nie działający LLM.
 - [x] Zapisano funkcje, architekturę, plan, instrukcje agenta i poradniki setupu.
+- [x] Dodano `services/llm/`: kontrakty, Gemini/consumer Copilot, Ollama/LM Studio,
+  fabryki `.env`, fallback oraz strukturalne, redagowane logi komponentów.
+- [x] Dodano `/ask` z autoryzacją, formatowaniem i dzieleniem odpowiedzi.
+  Setup i rozszerzanie: [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md).
 
 Powyższy stan kodu sprawdzono w repozytorium; nie jest dowodem aktualnego
 stanu usług ani odtworzenia backupu na Pi.
@@ -111,17 +115,20 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 | Ollama / model / API | Nie sprawdzono na Pi |
 | Chromium / ChromeDriver / Selenium | Nie sprawdzono na Pi |
 | Gemini Free / źródła / login | Nie sprawdzono live |
-| `/ask` → Gemini → lokalny LLM → Telegram | Niezaimplementowane, nie sprawdzono |
+| `/ask` → Gemini → lokalny LLM → Telegram | Zaimplementowane; testowane z fake browserem i MockTransport, live na Pi nie sprawdzono |
+| Testy usług / regresja | 2026-10-12: pełny pytest — 491 testów zaliczonych; CLI potwierdza fabryki i trzy strumienie JSON |
 
 ## Następne kroki
 
 1. Operator weryfikuje Ollama i zapisuje parametry sprzętu oraz wynik testu.
 2. Operator weryfikuje Chromium/Selenium, login i warunki korzystania z Gemini.
-3. Agent implementuje i testuje usługi z mockami, następnie `/ask`.
+3. Agent utrzymuje testy usług i `/ask`; kolejka workerów pozostaje przyszłym zadaniem.
 4. Operator wykonuje test end-to-end; dopiero po nim oznaczamy MVP jako działające.
 
 ## Przekazanie następnej sesji
 
-Kod nie został zmieniony w sprincie dokumentacyjnym. Zacznij od zadania 1.1;
-jeśli nie masz dostępu do Pi, zapisz bloker i wykonaj niezależne zadanie 1.3
-z mockami. Nie deklaruj zainstalowanych usług ani zaliczonego testu live.
+Usługi i `/ask` są zaimplementowane w `services/llm/` i `telegram_bot.py`.
+Najpierw zweryfikuj setup oraz logowanie na Pi według `LLM_ARCHITECTURE.md`.
+Starsze szczegółowe checklisty obejmują też niezrealizowane rozszerzenia (kolejka,
+retry, klasyfikacja CAPTCHA); nie traktuj ich jako dowodu ukończenia.
+Nie deklaruj zainstalowanych usług ani zaliczonego testu live.
