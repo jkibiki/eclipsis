@@ -14,7 +14,7 @@ from logging_config import redact
 
 request_id: ContextVar[str | None] = ContextVar("ai_request_id", default=None)
 _SECRET_KEY = re.compile(
-    r"password|passwd|secret|token|api[_-]?key|authorization|credential", re.I
+    r"password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization|credential", re.I
 )
 
 

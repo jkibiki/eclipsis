@@ -116,7 +116,7 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 | Chromium / ChromeDriver / Selenium | Nie sprawdzono na Pi |
 | Gemini Free / źródła / login | Nie sprawdzono live |
 | `/ask` → Gemini → lokalny LLM → Telegram | Zaimplementowane; testowane z fake browserem i MockTransport, live na Pi nie sprawdzono |
-| Testy usług / regresja | 2026-10-12: pełny pytest — 485 testów zaliczonych; CLI potwierdza fabryki i trzy strumienie JSON |
+| Testy usług / regresja | 2026-10-12: pełny pytest — 491 testów zaliczonych; CLI potwierdza fabryki i trzy strumienie JSON |
 
 ## Następne kroki
 

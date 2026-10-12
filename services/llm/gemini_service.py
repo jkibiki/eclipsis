@@ -5,6 +5,7 @@ import math
 import shutil
 import threading
 import time
+from urllib.parse import urlsplit
 
 from selenium import webdriver
 from selenium.common.exceptions import TimeoutException, WebDriverException
@@ -71,7 +72,7 @@ class GeminiWebSearchEngine(WebSearchEngine):
                     deadline = time.monotonic() + self.timeout
 
                     def editor_ready(browser):
-                        if ("accounts.google.com" in browser.current_url or any(
+                        if (urlsplit(browser.current_url).hostname == "accounts.google.com" or any(
                             item.is_displayed() for item in
                             browser.find_elements(By.CSS_SELECTOR, self.auth_selector)
                         )):

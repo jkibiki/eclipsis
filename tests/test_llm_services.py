@@ -135,6 +135,13 @@ def test_factories_are_configurable_and_fallback_is_explicit(monkeypatch, caplog
     assert "Returning original web answer" in caplog.text
 
 
+@pytest.mark.parametrize("engine,prefix", [("ollama", "OLLAMA"), ("lm_studio", "LM_STUDIO")])
+def test_invalid_local_model_url_returns_original_answer(monkeypatch, engine, prefix):
+    monkeypatch.setenv(f"{prefix}_HOST", "http://localhost:bad-port")
+    monkeypatch.delenv("LOCAL_LLM_FALLBACK", raising=False)
+    assert llm_factory(engine).format_response("Raw web answer", "Short") == "Raw web answer"
+
+
 class Element:
     def __init__(self, text=""):
         self.text = text
@@ -237,6 +244,24 @@ def test_browser_failures_close_driver(browser_clock, mode, kind):
     assert browser.closed
 
 
+@pytest.mark.parametrize("url,requires_login", [
+    ("https://accounts.google.com/login", True),
+    ("https://gemini.google.com/app?return=accounts.google.com", False),
+    ("https://accounts.google.com.example.org/", False),
+])
+def test_browser_login_detection_checks_exact_hostname(browser_clock, url, requires_login):
+    browser = Browser()
+    browser.current_url = url
+    engine = GeminiWebSearchEngine(driver_factory=lambda: browser)
+    if requires_login:
+        with pytest.raises(ServiceError) as caught:
+            engine.ask("Question")
+        assert caught.value.kind == "auth"
+    else:
+        assert engine.ask("Question") == "Final answer"
+    assert browser.closed
+
+
 def test_missing_chromium_is_a_service_error():
     def unavailable():
         raise WebDriverException("missing")
@@ -307,6 +332,20 @@ def test_structured_logging_redacts_context_messages_and_tracebacks(monkeypatch,
         assert data["action"] == "error"
         assert data["latency_ms"] == 123
         assert "Traceback" in data["error"]
+
+
+def test_structured_and_environment_redaction_cover_password_and_access_key_aliases(monkeypatch):
+    password = "example-password-alias-value"
+    access_key = "example-access-alias-value"
+    monkeypatch.setenv("DB_PWD", password)
+    monkeypatch.setenv("SERVICE_ACCESS_KEY", access_key)
+    record = logging.LogRecord("eclipsis.ai.llm", logging.INFO, "", 1,
+                               f"question: {password} {access_key}", (), None)
+    record.context = {"pwd": password, "access_key": access_key, "access-key": access_key}
+    output = ComponentFormatter().format(record)
+    assert password not in output
+    assert access_key not in output
+    assert all(value == "***" for value in json.loads(output)["context"].values())
 
 
 def test_rotating_component_logs_are_separate_and_setup_is_idempotent(tmp_path, monkeypatch):

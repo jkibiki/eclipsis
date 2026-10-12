@@ -27,7 +27,10 @@ class OllamaLLMService(LocalLLMService):
                              os.getenv(f"{prefix}_TIMEOUT", "60"))
         if not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError(f"{prefix}_TIMEOUT must be positive")
-        url = httpx.URL(self.host)
+        try:
+            url = httpx.URL(self.host)
+        except httpx.InvalidURL:
+            raise ValueError(f"{prefix}_HOST must be an HTTP(S) URL") from None
         if url.scheme not in {"http", "https"} or not url.host:
             raise ValueError(f"{prefix}_HOST must be an HTTP(S) URL")
         self.client = client
@@ -74,6 +77,10 @@ class OllamaLLMService(LocalLLMService):
             answer = self._answer(payload)
             if not isinstance(answer, str) or not answer.strip():
                 raise ServiceError("Local model returned an empty response", "response")
+        except httpx.InvalidURL as exc:
+            error = ServiceError("Invalid local model endpoint", "configuration")
+            self._log_error(error, context, started)
+            raise error from exc
         except httpx.TimeoutException as exc:
             error = ServiceError("Local model timed out", "timeout")
             self._log_error(error, context, started)
