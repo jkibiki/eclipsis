@@ -5,12 +5,13 @@
 FastAPI + SQLAlchemy + PostgreSQL backend for tracking a personal investment
 portfolio.
 
-## AI investment analyst MVP (planned)
+## AI investment analyst MVP (Pi validation pending)
 
 The next experiment is **Telegram `/ask` → Gemini Free in Chromium (GUI,
 Selenium on Raspberry Pi) → local Llama 8B via Ollama → Telegram**.
 The local model summarizes the research; it does not supply current market data.
-This integration is not implemented or verified on the Pi yet.
+The integration is implemented and covered by mocked tests; live validation
+on the Pi is still pending.
 
 - [MVP status and implementation plan](docs/MVP_STATUS.md) — current progress,
   dependencies, owners and acceptance criteria.
@@ -19,6 +20,9 @@ This integration is not implemented or verified on the Pi yet.
   and [features](docs/FEATURES_ROADMAP.md#eksperyment-gemini-free--lokalny-llm).
 - Pi setup: [Ollama](docs/OLLAMA_SETUP.md) and
   [Chromium/Selenium](docs/SELENIUM_SETUP.md).
+- [Full Raspberry Pi setup and component tests](SETUP_RASPBERRY_PI.md),
+  [copy-paste quick start](QUICK_START.md), [pytest guide](tests/README.md)
+  and [troubleshooting](docs/DEBUGGING.md).
 
 Daily briefs, portfolio context and report storage follow after interactive
 Q&A works. The existing portfolio/watchlist commands remain unchanged.
