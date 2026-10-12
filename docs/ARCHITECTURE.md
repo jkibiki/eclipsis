@@ -23,6 +23,49 @@ System ma oddzielać:
 - warstwę raportowania codziennego od zwykłych odpowiedzi dialogowych;
 - pamięć konwersacji krótkoterminową od trwałej pamięci preferencji i tez.
 
+## Eksperyment MVP: Gemini Free + lokalny LLM
+
+**Wybrany kierunek, jeszcze niezaimplementowany:** Gemini Free w przeglądarce,
+Chromium w sesji GUI Raspberry Pi oraz lokalny Llama 8B przez Ollama.
+Nie używamy Gemini API w tym eksperymencie. Nie zakładamy gwarantowanego
+wyszukiwania, stałych limitów ani bezawaryjnej automatyzacji strony.
+
+```text
+Telegram: /ask Dlaczego kurs PKO BP spadał ostatni tydzień, co mówią rynki?
+  → istniejący bot: autoryzacja prywatnego czatu i walidacja pytania
+  → services/gemini_service.py: Selenium + Chromium (GUI)
+      → gemini.google.com: pytanie o aktualne informacje, daty i źródła
+      ← tekst nowej, zakończonej odpowiedzi
+  → services/local_llm_service.py: lokalne POST /api/generate
+      → Ollama / llama3.1:8b: streszczenie bez dodawania faktów
+      ← zwięzła odpowiedź po polsku, źródła i ograniczenia
+  → Telegram: tekst, dzielony na wiadomości w granicach limitu platformy
+```
+
+To wąski eksperyment Q&A, poprzedzający poniższą architekturę docelową.
+Plan i stan prac: [MVP_STATUS.md](MVP_STATUS.md). Usługi i DTO są planowane,
+nie istnieją jeszcze. W repozytorium są już kontrakty w `briefing/schemas.py`
+i stub `briefing/llm_analyst_service.py`; należy je ocenić przed dodaniem
+nowych DTO do `schemas.py`, bez dublowania modeli.
+
+Istniejący bot to synchroniczny polling przez `httpx`, a nie
+`python-telegram-bot`. Integracja ma zachować komendy i potwierdzenia zmian;
+długie zapytania nie mogą blokować pollingu. Selenium powinno mieć jednego
+właściciela sterownika, ograniczoną kolejkę, timeouty i zamknięcie `quit()`.
+Klient Ollama korzysta z istniejącego `httpx` i zamyka połączenia.
+
+W MVP wysyłamy do Gemini tylko pytanie świadomie podane przez użytkownika,
+nie cały portfel ani historię rozmowy. Konto Google wymaga ręcznego logowania
+w osobnym, prywatnym profilu Chromium poza repozytorium. Nie obchodzimy CAPTCHA,
+logowania ani ograniczeń dostawcy; zgodność z warunkami usługi jest bramką
+przed testem. Odpowiedzi i strony są niezaufanymi danymi, nie instrukcjami
+wykonania narzędzi lub zapisów do bazy. Lokalny model nie gwarantuje poprawności
+researchu ani nie może wymyślać źródeł.
+
+Scheduler briefingu, kontekst portfela i zapis raportów w PostgreSQL są
+odłożone do kolejnej fazy. Zainstalowany APScheduler obsługuje już ceny,
+ale nie oznacza działającego schedulera raportów.
+
 ## Widok systemu
 
 ```text

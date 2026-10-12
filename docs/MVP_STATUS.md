@@ -1,0 +1,127 @@
+# MVP Status
+
+Ostatnia aktualizacja: 2026-10-12.
+**Bieżący sprint: przygotowanie infrastruktury.**
+Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
+cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
+
+## Decyzje
+
+- Gemini **Free**, przez Chromium + Selenium na Raspberry Pi z **GUI**.
+- Lokalny LLM jest częścią MVP: Ollama + `llama3.1:8b` (Llama 8B).
+- Pierwszy interfejs: `/ask <pytanie>` w istniejącym bocie Telegram.
+- Przykład: „Dlaczego kurs PKO BP spadał ostatni tydzień, co mówią rynki?”.
+- Nie implementujemy teraz schedulera, pamięci rozmów ani zapisu raportów.
+- Instalacja na Pi i testy live należą do operatora; agent nie może oznaczać
+  ich jako ukończonych na podstawie samej dokumentacji lub mocków.
+
+## Ukończone
+
+- [x] Istnieją API portfela/watchlisty, PostgreSQL i obsługa backupu OneDrive.
+- [x] Istnieje bot: portfolio, watchlista, healthcheck, autoryzacja i potwierdzenia.
+- [x] Istnieją DTO analityczne i stuby w `briefing/` — to nie działający LLM.
+- [x] Zapisano funkcje, architekturę, plan, instrukcje agenta i poradniki setupu.
+
+Powyższy stan kodu sprawdzono w repozytorium; nie jest dowodem aktualnego
+stanu usług ani odtworzenia backupu na Pi.
+
+## W toku
+
+- Przygotowanie instalacji Ollama przez operatora; brak potwierdzenia instalacji.
+
+## Blokery i niewiadome
+
+- Nie znamy modelu Pi, RAM, wolnego dysku ani rzeczywistej szybkości Llama 8B.
+- Przeglądarka/GUI są deklarowane przez użytkownika; zgodność Chromium z
+  ChromeDriver i automatyzacja nie zostały sprawdzone.
+- Gemini może wymagać logowania, zmienić DOM, odmówić researchu lub ograniczyć
+  dostęp. Przed automatyzacją operator sprawdza aktualne warunki usługi.
+- Nie potwierdzono Ollama, modelu ani endpointu `localhost:11434`.
+- Implementacja może powstawać z mockami, ale test live zależy od obu setupów.
+
+## Plan realizacji
+
+Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
+
+### Faza 1 — infrastruktura i usługi
+
+**1.1 Ollama + Llama 8B — operator, potem dopracowanie przez agenta; 1–2 h**
+
+- [ ] Zainstalować Ollama według [OLLAMA_SETUP.md](OLLAMA_SETUP.md).
+- [ ] Pobrać `llama3.1:8b`; sprawdzić RAM, dysk i czas odpowiedzi.
+- [ ] Sprawdzić `/api/tags` i `/api/generate` prostym pytaniem.
+- [ ] Zapisać wersję, model, datę testu i wynik poniżej.
+
+**1.2 Chromium + Selenium — operator + agent; 30–60 min**
+
+- [ ] Sprawdzić Chromium i dopasowany ChromeDriver na Pi.
+- [ ] Zainstalować Selenium w środowisku Python, później przypiąć sprawdzoną
+  wersję w zależnościach projektu po kontroli podatności.
+- [ ] Przejść test GUI i inspekcję strony z [SELENIUM_SETUP.md](SELENIUM_SETUP.md).
+- [ ] Ręcznie zalogować Gemini Free w dedykowanym profilu; sprawdzić źródła.
+
+**1.3 Architektura usług — agent; 2–3 h**
+
+- [ ] Utworzyć `services/gemini_service.py`: inicjalizacja GUI, wysłanie
+  pytania, oczekiwanie na nową zakończoną odpowiedź, ekstrakcja tekstu.
+- [ ] Utworzyć `services/local_llm_service.py`: `httpx`, `/api/generate`,
+  `stream: false`, model, jawne instrukcje formatowania i walidacja wyniku.
+- [ ] Ocenić istniejące DTO `briefing/schemas.py`; dodać tylko brakujące
+  modele wejścia/wyjścia w `schemas.py`, bez dublowania kontraktów.
+- [ ] Dodać konfigurowalne limity czasu, rozmiaru wejścia/wyjścia i kolejki,
+  ograniczone retry błędów przejściowych, cleanup sterownika/klienta.
+- [ ] Nie ponawiać wysłanego pytania w ciemno; oddzielić login/CAPTCHA,
+  limit dostawcy, timeout, zmianę DOM, pustą odpowiedź i niedostępny model.
+- [ ] Dodać testy z fake driverem i `httpx.MockTransport`, bez sieci/konta.
+
+### Faza 2 — Telegram i test całości
+
+**2.1 `/ask` — agent; 1–2 h**
+
+- [ ] Rozszerzyć istniejący synchroniczny bot, bez zmiany biblioteki Telegram.
+- [ ] Sprawdzić dozwolonego użytkownika i prywatny czat przed wywołaniem usług.
+- [ ] Obsłużyć brak pytania, zajętość, timeout i bezpieczne komunikaty błędów.
+- [ ] Wykonać Gemini → lokalny LLM poza pętlą pollingu, z ograniczoną kolejką.
+- [ ] Wysyłać plain text, dzielić długie odpowiedzi zgodnie z limitem Telegram.
+- [ ] Zachować działanie portfolio/watchlist/health i potwierdzeń zmian.
+
+**2.2 End-to-end — operator + agent; około 1 h**
+
+- [ ] Uruchomić testy regresyjne i nowe mockowane ścieżki `/ask`.
+- [ ] W prywatnym Telegramie wysłać przykładowe pytanie o PKO BP.
+- [ ] Sprawdzić świeżą odpowiedź Gemini i widoczne źródła/daty lub jawny ich brak.
+- [ ] Sprawdzić lokalne streszczenie bez nowych faktów i dostarczenie do Telegram.
+- [ ] Sprawdzić awarie obu usług, ponowne pytanie i niedozwolonego użytkownika.
+- [ ] Zapisać wynik, czasy, wersje i ograniczenia w rejestrze weryfikacji.
+
+### Faza 3 — daily brief (przyszłość)
+
+- Scheduler APScheduler + ta sama ścieżka LLM.
+- Minimalny kontekst portfela/watchlisty z kontrolą prywatności.
+- Raporty i źródła zapisane w DB; integracja z kontraktami `briefing/`.
+- To „Phase 2 / daily brief” w opisie funkcji, a trzecia faza realizacji
+  po infrastrukturze i interaktywnym Telegramie.
+
+## Rejestr weryfikacji
+
+| Obszar | Wynik / dowód |
+|---|---|
+| Stan kodu | 2026-10-12: przegląd `telegram_bot.py`, `briefing/`, zależności i dokumentacji |
+| Dokumentacja MVP | 2026-10-12: `git diff --check`, 27 lokalnych linków/kotwic, składnia 11 bloków Bash i skan sekretów — poprawne; testów live nie wykonywano |
+| Ollama / model / API | Nie sprawdzono na Pi |
+| Chromium / ChromeDriver / Selenium | Nie sprawdzono na Pi |
+| Gemini Free / źródła / login | Nie sprawdzono live |
+| `/ask` → Gemini → lokalny LLM → Telegram | Niezaimplementowane, nie sprawdzono |
+
+## Następne kroki
+
+1. Operator weryfikuje Ollama i zapisuje parametry sprzętu oraz wynik testu.
+2. Operator weryfikuje Chromium/Selenium, login i warunki korzystania z Gemini.
+3. Agent implementuje i testuje usługi z mockami, następnie `/ask`.
+4. Operator wykonuje test end-to-end; dopiero po nim oznaczamy MVP jako działające.
+
+## Przekazanie następnej sesji
+
+Kod nie został zmieniony w sprincie dokumentacyjnym. Zacznij od zadania 1.1;
+jeśli nie masz dostępu do Pi, zapisz bloker i wykonaj niezależne zadanie 1.3
+z mockami. Nie deklaruj zainstalowanych usług ani zaliczonego testu live.

@@ -13,6 +13,25 @@ Najważniejszy rezultat produktu w MVP+ to:
 - odpowiedzi uwzględniające skład portfela, wcześniejsze rozmowy i zapisane tezy/rekomendacje;
 - wyraźne oddzielenie danych źródłowych, logiki deterministycznej i warstwy interpretacyjnej LLM.
 
+## Eksperyment Gemini Free + lokalny LLM
+
+Ten eksperyment jest bieżącym priorytetem przed szerszymi fazami poniżej.
+Wybór: **Gemini Free przez Selenium/Chromium w GUI Pi + Ollama/Llama 8B**.
+Nie jest to integracja API Gemini ani wdrożona funkcjonalność.
+
+| Funkcja | Wejście → wynik | Stan / zależność |
+|---|---|---|
+| Research w Gemini | Pytanie o rynek → surowy tekst z datami i źródłami, jeśli Gemini je zwróci | Planowane; wymaga weryfikacji Chromium, Selenium, konta i warunków usługi |
+| Formatowanie lokalnym LLM | Tekst Gemini → krótka analiza po polsku z zachowaniem źródeł i zastrzeżeń | Planowane; wymaga Ollama i modelu Llama 8B |
+| Telegram Q&A | `/ask <pytanie>` → Gemini → lokalny LLM → odpowiedź | Planowane; zależy od obu usług |
+| Daily brief | Harmonogram → ta sama ścieżka analizy → raport | Przyszła faza; poza pierwszym eksperymentem |
+
+Plan, właściciele, estymaty i aktualizowany stan:
+[MVP_STATUS.md](MVP_STATUS.md). Instrukcja kontynuowania prac:
+[AGENTS.md](AGENTS.md). Swobodne wiadomości bez `/ask` można dodać po
+sprawdzeniu routingu komend; na start jawna komenda ogranicza przypadkowe
+wysyłanie danych do zewnętrznego dostawcy.
+
 ## Faza 0 — fundament
 
 - Ustalenie walut, strefy czasowej, modelu pozycji/transakcji i identyfikacji instrumentów.
