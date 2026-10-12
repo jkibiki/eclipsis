@@ -203,7 +203,7 @@ class ErrorRateMonitor:
         return False
 
     def alert_text(self) -> str:
-        lines = [f"🚨 Alert admina: {len(self.events)} błędów w ostatniej godzinie "
+        lines = [f"🚨 Alert admina: {self.count()} błędów w ostatniej godzinie "
                  f"(próg: {self.threshold}). Ostatnie:"]
         lines += [f"- {e['time']} {e['component']}: {e['error_type']}" for e in self.recent]
         lines.append("Sprawdź /status i logs/bot_errors.log.")

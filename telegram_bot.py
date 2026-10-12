@@ -625,7 +625,13 @@ def run_polling(
             last_health is None or time.monotonic() - last_health >= health_interval
         ):
             last_health = time.monotonic()
-            check_services({"web_search": web_search_factory(), "llm": llm_factory()}, monitor)
+            try:
+                check_services({"web_search": web_search_factory(), "llm": llm_factory()},
+                               monitor)
+            except Exception:
+                logger.exception("Health check failed", extra={
+                    "action": "health_check", "error_type": "HealthCheckFailed",
+                })
         try:
             updates = telegram.get_updates(offset)
         except TelegramApiError:

@@ -53,7 +53,9 @@ class OllamaLLMService(LocalLLMService):
 
     def _ensure_running(self):
         """Fail fast (short timeout) when the model server is down, before generating."""
-        self._request("GET", self.health_endpoint, min(5.0, self.timeout))
+        response = self._request("GET", self.health_endpoint, min(5.0, self.timeout))
+        if response.status_code in {401, 403}:
+            raise service_error("Local model authentication failed", "auth")
 
     def health_check(self) -> dict:
         try:
