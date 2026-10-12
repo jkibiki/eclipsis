@@ -108,6 +108,8 @@ def test_ask_runs_gemini_then_ollama_end_to_end(monkeypatch):
     calls = []
 
     def respond(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"models": []})
         calls.append(json_payload := json.loads(request.content))
         assert "Web answer" in json_payload["prompt"]
         return httpx.Response(200, json={"response": "Podsumowanie"})
@@ -139,7 +141,9 @@ def test_ask_checks_authorization_and_input_before_calling_engines(text, user_id
 
 
 @pytest.mark.parametrize("search_fails", [True, False])
-def test_ask_handles_search_failure_and_local_fallback(search_fails):
+def test_ask_handles_search_failure_and_local_fallback(search_fails, monkeypatch):
+    monkeypatch.setenv("RETRY_BACKOFF_SECONDS", "0")
+
     class Search:
         def ask(self, question):
             if search_fails:
@@ -153,8 +157,14 @@ def test_ask_handles_search_failure_and_local_fallback(search_fails):
     telegram = FakeTelegram()
     handle_message(telegram_message("/ask Question"), 42, FakeBackend(), telegram,
                    web_search=Search(), llm=Formatter())
-    assert ("Wyszukiwanie niedostępne" in telegram.messages[0][1]
-            if search_fails else telegram.messages == [(100, "Raw answer")])
+    if search_fails:
+        # One retry notice for the transient timeout, then the error card.
+        assert len(telegram.messages) == 2
+        assert "ponawiam" in telegram.messages[0][1]
+        assert "⏱️" in telegram.messages[1][1] and "/ask Question" in telegram.messages[1][1]
+    else:
+        assert "📡" in telegram.messages[0][1] and "Formatowanie" in telegram.messages[0][1]
+        assert telegram.messages[1:] == [(100, "Raw answer")]
 
 
 def test_ask_splits_long_response_without_losing_content():

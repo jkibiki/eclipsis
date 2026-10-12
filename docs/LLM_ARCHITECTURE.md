@@ -12,7 +12,11 @@ authorized private Telegram /ask QUESTION
 `LocalLLMService.format_response(text: str, prompt: str) -> str`.
 Adapters return nonempty text or raise `ServiceError(message, kind)`. Error
 categories include configuration, auth, connection, timeout, HTTP, response and
-OOM. They never execute model output or mutate portfolio/watchlist state.
+OOM. Timeout, auth, connection, OOM and invalid input use typed subclasses
+(`ServiceTimeoutError`, `AuthenticationError`, `ServiceConnectionError`,
+`OutOfMemoryError`, `InvalidInputError`) that also inherit the matching builtin;
+see [ERROR_HANDLING.md](ERROR_HANDLING.md) for notifications, retries and
+`bot_errors.log`. They never execute model output or mutate portfolio/watchlist state.
 The future structured analyst contracts in `briefing/` remain separate.
 
 ## Configuration and fallback
@@ -116,7 +120,8 @@ database logging is unchanged. Rotating `llm.log`, `web_search.log`, and `bot.lo
 each keep three backups of up to 5 MB plus the current file, and also log to stderr.
 Records include UTC timestamp, level, component, action, request ID, latency,
 message, context and error/traceback details. `/ask` uses one correlation ID across
-its bot, search and model records.
+its bot, search and model records. Every ERROR is additionally written as flat JSON
+to `bot_errors.log` (daily rotation, five files kept).
 
 Requests, model/instructions, source text, responses and failure categories are
 logged at INFO/ERROR; fallback at WARNING. Redaction covers sensitive keys,

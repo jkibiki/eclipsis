@@ -6,7 +6,7 @@ import os
 import re
 from contextvars import ContextVar
 from datetime import datetime, timezone
-from logging.handlers import RotatingFileHandler
+from logging.handlers import RotatingFileHandler, TimedRotatingFileHandler
 from pathlib import Path
 
 from logging_config import redact
@@ -59,6 +59,32 @@ class ComponentFormatter(logging.Formatter):
                         for key, value in data.items())
 
 
+class ErrorFormatter(logging.Formatter):
+    """One flat JSON object per error for ``bot_errors.log``."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        exc = record.exc_info[1] if record.exc_info else None
+        data = {
+            "timestamp": datetime.fromtimestamp(record.created, timezone.utc)
+            .isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "level": record.levelname,
+            "component": getattr(record, "component", None) or record.name.rsplit(".", 1)[-1],
+            "request_id": getattr(record, "request_id", request_id.get()),
+            "user_id": getattr(record, "user_id", None),
+            "question": getattr(record, "question", None),
+            "error_type": getattr(record, "error_type", None) or (
+                type(exc).__name__ if exc else None),
+            "error_message": getattr(record, "error_message", None) or (
+                str(exc) if exc else record.getMessage()),
+            "cause": getattr(record, "cause", None),
+            "message": record.getMessage(),
+            "context": getattr(record, "context", {}),
+            "traceback": self.formatException(record.exc_info) if record.exc_info else None,
+            "action_taken": getattr(record, "action_taken", None),
+        }
+        return json.dumps(_redact(data), ensure_ascii=False, default=str)
+
+
 def get_logger(component: str) -> logging.Logger:
     return logging.getLogger(f"eclipsis.ai.{component}")
 
@@ -82,6 +108,14 @@ def setup_logging() -> None:
     console = logging.StreamHandler()
     console.setFormatter(ComponentFormatter(log_format == "json"))
     parent.addHandler(console)
+    # Every ERROR from any AI/bot component, rotated daily, 5 days kept.
+    errors = TimedRotatingFileHandler(
+        directory / "bot_errors.log", when="midnight", backupCount=5,
+        encoding="utf-8", utc=True,
+    )
+    errors.setLevel(logging.ERROR)
+    errors.setFormatter(ErrorFormatter())
+    parent.addHandler(errors)
     for component in ("llm", "web_search", "bot"):
         logger = get_logger(component)
         logger.setLevel(level)

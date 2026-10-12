@@ -40,12 +40,14 @@ def test_local_adapters_send_model_instructions_and_source(service, body, path, 
         result = service(host="http://localhost:9000", model="mistral", client=client
                          ).format_response("Source", "Instructions")
     assert result == "Summary"
-    assert calls[0].url.path == path
-    payload = json.loads(calls[0].content)
+    # A cheap reachability preflight runs before every generation request.
+    assert [call.method for call in calls] == ["GET", "POST"]
+    assert calls[1].url.path == path
+    payload = json.loads(calls[1].content)
     assert payload["model"] == "mistral"
     assert payload["stream"] is False
-    assert "Instructions" in calls[0].content.decode()
-    assert "Source" in calls[0].content.decode()
+    assert "Instructions" in calls[1].content.decode()
+    assert "Source" in calls[1].content.decode()
     records = [r for r in caplog.records if r.name.endswith(".llm")]
     assert [r.action for r in records] == ["request", "response"]
     assert records[-1].context["model"] == "mistral"

@@ -6,13 +6,17 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import quote
 
 import httpx
 from dotenv import load_dotenv
 
 from schemas import SYMBOL_PATTERN
+from services.error_handling import (
+    ErrorRateMonitor, RetryPolicy, call_with_retry, check_services, classify, error_cause,
+    error_type, format_error_notification,
+)
 from services.llm import LocalLLMService, WebSearchEngine, llm_factory, web_search_factory
 from services.llm.base import ServiceError
 from services.logging_config import get_logger, request_id, setup_logging
@@ -22,7 +26,9 @@ load_dotenv()
 logger = get_logger("bot")
 MAX_MESSAGE_LENGTH = 3900
 CONFIRMATION_TTL = 300
-COMMANDS = "/health, /portfolio, /watchlist, /watch SYMBOL, /unwatch SYMBOL, /ask QUESTION"
+COMMANDS = (
+    "/health, /status, /portfolio, /watchlist, /watch SYMBOL, /unwatch SYMBOL, /ask QUESTION"
+)
 FORMAT_PROMPT = (
     "Podsumuj materiał dla inwestora po polsku, krótko i czytelnie. "
     "Zachowaj źródła, daty i niepewność. Nie dodawaj faktów ani rekomendacji. "
@@ -339,6 +345,8 @@ def handle_message(
     confirmations: Confirmations | None = None,
     web_search: WebSearchEngine | None = None,
     llm: LocalLLMService | None = None,
+    monitor: ErrorRateMonitor | None = None,
+    retry: RetryPolicy | None = None,
 ) -> None:
     user = message.get("from")
     chat = message.get("chat")
@@ -376,6 +384,8 @@ def handle_message(
             )
         elif command == "/health":
             answer = backend.health()
+        elif command == "/status":
+            answer = monitor.status_text() if monitor else "Monitoring błędów niedostępny."
         elif command == "/portfolio":
             answer = _format_list(backend.portfolio(), portfolio=True, backend=backend)
         elif command == "/watchlist":
@@ -385,9 +395,20 @@ def handle_message(
             if len(parts) != 2 or len(parts[1]) > 4000:
                 answer = "Użycie: /ask PYTANIE (maks. 4000 znaków)."
             else:
-                answer = _ask_question(parts[1], web_search, llm)
-                for start in range(0, len(answer), MAX_MESSAGE_LENGTH):
-                    telegram.send_message(chat_id, answer[start:start + MAX_MESSAGE_LENGTH])
+                answer = _ask_question(
+                    parts[1], web_search, llm,
+                    notify=lambda reply: telegram.send_message(
+                        chat_id, reply[:MAX_MESSAGE_LENGTH]),
+                    alert=lambda reply: telegram.send_message(
+                        allowed_user_id, reply[:MAX_MESSAGE_LENGTH]),
+                    user_id=allowed_user_id, monitor=monitor, retry=retry,
+                )
+                if answer is not None:
+                    for start in range(0, len(answer), MAX_MESSAGE_LENGTH):
+                        telegram.send_message(chat_id, answer[start:start + MAX_MESSAGE_LENGTH])
+                    logger.info("Telegram message sent", extra={
+                        "action": "response", "context": {"command": command},
+                    })
                 return
         elif command in {"/watch", "/unwatch"}:
             parts = text.split()
@@ -421,35 +442,99 @@ def handle_message(
     logger.info("Telegram response sent", extra={"action": "response", "context": {"command": command}})
 
 
+def _component(service: Any, default: str) -> str:
+    name = type(service).__name__
+    return default if name.startswith("_") else name
+
+
+def _report_error(
+    exc: BaseException, component: str, question: str, user_id: int | None,
+    notify: Callable[[str], None], alert: Callable[[str], None] | None,
+    monitor: ErrorRateMonitor | None, stage: str, fallback: bool = False,
+) -> None:
+    """Log one failure to bot_errors.log, notify the user and alert the admin."""
+    component = getattr(exc, "component", None) or component
+    kind = error_type(exc)
+    action_taken = "sent_telegram_notification"
+    logger.error(f"{stage} failed: {kind}", exc_info=exc, extra={
+        "action": "error", "component": component, "user_id": user_id,
+        "question": question, "error_type": kind, "cause": error_cause(exc),
+        "action_taken": action_taken + ("+raw_answer_fallback" if fallback else ""),
+        "context": {"stage": stage, "error_kind": classify(exc)},
+    })
+    text = format_error_notification(exc, component, None if fallback else question)
+    if fallback:
+        text = ("⚠️ Formatowanie lokalnym LLM nie powiodło się — "
+                "wysyłam surową odpowiedź wyszukiwarki.\n\n" + text)
+    notify(text)
+    if monitor is not None and monitor.record(component, kind, str(exc)) and alert:
+        logger.warning("Error rate threshold exceeded", extra={
+            "action": "admin_alert", "context": {"errors_last_hour": monitor.count()},
+        })
+        alert(monitor.alert_text())
+
+
 def _ask_question(
     question: str, web_search: WebSearchEngine | None, llm: LocalLLMService | None,
-) -> str:
+    notify: Callable[[str], None], alert: Callable[[str], None] | None = None,
+    user_id: int | None = None, monitor: ErrorRateMonitor | None = None,
+    retry: RetryPolicy | None = None,
+) -> str | None:
+    """Return the answer, or None after the failure was already reported."""
     token = request_id.set(uuid.uuid4().hex)
     started = time.monotonic()
+    stage, component = "web_search", "WebSearchEngine"
     try:
-        logger.info("Question received", extra={"action": "request", "context": {"question": question}})
-        raw = (web_search or web_search_factory()).ask(question)
+        logger.info("Question received", extra={
+            "action": "request", "context": {"question": question, "user_id": user_id},
+        })
+        policy = retry or RetryPolicy.from_env()
+        search = web_search or web_search_factory()
+        component = _component(search, f"WebSearchEngine({os.getenv('WEB_SEARCH_ENGINE', 'gemini')})")
+
+        def on_retry(exc: BaseException, attempt: int, delay: float) -> None:
+            logger.warning("Transient search failure; retrying", extra={
+                "action": "retry", "context": {
+                    "attempt": attempt, "delay_s": delay, "error_type": error_type(exc),
+                },
+            })
+            notify(f"🔄 {getattr(exc, 'component', None) or component}: {error_type(exc)} — "
+                   f"ponawiam próbę {attempt + 1}/{policy.max_attempts} za {delay:g} s.")
+
+        raw = call_with_retry(lambda: search.ask(question), policy, on_retry)
+        if not isinstance(raw, str) or not raw.strip():
+            raise ServiceError("Web search returned an empty answer", "response",
+                               component=component)
+        logger.info("Web search succeeded", extra={
+            "action": "step", "context": {"response_length": len(raw)},
+        })
+
+        stage, component = "llm", "LocalLLMService"
         try:
-            answer = (llm or llm_factory()).format_response(raw, FORMAT_PROMPT)
-        except ServiceError:
-            logger.warning("Local formatting failed; returning original answer", extra={"action": "fallback"})
+            formatter = llm or llm_factory()
+            component = _component(
+                formatter, f"LocalLLMService({os.getenv('LOCAL_LLM_ENGINE', 'ollama')})")
+            answer = formatter.format_response(raw, FORMAT_PROMPT)
+            hidden = getattr(formatter, "last_error", None)
+            if hidden is not None:
+                _report_error(hidden, component, question, user_id, notify, alert,
+                              monitor, stage, fallback=True)
+        except Exception as exc:
+            _report_error(exc, component, question, user_id, notify, alert,
+                          monitor, stage, fallback=True)
             answer = raw
         if not isinstance(answer, str) or not answer.strip():
             answer = raw
         logger.info("Question answered", extra={
             "action": "response", "latency_ms": (time.monotonic() - started) * 1000,
-            "context": {"response": answer},
+            "context": {"response": answer, "response_length": len(answer)},
         })
         return answer
-    except ServiceError as exc:
-        logger.error("Web search failed", extra={
-            "action": "error", "latency_ms": (time.monotonic() - started) * 1000,
-            "context": {"error_kind": exc.kind},
-        })
-        return (
-            "Wyszukiwanie niedostępne. Sprawdź log web_search.log, połączenie "
-            "i zalogowanie w profilu przeglądarki; spróbuj ponownie."
-        )
+    except TelegramApiError:
+        raise
+    except Exception as exc:
+        _report_error(exc, component, question, user_id, notify, alert, monitor, stage)
+        return None
     finally:
         request_id.reset(token)
 
@@ -511,13 +596,42 @@ def handle_callback(
     telegram.send_message(chat_id, answer)
 
 
-def run_polling(settings: Settings) -> None:
+def _health_interval() -> float:
+    raw = os.getenv("HEALTH_CHECK_INTERVAL", "300").strip() or "300"
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError("HEALTH_CHECK_INTERVAL must be a number") from None
+    if value != value or value < 0 or value == float("inf"):
+        raise ValueError("HEALTH_CHECK_INTERVAL must be >= 0 (0 disables)")
+    return value
+
+
+def run_polling(
+    settings: Settings, monitor: ErrorRateMonitor | None = None,
+    retry: RetryPolicy | None = None, health_interval: float | None = None,
+) -> None:
     telegram = TelegramClient(settings.token)
     backend = BackendClient(settings.backend_base_url)
     confirmations = Confirmations()
+    monitor = monitor or ErrorRateMonitor.from_env()
+    retry = retry or RetryPolicy.from_env()
+    health_interval = _health_interval() if health_interval is None else health_interval
+    last_health: float | None = None
     offset = None
     logger.info("Starting Telegram long polling")
     while True:
+        if health_interval and (
+            last_health is None or time.monotonic() - last_health >= health_interval
+        ):
+            last_health = time.monotonic()
+            try:
+                check_services({"web_search": web_search_factory(), "llm": llm_factory()},
+                               monitor)
+            except Exception:
+                logger.exception("Health check failed", extra={
+                    "action": "health_check", "error_type": "HealthCheckFailed",
+                })
         try:
             updates = telegram.get_updates(offset)
         except TelegramApiError:
@@ -537,10 +651,14 @@ def run_polling(settings: Settings) -> None:
                     )
                 elif isinstance(message, dict):
                     handle_message(
-                        message, settings.allowed_user_id, backend, telegram, confirmations
+                        message, settings.allowed_user_id, backend, telegram, confirmations,
+                        monitor=monitor, retry=retry,
                     )
             except TelegramApiError:
-                logger.warning("Unable to send Telegram response")
+                logger.error("Unable to send Telegram response", extra={
+                    "action": "error", "component": "telegram_bot",
+                    "error_type": "TelegramApiError", "action_taken": "logged_only",
+                })
             except Exception:
                 logger.exception("Unable to process Telegram update", extra={"action": "error"})
 
@@ -552,6 +670,8 @@ def main() -> None:
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     try:
         settings = Settings.from_env()
+        # Validate error-handling settings up front; run_polling reads them again.
+        ErrorRateMonitor.from_env(), RetryPolicy.from_env(), _health_interval()
     except ValueError as exc:
         raise SystemExit(f"Telegram configuration error: {exc}") from None
     run_polling(settings)
