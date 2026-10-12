@@ -4,7 +4,7 @@
 
 ## Zaimplementowany Telegram MVP
 
-Bot działa jako osobny proces z długim pollingiem Telegram Bot API. Nie używa webhooków ani LLM; odczytuje dane i zmienia watchlistę wyłącznie przez HTTP backendu Eclipsis.
+Bot działa jako osobny proces z długim pollingiem Telegram Bot API. Nie używa webhooków; odczytuje dane i zmienia watchlistę wyłącznie przez HTTP backendu Eclipsis. `/ask` korzysta z wymiennych usług web search i lokalnego LLM.
 
 Obsługiwane komendy:
 
@@ -16,6 +16,7 @@ Obsługiwane komendy:
 | `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |
+| `/ask PYTANIE` | Web search → lokalne formatowanie, bez zmian portfela |
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 
@@ -41,6 +42,12 @@ python telegram_bot.py
 ```
 
 Nigdy nie commituj `.env` ani nie wklejaj tokena do issue/PR. Jeśli token został ujawniony, unieważnij go przez BotFather i skonfiguruj nowy token wyłącznie lokalnie.
+
+GUI MVP `/ask` uruchamiaj na hoście Pi z dedykowanym profilem Chromium, nie
+w standardowym kontenerze Telegram (nie zawiera Chromium ani konfiguracji GUI).
+Setup, konfiguracja silników, fallback i logi:
+[LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md). Jedno pytanie jest przetwarzane
+synchronicznie; w tym czasie inne komendy czekają.
 
 ### Potwierdzenia watchlisty
 

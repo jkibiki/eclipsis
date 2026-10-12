@@ -1,0 +1,75 @@
+"""Explicit plugin registries; configuration never imports arbitrary modules."""
+
+import os
+
+from services.logging_config import get_logger
+from .base import LocalLLMService, ServiceError, WebSearchEngine
+from .gemini_service import CopilotWebSearchEngine, GeminiWebSearchEngine
+from .ollama_service import LMStudioLLMService, OllamaLLMService
+
+
+WEB_SEARCH_ENGINES = {"gemini": GeminiWebSearchEngine, "copilot": CopilotWebSearchEngine}
+LOCAL_LLM_ENGINES = {"ollama": OllamaLLMService, "lm_studio": LMStudioLLMService}
+
+
+def _create(registry, name):
+    constructor = registry.get(name)
+    if constructor is None:
+        raise ServiceError(f"Unsupported engine: {name}", "configuration")
+    try:
+        return constructor()
+    except (ValueError, OSError, ImportError) as exc:
+        raise ServiceError(f"Engine configuration unavailable: {name}", "configuration") from exc
+
+
+class _ConfiguredSearch(WebSearchEngine):
+    def __init__(self, primary, fallback):
+        self.primary, self.fallback = primary, fallback
+
+    def ask(self, question: str) -> str:
+        try:
+            return _create(WEB_SEARCH_ENGINES, self.primary).ask(question)
+        except ServiceError as exc:
+            get_logger("web_search").warning("Search engine unavailable", extra={
+                "action": "fallback", "context": {
+                    "engine": self.primary, "fallback": self.fallback,
+                    "error_kind": exc.kind,
+                },
+            })
+            if not self.fallback or self.fallback == self.primary:
+                raise
+            return _create(WEB_SEARCH_ENGINES, self.fallback).ask(question)
+
+
+class _ConfiguredLLM(LocalLLMService):
+    def __init__(self, primary, fallback):
+        self.primary, self.fallback = primary, fallback
+
+    def format_response(self, text: str, prompt: str) -> str:
+        for name in dict.fromkeys((self.primary, self.fallback)):
+            if not name or name == "none":
+                continue
+            try:
+                return _create(LOCAL_LLM_ENGINES, name).format_response(text, prompt)
+            except ServiceError as exc:
+                get_logger("llm").warning("Formatting unavailable; trying fallback", extra={
+                    "action": "fallback", "context": {
+                        "engine": name, "error_kind": exc.kind,
+                    },
+                })
+        get_logger("llm").warning("Returning original web answer", extra={"action": "passthrough"})
+        return text
+
+
+def web_search_factory(engine: str | None = None) -> WebSearchEngine:
+    return _ConfiguredSearch(
+        (engine or os.getenv("WEB_SEARCH_ENGINE", "gemini")).strip().lower(),
+        os.getenv("WEB_SEARCH_FALLBACK", "").strip().lower(),
+    )
+
+
+def llm_factory(engine: str | None = None) -> LocalLLMService:
+    return _ConfiguredLLM(
+        (engine or os.getenv("LOCAL_LLM_ENGINE", "ollama")).strip().lower(),
+        os.getenv("LOCAL_LLM_FALLBACK", "").strip().lower(),
+    )

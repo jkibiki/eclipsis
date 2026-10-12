@@ -1,10 +1,13 @@
 import logging
+import json
 from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 
 from models import PriceHistory
+from services.llm import GeminiWebSearchEngine, OllamaLLMService
+from services.llm.base import ServiceError
 from telegram_bot import (
     BackendClient, BackendError, Confirmations, Settings, TelegramApiError, TelegramClient,
     _format_list, _format_price, handle_callback, handle_message, main, run_polling,
@@ -84,6 +87,91 @@ def test_unauthorized_user_is_rejected_without_backend_call():
 
     assert telegram.messages == [(100, "Brak autoryzacji.")]
     assert backend.calls == []
+
+
+def test_ask_runs_gemini_then_ollama_end_to_end(monkeypatch):
+    from test_llm_services import Browser
+
+    # Exercise actual adapters through the handler; browser and HTTP are isolated.
+    class Wait:
+        def __init__(self, driver, timeout):
+            self.driver = driver
+
+        def until(self, condition):
+            if not self.driver.editor.keys:
+                return condition(self.driver)
+            return "Web answer"
+
+    monkeypatch.setattr("services.llm.gemini_service.WebDriverWait", Wait)
+    browser = Browser()
+    search = GeminiWebSearchEngine(driver_factory=lambda: browser)
+    calls = []
+
+    def respond(request):
+        calls.append(json_payload := json.loads(request.content))
+        assert "Web answer" in json_payload["prompt"]
+        return httpx.Response(200, json={"response": "Podsumowanie"})
+
+    telegram, backend = FakeTelegram(), FakeBackend()
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        llm = OllamaLLMService(client=client)
+        handle_message(telegram_message("/ask@eclipsis Dlaczego PKO spada?"),
+                       42, backend, telegram, web_search=search, llm=llm)
+    assert telegram.messages == [(100, "Podsumowanie")]
+    assert browser.editor.keys[0] == "Dlaczego PKO spada?"
+    assert browser.closed
+    assert calls and backend.calls == []
+
+
+@pytest.mark.parametrize("text,user_id,chat_type", [
+    ("/ask Question", 7, "private"), ("/ask Question", 42, "group"),
+    ("/ask", 42, "private"), ("/ask " + "x" * 4001, 42, "private"),
+])
+def test_ask_checks_authorization_and_input_before_calling_engines(text, user_id, chat_type):
+    class NeverSearch:
+        def ask(self, question):
+            pytest.fail("Search must not be called")
+
+    telegram = FakeTelegram()
+    handle_message(telegram_message(text, user_id, chat_type), 42, FakeBackend(), telegram,
+                   web_search=NeverSearch())
+    assert len(telegram.messages) == 1
+
+
+@pytest.mark.parametrize("search_fails", [True, False])
+def test_ask_handles_search_failure_and_local_fallback(search_fails):
+    class Search:
+        def ask(self, question):
+            if search_fails:
+                raise ServiceError("timeout", "timeout")
+            return "Raw answer"
+
+    class Formatter:
+        def format_response(self, text, prompt):
+            raise ServiceError("offline", "connection")
+
+    telegram = FakeTelegram()
+    handle_message(telegram_message("/ask Question"), 42, FakeBackend(), telegram,
+                   web_search=Search(), llm=Formatter())
+    assert ("Wyszukiwanie niedostępne" in telegram.messages[0][1]
+            if search_fails else telegram.messages == [(100, "Raw answer")])
+
+
+def test_ask_splits_long_response_without_losing_content():
+    class Search:
+        def ask(self, question):
+            return "x" * 8000
+
+    class Formatter:
+        def format_response(self, text, prompt):
+            return text
+
+    telegram = FakeTelegram()
+    handle_message(telegram_message("/ask Question"), 42, FakeBackend(), telegram,
+                   web_search=Search(), llm=Formatter())
+    assert len(telegram.messages) == 3
+    assert all(len(text) <= 3900 for _, text in telegram.messages)
+    assert "".join(text for _, text in telegram.messages) == "x" * 8000
 
 
 def test_commands_cover_start_health_portfolio_and_watchlist():
