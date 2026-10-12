@@ -5,7 +5,9 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from selenium.common.exceptions import TimeoutException, WebDriverException
+from selenium.common.exceptions import (
+    StaleElementReferenceException, TimeoutException, WebDriverException,
+)
 
 from services.llm import (
     GeminiWebSearchEngine, LMStudioLLMService, LocalLLMService,
@@ -13,6 +15,7 @@ from services.llm import (
 )
 from services.llm.base import ServiceError
 from services.llm.factory import LOCAL_LLM_ENGINES, WEB_SEARCH_ENGINES
+from services.llm.gemini_service import CopilotWebSearchEngine
 from services.logging_config import ComponentFormatter, get_logger, request_id, setup_logging
 
 
@@ -156,7 +159,7 @@ class Element:
         return True
 
     def click(self):
-        pass
+        raise WebDriverException("click intercepted by Gemini's floating label")
 
     def send_keys(self, keys):
         self.keys.append(keys)
@@ -173,6 +176,7 @@ class Browser:
         self.editor = Element()
         self.polls = 0
         self.closed = False
+        self.stale_raised = False
 
     def set_page_load_timeout(self, timeout):
         self.timeout = timeout
@@ -184,7 +188,9 @@ class Browser:
 
     def find_elements(self, by, selector):
         if selector == GeminiWebSearchEngine.auth_selector:
-            return [Element()] if self.mode == "auth" else []
+            return [Element()] if self.mode == "auth" or (
+                self.mode == "auth_after_send" and self.editor.keys
+            ) else []
         if selector == GeminiWebSearchEngine.input_selector:
             return [self.editor]
         if selector == GeminiWebSearchEngine.busy_selector:
@@ -192,6 +198,9 @@ class Browser:
         if selector == GeminiWebSearchEngine.response_selector:
             if not self.editor.keys or self.mode == "timeout":
                 return [Element("Stale answer")]
+            if self.mode == "stale" and not self.stale_raised:
+                self.stale_raised = True
+                raise StaleElementReferenceException("response node was rerendered")
             self.polls += 1
             return [Element("Stale answer"), Element("Partial" if self.polls < 3 else "Final answer")]
         return []
@@ -223,20 +232,37 @@ def browser_clock(monkeypatch):
     monkeypatch.setattr("services.llm.gemini_service.WebDriverWait", Wait)
 
 
-def test_gemini_waits_for_new_complete_response_and_closes_browser(browser_clock, caplog):
+def test_gemini_waits_for_new_complete_response_and_closes_browser(
+    browser_clock, caplog, monkeypatch,
+):
+    monkeypatch.delenv("GEMINI_TIMEOUT", raising=False)
     browser = Browser()
     with caplog.at_level(logging.INFO):
         answer = GeminiWebSearchEngine(driver_factory=lambda: browser).ask("Question")
     assert answer == "Final answer"
     assert browser.closed
-    assert browser.timeout == 30
+    assert browser.timeout == 90
     assert browser.editor.keys[0] == "Question"
     assert browser.polls >= 5
     assert caplog.records[-1].context["response"] == "Final answer"
 
 
+def test_gemini_retries_after_response_node_is_rerendered(browser_clock):
+    browser = Browser(mode="stale")
+    answer = GeminiWebSearchEngine(driver_factory=lambda: browser).ask("Question")
+    assert answer == "Final answer"
+    assert browser.stale_raised
+    assert browser.closed
+
+
+def test_copilot_keeps_30_second_default(monkeypatch):
+    monkeypatch.delenv("COPILOT_TIMEOUT", raising=False)
+    assert CopilotWebSearchEngine().timeout == 30
+
+
 @pytest.mark.parametrize("mode,kind", [
-    ("auth", "auth"), ("timeout", "timeout"), ("network", "connection"),
+    ("auth", "auth"), ("auth_after_send", "auth"),
+    ("timeout", "timeout"), ("network", "connection"),
 ])
 def test_browser_failures_close_driver(browser_clock, mode, kind):
     browser = Browser(mode)

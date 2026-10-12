@@ -8,7 +8,9 @@ import time
 from urllib.parse import urlsplit
 
 from selenium import webdriver
-from selenium.common.exceptions import TimeoutException, WebDriverException
+from selenium.common.exceptions import (
+    StaleElementReferenceException, TimeoutException, WebDriverException,
+)
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
@@ -39,8 +41,9 @@ class GeminiWebSearchEngine(WebSearchEngine):
         prefix = self.engine.upper()
         self.headless = (os.getenv(f"{prefix}_HEADLESS", "true").lower() == "true"
                          if headless is None else headless)
+        default_timeout = "90" if self.engine == "gemini" else "30"
         self.timeout = float(timeout if timeout is not None else
-                             os.getenv(f"{prefix}_TIMEOUT", "30"))
+                             os.getenv(f"{prefix}_TIMEOUT", default_timeout))
         if not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError(f"{prefix}_TIMEOUT must be positive")
         self.profile = profile or os.getenv(f"{prefix}_PROFILE_DIR")
@@ -72,11 +75,20 @@ class GeminiWebSearchEngine(WebSearchEngine):
             "chromium": chromium, "chromedriver": bool(driver and os.path.exists(driver)),
         }
 
+    def _login_required(self, driver):
+        return (
+            urlsplit(driver.current_url).hostname == "accounts.google.com"
+            or any(item.is_displayed() for item in driver.find_elements(
+                By.CSS_SELECTOR, self.auth_selector
+            ))
+        )
+
     def _diagnose(self, driver, stage):
         """Best-effort page state explaining why a wait timed out."""
         info = {"stage": stage}
         try:
             info["host"] = urlsplit(driver.current_url).hostname
+            info["auth_required"] = self._login_required(driver)
             info["popups"] = sum(1 for item in driver.find_elements(
                 By.CSS_SELECTOR, self.popup_selector) if item.is_displayed())
             info["editor_visible"] = any(item.is_displayed() for item in driver.find_elements(
@@ -87,6 +99,8 @@ class GeminiWebSearchEngine(WebSearchEngine):
         return info
 
     def _timeout_cause(self, info):
+        if info.get("auth_required"):
+            return "Gemini wymaga zalogowania w używanym profilu Chromium"
         if info.get("popups"):
             return f"Wykryto popup/okno dialogowe ({info['popups']}) blokujące stronę"
         if info.get("stage") == "page_load":
@@ -117,10 +131,7 @@ class GeminiWebSearchEngine(WebSearchEngine):
                     deadline = time.monotonic() + self.timeout
 
                     def editor_ready(browser):
-                        if (urlsplit(browser.current_url).hostname == "accounts.google.com" or any(
-                            item.is_displayed() for item in
-                            browser.find_elements(By.CSS_SELECTOR, self.auth_selector)
-                        )):
+                        if self._login_required(browser):
                             raise AuthenticationError(
                                 "Browser login required", component=type(self).__name__,
                                 cause="Strona logowania Google — wygasłe cookies w profilu?",
@@ -131,7 +142,6 @@ class GeminiWebSearchEngine(WebSearchEngine):
 
                     editor = WebDriverWait(driver, self.timeout).until(editor_ready)
                     previous = len(driver.find_elements(By.CSS_SELECTOR, self.response_selector))
-                    editor.click()
                     editor.send_keys(question)
                     editor.send_keys(Keys.ENTER)
                     stage = "answer"
@@ -139,11 +149,22 @@ class GeminiWebSearchEngine(WebSearchEngine):
 
                     def completed(browser):
                         nonlocal last_text, stable_since
-                        responses = browser.find_elements(By.CSS_SELECTOR, self.response_selector)
-                        text = responses[-1].text.strip() if len(responses) > previous else ""
-                        busy = any(item.is_displayed() for item in browser.find_elements(
-                            By.CSS_SELECTOR, self.busy_selector
-                        ))
+                        if self._login_required(browser):
+                            raise AuthenticationError(
+                                "Browser login required", component=type(self).__name__,
+                                cause="Strona logowania Google — wygasłe cookies w profilu?",
+                            )
+                        try:
+                            responses = browser.find_elements(
+                                By.CSS_SELECTOR, self.response_selector
+                            )
+                            text = responses[-1].text.strip() if len(responses) > previous else ""
+                            busy = any(item.is_displayed() for item in browser.find_elements(
+                                By.CSS_SELECTOR, self.busy_selector
+                            ))
+                        except StaleElementReferenceException:
+                            last_text, stable_since = "", time.monotonic()
+                            return False
                         if text != last_text or busy:
                             last_text, stable_since = text, time.monotonic()
                             return False

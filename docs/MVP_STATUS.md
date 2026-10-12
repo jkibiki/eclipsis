@@ -40,8 +40,10 @@ stanu usług ani odtworzenia backupu na Pi.
 
 - Nie znamy modelu Pi, RAM, wolnego dysku ani rzeczywistej szybkości Llama 8B.
 - Na Pi potwierdzono zgodność Chromium 154.0.8037.92 z ChromeDriver
-  154.0.8037.92 oraz Selenium 4.51.0 na lokalnej stronie testowej i
-  codziennym profilu. Test GUI i logowanie Gemini nadal nie są sprawdzone.
+  154.0.8037.92 oraz Selenium 4.51.0. Krótki prompt działa, a odpowiedź
+  dwuzdaniowa zajęła 24,6 s. Timeout Gemini wynosi 90 s; dodano retry
+  odczytu po rerenderze DOM. Research po 90 s nie tworzy węzła odpowiedzi
+  ani wskaźnika generowania; wymaga sprawdzenia stanu strony Gemini.
 - Gemini może wymagać logowania, zmienić DOM, odmówić researchu lub ograniczyć
   dostęp. Przed automatyzacją operator sprawdza aktualne warunki usługi.
 - Nie potwierdzono Ollama, modelu ani endpointu `localhost:11434`.
@@ -117,8 +119,8 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 | Stan kodu | 2026-10-12: przegląd `telegram_bot.py`, `briefing/`, zależności i dokumentacji |
 | Dokumentacja MVP | 2026-10-12: `git diff --check`, 27 lokalnych linków/kotwic, składnia 11 bloków Bash i skan sekretów — poprawne; testów live nie wykonywano |
 | Ollama / model / API | Nie sprawdzono na Pi |
-| Chromium / ChromeDriver / Selenium | 2026-10-12, gothampi (Debian 13 arm64): Chromium i ChromeDriver 154.0.8037.92, Selenium 4.51.0 / Python 3.13.5. Headless `GeminiWebSearchEngine` odczytał lokalną stronę na codziennym profilu; dwa kolejne starty również przeszły, bez pozostałego procesu/blokady. Test nie otwierał Gemini ani nie sprawdzał GUI/logowania. Driver w `/home/kubadmin/.local/bin/chromedriver`; ścieżki profilu i drivera zapisane w `.env`. |
-| Gemini Free / źródła / login | Nie sprawdzono live |
+| Chromium / ChromeDriver / Selenium | 2026-10-12, gothampi (Debian 13 arm64): Chromium i ChromeDriver 154.0.8037.92, Selenium 4.51.0 / Python 3.13.5. Usunięto kliknięcie zasłanianego edytora, dodano retry `StaleElementReferenceException`, Gemini timeout 90 s; lokalne `tests/test_llm_services.py`: 38 passed. Na GUI, z `.env` i profilem `Default`, krótkie pytania działają; odpowiedź dwuzdaniowa zajęła 24,6 s. Prompt badawczy po 90 s nadal bez odpowiedzi; DOM: 0 `model-response`, 0 wskaźników generowania, adapter nie wykrył aktywnego linku logowania. Driver: `/home/kubadmin/.local/bin/chromedriver`; ścieżki zapisane lokalnie w `.env`. |
+| Gemini Free / źródła / login | 2026-10-12: krótkie odpowiedzi live działają; research timeout po 30 s i po podniesieniu do 90 s, bez węzła odpowiedzi. Źródeł nie zweryfikowano; stan UI dla researchu pozostaje nierozstrzygnięty |
 | `/ask` → Gemini → lokalny LLM → Telegram | Zaimplementowane; testowane z fake browserem i MockTransport, live na Pi nie sprawdzono |
 | Testy usług / regresja | 2026-10-12: pełny pytest — 491 testów zaliczonych; CLI potwierdza fabryki i trzy strumienie JSON |
 

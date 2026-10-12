@@ -30,7 +30,7 @@ imports from environment values.
 | `WEB_SEARCH_ENGINE` | `gemini` or `copilot`; default `gemini` |
 | `WEB_SEARCH_FALLBACK` | Optional second provider; empty by default |
 | `GEMINI_HEADLESS`, `COPILOT_HEADLESS` | `true` by default in code; example uses `false` for GUI |
-| `GEMINI_TIMEOUT`, `COPILOT_TIMEOUT` | Page-load timeout and response-wait budget, seconds; default 30 each |
+| `GEMINI_TIMEOUT`, `COPILOT_TIMEOUT` | Page-load timeout and response-wait budget, seconds; default 90 for Gemini and 30 for Copilot |
 | `GEMINI_PROFILE_DIR`, `COPILOT_PROFILE_DIR` | Dedicated, authenticated Chromium user-data directory |
 | `CHROMIUM_BINARY`, `CHROMEDRIVER_PATH` | Optional absolute binary paths; otherwise detected on PATH |
 | `LOCAL_LLM_ENGINE` | `ollama` (default), `lm_studio`, or `none` |
