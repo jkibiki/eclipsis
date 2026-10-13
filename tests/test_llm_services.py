@@ -1,7 +1,7 @@
 import json
 import logging
 import sys
-from datetime import date
+from datetime import date, datetime
 from types import SimpleNamespace
 
 import httpx
@@ -15,7 +15,12 @@ from services.llm import (
     OllamaLLMService, RateLimitExceededError, WebSearchEngine, llm_factory,
     web_search_factory,
 )
-from services.llm.base import AuthenticationError, ServiceError, ServiceTimeoutError
+from services.llm.base import (
+    AuthenticationError, ServiceConnectionError, ServiceError, ServiceTimeoutError,
+)
+from services.error_handling import classify
+from services.llm.usage_limit import DailyLimitExceededError, DailyUsageLimiter
+from sqlalchemy.exc import OperationalError
 from services.llm.factory import LOCAL_LLM_ENGINES, WEB_SEARCH_ENGINES
 from services.llm.gemini_service import CopilotWebSearchEngine
 from services.logging_config import ComponentFormatter, get_logger, request_id, setup_logging
@@ -206,6 +211,60 @@ def test_gemini_api_does_not_iterate_on_auth_error(monkeypatch):
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         with pytest.raises(AuthenticationError):
             GeminiAPIWebSearchEngine(client=client).ask("Question")
+    assert len(calls) == 1
+
+
+def _limiter(session_factory, limit, day="2026-10-13"):
+    clock = lambda: datetime.fromisoformat(f"{day}T12:00:00")  # noqa: E731
+    return DailyUsageLimiter("gemini", limit, session_factory=session_factory, clock=clock)
+
+
+def test_daily_limiter_counts_per_day_and_rejects_over_limit(session_factory):
+    limiter = _limiter(session_factory, 2)
+    assert [limiter.reserve("X"), limiter.reserve("X")] == [1, 2]
+    with pytest.raises(DailyLimitExceededError) as caught:
+        limiter.reserve("X")
+    assert caught.value.kind == "daily_limit" and "2" in caught.value.cause
+    assert classify(caught.value) == "daily_limit"
+    assert _limiter(session_factory, 2, day="2026-10-14").reserve("X") == 1
+    assert DailyUsageLimiter("other", 1, session_factory=session_factory).reserve("X") == 1
+    assert _limiter(session_factory, 3).reserve("X") == 3
+
+
+def test_daily_limiter_zero_disables_and_env_is_validated(monkeypatch):
+    assert DailyUsageLimiter("gemini", 0, session_factory=lambda: 1 / 0).reserve("X") is None
+    monkeypatch.setenv("GEMINI_API_DAILY_LIMIT", "")
+    assert DailyUsageLimiter.from_env("gemini", "GEMINI_API_DAILY_LIMIT").limit == 100
+    for bad in ("-1", "ten"):
+        monkeypatch.setenv("GEMINI_API_DAILY_LIMIT", bad)
+        with pytest.raises(ValueError, match="GEMINI_API_DAILY_LIMIT"):
+            DailyUsageLimiter.from_env("gemini", "GEMINI_API_DAILY_LIMIT")
+
+
+def test_daily_limiter_fails_closed_when_database_is_unavailable():
+    def broken():
+        raise OperationalError("select", {}, Exception("db down"))
+
+    with pytest.raises(ServiceConnectionError, match="counter unavailable"):
+        DailyUsageLimiter("gemini", 5, session_factory=broken).reserve("X")
+
+
+def test_gemini_api_does_not_call_google_after_daily_limit(monkeypatch, session_factory):
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        return httpx.Response(200, json={"candidates": [{"content": {
+            "parts": [{"text": "Answer"}]}}]})
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
+    monkeypatch.setenv("GEMINI_API_MODELS", "a,b")
+    limiter = _limiter(session_factory, 1)
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        engine = GeminiAPIWebSearchEngine(client=client, limiter=limiter)
+        assert engine.ask("Question") == "Answer"
+        with pytest.raises(DailyLimitExceededError):
+            engine.ask("Question")
     assert len(calls) == 1
 
 

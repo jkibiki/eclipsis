@@ -13,6 +13,7 @@ from .base import (
     AuthenticationError, InvalidInputError, ServiceConnectionError, ServiceError,
     ServiceTimeoutError, WebSearchEngine,
 )
+from .usage_limit import DailyUsageLimiter
 
 
 logger = get_logger("web_search")
@@ -35,7 +36,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
     default_models = "gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
     endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
-    def __init__(self, api_key=None, models=None, timeout=None, client=None):
+    def __init__(self, api_key=None, models=None, timeout=None, client=None, limiter=None):
         self.api_key = (api_key if api_key is not None else
                         os.getenv("GEMINI_API_KEY", "")).strip()
         if not self.api_key:
@@ -61,6 +62,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         self.google_search = os.getenv(
             "GEMINI_API_GOOGLE_SEARCH", "false").strip().lower() in {"1", "true", "yes"}
         self.client = client
+        self.limiter = limiter or DailyUsageLimiter.from_env("gemini", "GEMINI_API_DAILY_LIMIT")
 
     def _request(self, question, model):
         url = self.endpoint.format(model=quote(model, safe=""))
@@ -142,8 +144,11 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
     def _ask_model(self, question: str, model: str) -> str:
         started = time.monotonic()
         context = {"engine": self.engine, "model": model, "question": question}
-        logger.info("Search request", extra={"action": "request", "context": context})
         try:
+            daily_count = self.limiter.reserve(type(self).__name__)
+            if daily_count is not None:
+                context["daily_count"] = f"{daily_count}/{self.limiter.limit}"
+            logger.info("Search request", extra={"action": "request", "context": context})
             response = self._request(question, model)
             if response.status_code >= 400:
                 self._raise_api_error(response, model)

@@ -36,6 +36,9 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 - [x] Adapter Gemini API (`GeminiAPIWebSearchEngine`): lista modeli iterowana przy
   timeout/5xx/404/429, aktualna data w prompcie, opcjonalny Google Search
   (`GEMINI_API_GOOGLE_SEARCH`), błędy z komunikatem Google, 5xx jako przejściowe.
+- [x] Dzienny limit zapytań do Gemini (`GEMINI_API_DAILY_LIMIT`, domyślnie 100):
+  licznik w tabeli `api_usage`, sprawdzany przed każdym wywołaniem API; po
+  przekroczeniu lub przy niedostępnej bazie pytanie nie trafia do Google.
 
 Powyższy stan kodu sprawdzono w repozytorium; nie jest dowodem aktualnego
 stanu usług ani odtworzenia backupu na Pi.

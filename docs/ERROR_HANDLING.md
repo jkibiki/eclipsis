@@ -30,6 +30,7 @@ short `cause`.
 | `OutOfMemoryError` | `OutOfMemoryError` / `oom` | Ollama cannot load the model (RAM) | 💾 Brak pamięci na Pi. Zamknij inne aplikacje, zrestartuj Ollamę. |
 | `ValueError` | `InvalidInputError` / `input` | Empty or rejected question | ⚠️ Nieprawidłowe dane wejściowe. Za długie pytanie? Spróbuj krótszego. |
 | `RateLimitExceededError` | `ServiceError` / `quota` | Gemini API rate limit or quota exhausted; not retried automatically | ⏳ Przekroczono limit Gemini API. Spróbuj ponownie później. |
+| `DailyLimitExceededError` | `ServiceError` / `daily_limit` | Local `GEMINI_API_DAILY_LIMIT` reached; the question is not sent to Google, not retried | 🛑 Osiągnięto dzienny limit zapytań do Gemini — pytanie nie zostało wysłane. |
 | class name | `ServiceError` / `configuration`, `model` | Unknown engine, missing `GEMINI_API_KEY`, bad URL, model not pulled (`ollama pull …`) | ⚙️ Błąd konfiguracji usługi. Sprawdź silnik, model i adresy w .env. |
 | class name | `ServiceError` / `http`, `response` | Unexpected HTTP status, invalid/empty model output | ❗ Usługa zwróciła błąd lub nieprawidłową odpowiedź. |
 | class name | any other `Exception` | Bug or unforeseen failure | 🚨 Nieoczekiwany błąd. Sprawdź /status lub zapytaj admina. |

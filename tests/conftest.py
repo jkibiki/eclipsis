@@ -21,6 +21,8 @@ os.environ["STOOQ_ENABLED"] = "false"
 os.environ["PRICE_SCHEDULER_ENABLED"] = "false"
 os.environ["PRICE_STARTUP_REFRESH_ENABLED"] = "false"
 os.environ["BASE_CURRENCY"] = "PLN"
+# The Gemini daily counter needs the real database; tests opt in with their own limiter.
+os.environ["GEMINI_API_DAILY_LIMIT"] = "0"
 
 from main import app  # noqa: E402
 from models import Base, get_db  # noqa: E402

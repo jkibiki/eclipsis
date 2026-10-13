@@ -160,6 +160,21 @@ class Log(Base):
     timestamp = Column(DateTime, default=datetime.utcnow, index=True, nullable=False)
 
 
+class ApiUsage(Base):
+    """Dzienny licznik wywołań zewnętrznych API (np. Gemini), wspólny dla procesów"""
+    __tablename__ = "api_usage"
+
+    id = Column(Integer, primary_key=True)
+    service = Column(String(50), nullable=False)
+    day = Column(Date, nullable=False)
+    count = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("service", "day", name="uq_api_usage_service_day"),
+    )
+
+
 # ============================================================================
 # Inicjalizacja bazy
 # ============================================================================
