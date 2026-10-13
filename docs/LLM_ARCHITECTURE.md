@@ -29,12 +29,13 @@ imports from environment values.
 |---|---|
 | `WEB_SEARCH_ENGINE` | `gemini` (API, default), `gemini_browser` (legacy Selenium), or `copilot` |
 | `GEMINI_API_KEY` | Required Gemini API key, read from the environment |
-| `GEMINI_API_MODEL`, `GEMINI_API_TIMEOUT` | API model (`gemini-3.8-flash`) and timeout (30 seconds) |
+| `GEMINI_API_MODELS`, `GEMINI_API_TIMEOUT` | Comma-separated ordered model list; the first is primary, the rest are tried on timeout/5xx (`gemini-2.5-flash,gemini-2.5-flash-lite`); timeout per model (30 seconds) |
+| `GEMINI_API_GOOGLE_SEARCH` | Google Search grounding (`true` by default); the prompt always includes today's date |
 | `WEB_SEARCH_FALLBACK` | Optional alternative; browser providers are never used as fallbacks |
 | `GEMINI_HEADLESS`, `GEMINI_TIMEOUT`, `GEMINI_PROFILE_DIR` | Legacy Gemini browser settings; not used by the API |
 | `COPILOT_HEADLESS`, `COPILOT_TIMEOUT`, `COPILOT_PROFILE_DIR` | Consumer Copilot browser settings |
 | `CHROMIUM_BINARY`, `CHROMEDRIVER_PATH` | Optional legacy browser paths; otherwise detected on PATH |
-| `LOCAL_LLM_ENGINE` | `ollama` (default), `lm_studio`, or `none` |
+| `LOCAL_LLM_ENGINE` | `none` (default), `ollama`, or `lm_studio` |
 | `LOCAL_LLM_FALLBACK` | Optional alternative local adapter |
 | `OLLAMA_HOST`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT` | `http://localhost:11434`, `llama3.1:8b`, 60 seconds |
 | `LM_STUDIO_HOST`, `LM_STUDIO_MODEL`, `LM_STUDIO_TIMEOUT` | `http://localhost:1234`, `local-model`, 60 seconds |

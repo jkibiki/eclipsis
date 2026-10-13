@@ -96,6 +96,6 @@ def web_search_factory(engine: str | None = None) -> WebSearchEngine:
 
 def llm_factory(engine: str | None = None) -> LocalLLMService:
     return _ConfiguredLLM(
-        (engine or os.getenv("LOCAL_LLM_ENGINE", "ollama")).strip().lower(),
+        (engine or os.getenv("LOCAL_LLM_ENGINE", "none")).strip().lower(),
         os.getenv("LOCAL_LLM_FALLBACK", "").strip().lower(),
     )

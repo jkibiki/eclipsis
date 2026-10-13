@@ -3,6 +3,7 @@
 import math
 import os
 import time
+from datetime import date
 from urllib.parse import quote
 
 import httpx
@@ -29,11 +30,10 @@ class ServiceOverloadedError(ServiceError):
 
 class GeminiAPIWebSearchEngine(WebSearchEngine):
     engine = "gemini"
-    default_model = "gemini-3.8-flash"
-    default_fallback_models = "gemini-3.5-flash-lite"
+    default_models = "gemini-2.5-flash,gemini-2.5-flash-lite"
     endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
-    def __init__(self, api_key=None, model=None, timeout=None, client=None):
+    def __init__(self, api_key=None, models=None, timeout=None, client=None):
         self.api_key = (api_key if api_key is not None else
                         os.getenv("GEMINI_API_KEY", "")).strip()
         if not self.api_key:
@@ -42,23 +42,33 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
                 component=type(self).__name__,
                 cause="Ustaw klucz Gemini API w zmiennej GEMINI_API_KEY",
             )
-        self.model = (model or os.getenv("GEMINI_API_MODEL", self.default_model)).strip()
-        if not self.model:
-            raise ValueError("GEMINI_API_MODEL must not be empty")
-        fallbacks = os.getenv("GEMINI_API_FALLBACK_MODELS", self.default_fallback_models)
-        self.fallback_models = [name.strip() for name in fallbacks.split(",")
-                                if name.strip() and name.strip() != self.model]
+        if models is None:
+            models = os.getenv("GEMINI_API_MODELS", "").strip() or self.default_models
+        if isinstance(models, str):
+            models = models.split(",")
+        # Ordered, de-duplicated; the first model is primary, the rest are fallbacks.
+        self.models = list(dict.fromkeys(name.strip() for name in models if name.strip()))
+        if not self.models:
+            raise ValueError("GEMINI_API_MODELS must not be empty")
+        self.model = self.models[0]
         self.timeout = float(timeout if timeout is not None else
                              os.getenv("GEMINI_API_TIMEOUT", "30"))
         if not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("GEMINI_API_TIMEOUT must be positive")
+        self.google_search = os.getenv(
+            "GEMINI_API_GOOGLE_SEARCH", "true").strip().lower() not in {"0", "false", "no"}
         self.client = client
 
     def _request(self, question, model):
         url = self.endpoint.format(model=quote(model, safe=""))
+        # The model has no clock; without the date it guesses from its training data.
+        prompt = f"Dzisiejsza data: {date.today().isoformat()}.\n\n{question}"
+        payload = {"contents": [{"parts": [{"text": prompt}]}]}
+        if self.google_search:
+            payload["tools"] = [{"google_search": {}}]
         request_options = {
             "headers": {"x-goog-api-key": self.api_key},
-            "json": {"contents": [{"parts": [{"text": question}]}]},
+            "json": payload,
         }
         if self.client is not None:
             return self.client.post(url, timeout=self.timeout, **request_options)
@@ -98,7 +108,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
                 f"Gemini API returned HTTP 404 for model {model}"
                 + (f": {message}" if message else ""), "http",
                 component=type(self).__name__,
-                cause="Model niedostępny dla tego klucza; ustaw GEMINI_API_MODEL na aktualny model",
+                cause="Model niedostępny dla tego klucza; popraw listę GEMINI_API_MODELS",
             )
         raise ServiceError(
             f"Gemini API returned HTTP {response.status_code}"
@@ -111,7 +121,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         if not question:
             raise InvalidInputError("Question must not be empty",
                                     component=type(self).__name__)
-        models = [self.model, *self.fallback_models]
+        models = self.models
         for index, model in enumerate(models):
             try:
                 return self._ask_model(question, model)

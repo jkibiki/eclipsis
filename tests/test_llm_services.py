@@ -1,6 +1,7 @@
 import json
 import logging
 import sys
+from datetime import date
 from types import SimpleNamespace
 
 import httpx
@@ -120,14 +121,18 @@ def test_gemini_api_sends_key_and_returns_generated_text(monkeypatch, caplog):
         }}]})
 
     monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
-    monkeypatch.setenv("GEMINI_API_MODEL", "gemini-test")
+    monkeypatch.setenv("GEMINI_API_MODELS", "gemini-test")
     monkeypatch.setenv("GEMINI_API_TIMEOUT", "12")
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         answer = GeminiAPIWebSearchEngine(client=client).ask("Question")
     assert answer == "Gemini answer\nwith details"
     assert requests[0].url.path.endswith("/models/gemini-test:generateContent")
     assert requests[0].headers["x-goog-api-key"] == "test-api-key"
-    assert json.loads(requests[0].content)["contents"][0]["parts"][0]["text"] == "Question"
+    payload = json.loads(requests[0].content)
+    prompt = payload["contents"][0]["parts"][0]["text"]
+    assert prompt.endswith("\n\nQuestion")
+    assert date.today().isoformat() in prompt
+    assert payload["tools"] == [{"google_search": {}}]
     assert "test-api-key" not in caplog.text
     assert GeminiAPIWebSearchEngine().timeout == 12
 
@@ -175,8 +180,7 @@ def test_gemini_api_falls_back_to_next_model_when_overloaded(monkeypatch):
             "parts": [{"text": "Fallback answer"}]}}]})
 
     monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
-    monkeypatch.setenv("GEMINI_API_MODEL", "primary")
-    monkeypatch.setenv("GEMINI_API_FALLBACK_MODELS", "backup")
+    monkeypatch.setenv("GEMINI_API_MODELS", " primary, backup ,primary,")
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         answer = GeminiAPIWebSearchEngine(client=client).ask("Question")
     assert answer == "Fallback answer"

@@ -513,7 +513,7 @@ def _ask_question(
         try:
             formatter = llm or llm_factory()
             component = _component(
-                formatter, f"LocalLLMService({os.getenv('LOCAL_LLM_ENGINE', 'ollama')})")
+                formatter, f"LocalLLMService({os.getenv('LOCAL_LLM_ENGINE', 'none')})")
             answer = formatter.format_response(raw, FORMAT_PROMPT)
             hidden = getattr(formatter, "last_error", None)
             if hidden is not None:
