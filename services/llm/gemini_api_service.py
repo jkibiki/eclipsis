@@ -47,16 +47,14 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
 
     def _request(self, question):
         url = self.endpoint.format(model=quote(self.model, safe=""))
-        kwargs = {
+        request_options = {
             "headers": {"x-goog-api-key": self.api_key},
             "json": {"contents": [{"parts": [{"text": question}]}]},
-            "timeout": self.timeout,
         }
         if self.client is not None:
-            return self.client.post(url, **kwargs)
+            return self.client.post(url, timeout=self.timeout, **request_options)
         with httpx.Client(timeout=self.timeout) as client:
-            return client.post(url, **{key: value for key, value in kwargs.items()
-                                      if key != "timeout"})
+            return client.post(url, **request_options)
 
     def _raise_api_error(self, response):
         try:
@@ -100,8 +98,9 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
                 payload = response.json()
                 candidates = payload["candidates"]
                 parts = candidates[0]["content"]["parts"]
-                answer = "\n".join(part["text"] for part in parts
-                                   if isinstance(part.get("text"), str)).strip()
+                answer = "\n".join(part["text"].strip() for part in parts
+                                   if isinstance(part.get("text"), str)
+                                   and part["text"].strip()).strip()
             except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                 raise ServiceError(
                     "Gemini API returned an invalid response", "response",

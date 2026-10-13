@@ -11,7 +11,8 @@ from selenium.common.exceptions import (
 
 from services.llm import (
     GeminiAPIWebSearchEngine, GeminiWebSearchEngine, LMStudioLLMService, LocalLLMService,
-    OllamaLLMService, WebSearchEngine, llm_factory, web_search_factory,
+    OllamaLLMService, RateLimitExceededError, WebSearchEngine, llm_factory,
+    web_search_factory,
 )
 from services.llm.base import AuthenticationError, ServiceError, ServiceTimeoutError
 from services.llm.factory import LOCAL_LLM_ENGINES, WEB_SEARCH_ENGINES
@@ -126,6 +127,7 @@ def test_gemini_api_sends_key_and_returns_generated_text(monkeypatch, caplog):
     assert answer == "Gemini answer\nwith details"
     assert requests[0].url.path.endswith("/models/gemini-test:generateContent")
     assert requests[0].headers["x-goog-api-key"] == "test-api-key"
+    assert json.loads(requests[0].content)["contents"][0]["parts"][0]["text"] == "Question"
     assert "test-api-key" not in caplog.text
     assert GeminiAPIWebSearchEngine().timeout == 12
 
@@ -134,9 +136,9 @@ def test_gemini_api_sends_key_and_returns_generated_text(monkeypatch, caplog):
     (httpx.Response(401, json={"error": {"message": "invalid key"}}),
      AuthenticationError, "auth"),
     (httpx.Response(403, json={"error": {"status": "RESOURCE_EXHAUSTED"}}),
-     ServiceError, "quota"),
+     RateLimitExceededError, "quota"),
     (httpx.Response(429, json={"error": {"message": "Too many requests"}}),
-     ServiceError, "quota"),
+     RateLimitExceededError, "quota"),
     (httpx.Response(503), ServiceError, "http"),
     (httpx.Response(200, json={"candidates": []}), ServiceError, "response"),
 ])
@@ -176,6 +178,7 @@ def test_gemini_default_uses_api_and_never_falls_back_to_browser(monkeypatch):
             calls.append(question)
             return "browser answer"
 
+    assert WEB_SEARCH_ENGINES["gemini"] is GeminiAPIWebSearchEngine
     monkeypatch.setitem(WEB_SEARCH_ENGINES, "gemini", FailingAPI)
     monkeypatch.setitem(WEB_SEARCH_ENGINES, "copilot", BrowserFallback)
     monkeypatch.setenv("WEB_SEARCH_ENGINE", "gemini")
