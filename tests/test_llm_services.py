@@ -139,7 +139,7 @@ def test_gemini_api_sends_key_and_returns_generated_text(monkeypatch, caplog):
      RateLimitExceededError, "quota"),
     (httpx.Response(429, json={"error": {"message": "Too many requests"}}),
      RateLimitExceededError, "quota"),
-    (httpx.Response(503), ServiceError, "http"),
+    (httpx.Response(503), ServiceError, "overloaded"),
     (httpx.Response(200, json={"candidates": []}), ServiceError, "response"),
 ])
 def test_gemini_api_errors_are_categorized(monkeypatch, response, error_type, kind):
@@ -162,6 +162,25 @@ def test_gemini_api_missing_key_and_timeout_are_controlled(monkeypatch):
     )) as client:
         with pytest.raises(ServiceTimeoutError):
             GeminiAPIWebSearchEngine(client=client).ask("Question")
+
+
+def test_gemini_api_falls_back_to_next_model_when_overloaded(monkeypatch):
+    models = []
+
+    def respond(request):
+        models.append(request.url.path.rsplit("/", 1)[-1])
+        if len(models) == 1:
+            return httpx.Response(503, json={"error": {"message": "high demand"}})
+        return httpx.Response(200, json={"candidates": [{"content": {
+            "parts": [{"text": "Fallback answer"}]}}]})
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
+    monkeypatch.setenv("GEMINI_API_MODEL", "primary")
+    monkeypatch.setenv("GEMINI_API_FALLBACK_MODELS", "backup")
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        answer = GeminiAPIWebSearchEngine(client=client).ask("Question")
+    assert answer == "Fallback answer"
+    assert models == ["primary:generateContent", "backup:generateContent"]
 
 
 def test_gemini_default_uses_api_and_never_falls_back_to_browser(monkeypatch):

@@ -22,9 +22,15 @@ class RateLimitExceededError(ServiceError):
         super().__init__(message, "quota", **kwargs)
 
 
+class ServiceOverloadedError(ServiceError):
+    def __init__(self, message: str, **kwargs) -> None:
+        super().__init__(message, "overloaded", **kwargs)
+
+
 class GeminiAPIWebSearchEngine(WebSearchEngine):
     engine = "gemini"
     default_model = "gemini-3.8-flash"
+    default_fallback_models = "gemini-3.5-flash-lite"
     endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
     def __init__(self, api_key=None, model=None, timeout=None, client=None):
@@ -39,14 +45,17 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         self.model = (model or os.getenv("GEMINI_API_MODEL", self.default_model)).strip()
         if not self.model:
             raise ValueError("GEMINI_API_MODEL must not be empty")
+        fallbacks = os.getenv("GEMINI_API_FALLBACK_MODELS", self.default_fallback_models)
+        self.fallback_models = [name.strip() for name in fallbacks.split(",")
+                                if name.strip() and name.strip() != self.model]
         self.timeout = float(timeout if timeout is not None else
                              os.getenv("GEMINI_API_TIMEOUT", "30"))
         if not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("GEMINI_API_TIMEOUT must be positive")
         self.client = client
 
-    def _request(self, question):
-        url = self.endpoint.format(model=quote(self.model, safe=""))
+    def _request(self, question, model):
+        url = self.endpoint.format(model=quote(model, safe=""))
         request_options = {
             "headers": {"x-goog-api-key": self.api_key},
             "json": {"contents": [{"parts": [{"text": question}]}]},
@@ -56,7 +65,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         with httpx.Client(timeout=self.timeout) as client:
             return client.post(url, **request_options)
 
-    def _raise_api_error(self, response):
+    def _raise_api_error(self, response, model):
         try:
             error = response.json().get("error", {})
         except (ValueError, AttributeError):
@@ -77,9 +86,16 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
                 "Gemini API authentication failed", component=type(self).__name__,
                 cause="Sprawdź GEMINI_API_KEY i dostęp do Gemini API",
             )
+        if response.status_code >= 500:
+            raise ServiceOverloadedError(
+                f"Gemini API returned HTTP {response.status_code} for model {model}"
+                + (f": {message}" if message else ""),
+                component=type(self).__name__,
+                cause="Gemini API chwilowo przeciążone; spróbuj ponownie za chwilę",
+            )
         if response.status_code == 404:
             raise ServiceError(
-                f"Gemini API returned HTTP 404 for model {self.model}"
+                f"Gemini API returned HTTP 404 for model {model}"
                 + (f": {message}" if message else ""), "http",
                 component=type(self).__name__,
                 cause="Model niedostępny dla tego klucza; ustaw GEMINI_API_MODEL na aktualny model",
@@ -95,13 +111,26 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         if not question:
             raise InvalidInputError("Question must not be empty",
                                     component=type(self).__name__)
+        models = [self.model, *self.fallback_models]
+        for index, model in enumerate(models):
+            try:
+                return self._ask_model(question, model)
+            except (ServiceTimeoutError, ServiceOverloadedError):
+                if index == len(models) - 1:
+                    raise
+                logger.warning("Gemini model unavailable; trying fallback", extra={
+                    "action": "fallback",
+                    "context": {"model": model, "fallback": models[index + 1]},
+                })
+
+    def _ask_model(self, question: str, model: str) -> str:
         started = time.monotonic()
-        context = {"engine": self.engine, "model": self.model, "question": question}
+        context = {"engine": self.engine, "model": model, "question": question}
         logger.info("Search request", extra={"action": "request", "context": context})
         try:
-            response = self._request(question)
+            response = self._request(question, model)
             if response.status_code >= 400:
-                self._raise_api_error(response)
+                self._raise_api_error(response, model)
             try:
                 payload = response.json()
                 candidates = payload["candidates"]

@@ -17,7 +17,7 @@ from services.logging_config import _redact, get_logger
 
 
 logger = get_logger("bot")
-TRANSIENT = frozenset({"timeout", "connection"})
+TRANSIENT = frozenset({"timeout", "connection", "overloaded"})
 ERROR_LOG = "logs/bot_errors.log"
 
 # category -> (canonical error type, Telegram headline, default cause)
@@ -52,6 +52,11 @@ CATEGORIES = {
         "⏳ Przekroczono limit Gemini API. Spróbuj ponownie później.",
         "Limit zapytań lub quota Gemini API został przekroczony",
     ),
+    "overloaded": (
+        "ServiceUnavailableError",
+        "🔥 Gemini API jest chwilowo przeciążone. Spróbuj ponownie za kilka minut.",
+        "Model Gemini chwilowo niedostępny (HTTP 5xx)",
+    ),
     "configuration": (
         None,
         "⚙️ Błąd konfiguracji usługi. Sprawdź silnik, model i adresy w .env.",
@@ -73,7 +78,7 @@ CATEGORIES = {
 def classify(exc: BaseException) -> str:
     """Map any exception onto one of the CATEGORIES keys."""
     if isinstance(exc, ServiceError):
-        if exc.kind in {"timeout", "auth", "connection", "oom", "input", "quota"}:
+        if exc.kind in {"timeout", "auth", "connection", "oom", "input", "quota", "overloaded"}:
             return exc.kind
         return "configuration" if exc.kind in {"configuration", "model"} else "service"
     if isinstance(exc, (TimeoutError, SeleniumTimeout, httpx.TimeoutException)):
