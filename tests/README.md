@@ -20,13 +20,13 @@ plików `test_*.py` bezpośrednio przez `python`: używają pytest i fixtures.
 # Wszystkie testy
 pytest tests/
 
-# Adaptery Ollama, LM Studio, Gemini i Copilot
+# Adaptery Gemini API, legacy browser, Ollama i LM Studio
 pytest tests/test_llm_services.py -v
 
 # Tylko testy związane z Ollama
 pytest tests/test_llm_services.py -k ollama -v
 
-# Przepływ /ask: Gemini → Ollama → Telegram (atrapy, bez sieci)
+# Przepływ /ask: Gemini API → Ollama → Telegram (atrapy, bez sieci)
 pytest tests/test_telegram_bot.py::test_ask_runs_gemini_then_ollama_end_to_end -v
 
 # Integracja cen i bota z API / bazą testową

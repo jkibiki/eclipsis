@@ -2,7 +2,7 @@
 
 ```text
 authorized private Telegram /ask QUESTION
-  → web_search_factory() → Gemini Selenium/Chromium (or consumer Copilot)
+  → web_search_factory() → Gemini API (or explicitly selected browser provider)
   → llm_factory() → Ollama (or LM Studio)
   → plain-text Telegram messages
 ```
@@ -27,12 +27,13 @@ imports from environment values.
 
 | Setting | Meaning/default |
 |---|---|
-| `WEB_SEARCH_ENGINE` | `gemini` or `copilot`; default `gemini` |
-| `WEB_SEARCH_FALLBACK` | Optional second provider; empty by default |
-| `GEMINI_HEADLESS`, `COPILOT_HEADLESS` | `true` by default in code; example uses `false` for GUI |
-| `GEMINI_TIMEOUT`, `COPILOT_TIMEOUT` | Page-load timeout and response-wait budget, seconds; default 90 for Gemini and 30 for Copilot |
-| `GEMINI_PROFILE_DIR`, `COPILOT_PROFILE_DIR` | Dedicated, authenticated Chromium user-data directory |
-| `CHROMIUM_BINARY`, `CHROMEDRIVER_PATH` | Optional absolute binary paths; otherwise detected on PATH |
+| `WEB_SEARCH_ENGINE` | `gemini` (API, default), `gemini_browser` (legacy Selenium), or `copilot` |
+| `GEMINI_API_KEY` | Required Gemini API key, read from the environment |
+| `GEMINI_API_MODEL`, `GEMINI_API_TIMEOUT` | API model (`gemini-2.5-flash`) and timeout (30 seconds) |
+| `WEB_SEARCH_FALLBACK` | Optional alternative; browser providers are never used as fallbacks |
+| `GEMINI_HEADLESS`, `GEMINI_TIMEOUT`, `GEMINI_PROFILE_DIR` | Legacy Gemini browser settings; not used by the API |
+| `COPILOT_HEADLESS`, `COPILOT_TIMEOUT`, `COPILOT_PROFILE_DIR` | Consumer Copilot browser settings |
+| `CHROMIUM_BINARY`, `CHROMEDRIVER_PATH` | Optional legacy browser paths; otherwise detected on PATH |
 | `LOCAL_LLM_ENGINE` | `ollama` (default), `lm_studio`, or `none` |
 | `LOCAL_LLM_FALLBACK` | Optional alternative local adapter |
 | `OLLAMA_HOST`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT` | `http://localhost:11434`, `llama3.1:8b`, 60 seconds |
@@ -46,20 +47,20 @@ The default Llama model is 8B; `llama2:7b-chat-q4_K_M` is a configurable 7B
 alternative, not Llama 8B. Pi speed and memory requirements must be measured.
 
 Search failures return a safe unavailability message, not fabricated results.
-Cross-provider web fallback is **opt-in** because it sends the question to another
-provider. No adapter blindly retries an already submitted question. Local
+Gemini API failures, including quota/rate limits, are reported without switching
+to Selenium. Other cross-provider fallback is **opt-in** because it sends the
+question to another provider. No adapter blindly retries an already submitted
+question. Local
 failures try the configured local fallback, then return the original web answer,
 with warnings in `llm.log`. Unsupported names follow the same fallback rules.
 
 ## Raspberry Pi GUI launch and live verification
 
-1. Follow [SELENIUM_SETUP.md](SELENIUM_SETUP.md) to install matched Chromium and
-   ChromeDriver and manually log into a dedicated profile. Check provider terms;
-   do not bypass login, CAPTCHA, access controls or rate limits.
+1. Set `GEMINI_API_KEY` in `.env` to use the default API provider. The explicit
+   `gemini_browser` and `copilot` providers still require the legacy browser setup.
 2. Follow [OLLAMA_SETUP.md](OLLAMA_SETUP.md), pull your chosen model and verify
    `/api/generate`.
-3. In `.env`, set the Telegram token/allowed user, `GEMINI_HEADLESS=false`,
-   `GEMINI_PROFILE_DIR` to the authenticated **absolute** profile path, and
+3. In `.env`, set the Telegram token/allowed user and `GEMINI_API_KEY`, and
    `BACKEND_BASE_URL=http://127.0.0.1:8000` (or port used by your API).
 4. From the repository root in the Pi user's GUI session:
 
@@ -74,15 +75,13 @@ with warnings in `llm.log`. Unsupported names follow the same fallback rules.
    localhost. The supported GUI MVP launch is the **host process**, not the stock
    Compose Telegram container. Existing non-AI Compose commands remain available.
 5. Send `/ask Dlaczego kurs PKO BP spadał ostatni tydzień, co mówią rynki?`
-   in a private chat. Check the answer, source links/dates, and all three log files.
+   in a private chat. Check the answer and the log files.
    Send another question to check freshness. Test Ollama being offline: raw web
    text should still arrive. Test missing browser login and unauthorized access.
 
-Each request opens a browser, navigates to a fresh conversation, submits the
-question, waits for a **new** answer with no visible stop-generation control and
-stable text, collects text/link URLs and always closes the driver. No fixed
-10-second sleep is used. Browser selectors and completion heuristics can change;
-Gemini/Copilot must be live-verified on the target Pi. Browser answers do not
+The default API provider sends one request to Gemini and does not automatically
+fall back to Selenium on errors or quota limits. Browser providers remain
+available only through explicit provider selection. API-generated answers do not
 guarantee actual web research, freshness or factual accuracy.
 
 The synchronous poller processes one request at a time; while an `/ask` is in

@@ -29,7 +29,8 @@ short `cause`.
 | `ConnectionError` | `ServiceConnectionError` / `connection` | Ollama not running, Chromium/chromedriver missing or crashed, no network | 📡 Utracono połączenie. Czy Ollama/Chromium działa na Pi? |
 | `OutOfMemoryError` | `OutOfMemoryError` / `oom` | Ollama cannot load the model (RAM) | 💾 Brak pamięci na Pi. Zamknij inne aplikacje, zrestartuj Ollamę. |
 | `ValueError` | `InvalidInputError` / `input` | Empty or rejected question | ⚠️ Nieprawidłowe dane wejściowe. Za długie pytanie? Spróbuj krótszego. |
-| class name | `ServiceError` / `configuration`, `model` | Unknown engine, bad URL, model not pulled (`ollama pull …`) | ⚙️ Błąd konfiguracji usługi. Sprawdź silnik, model i adresy w .env. |
+| `RateLimitExceededError` | `ServiceError` / `quota` | Gemini API rate limit or quota exhausted; not retried automatically | ⏳ Przekroczono limit Gemini API. Spróbuj ponownie później. |
+| class name | `ServiceError` / `configuration`, `model` | Unknown engine, missing `GEMINI_API_KEY`, bad URL, model not pulled (`ollama pull …`) | ⚙️ Błąd konfiguracji usługi. Sprawdź silnik, model i adresy w .env. |
 | class name | `ServiceError` / `http`, `response` | Unexpected HTTP status, invalid/empty model output | ❗ Usługa zwróciła błąd lub nieprawidłową odpowiedź. |
 | class name | any other `Exception` | Bug or unforeseen failure | 🚨 Nieoczekiwany błąd. Sprawdź /status lub zapytaj admina. |
 
@@ -126,7 +127,8 @@ verbatim: keep logs private.
   (`GEMINI_PROFILE_DIR`) on the Pi GUI, close the consent/upgrade dialog, retry.
   `context.diagnostics` shows `stage` (`page_load`, `editor`, `answer`), visible
   `popups`, `editor_visible` and response count at the moment of timeout.
-- **Timeout, stage `answer`, no popup** — Gemini was slow; raise `GEMINI_TIMEOUT`.
+- **Gemini API quota error** — wait for the quota window to reset; this error is
+  not retried and never switches to Selenium.
   For Ollama, raise `OLLAMA_TIMEOUT` or use a smaller model.
 - **AuthenticationError** — log in to Gemini again in the dedicated profile; the
   cookies expired.

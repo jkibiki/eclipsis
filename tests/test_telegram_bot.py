@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from models import PriceHistory
-from services.llm import GeminiWebSearchEngine, OllamaLLMService
+from services.llm import GeminiAPIWebSearchEngine, OllamaLLMService
 from services.llm.base import ServiceError
 from telegram_bot import (
     BackendClient, BackendError, Confirmations, Settings, TelegramApiError, TelegramClient,
@@ -90,24 +90,16 @@ def test_unauthorized_user_is_rejected_without_backend_call():
 
 
 def test_ask_runs_gemini_then_ollama_end_to_end(monkeypatch):
-    from test_llm_services import Browser
-
-    # Exercise actual adapters through the handler; browser and HTTP are isolated.
-    class Wait:
-        def __init__(self, driver, timeout):
-            self.driver = driver
-
-        def until(self, condition):
-            if not self.driver.editor.keys:
-                return condition(self.driver)
-            return "Web answer"
-
-    monkeypatch.setattr("services.llm.gemini_service.WebDriverWait", Wait)
-    browser = Browser()
-    search = GeminiWebSearchEngine(driver_factory=lambda: browser)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
     calls = []
 
     def respond(request):
+        if request.url.host == "generativelanguage.googleapis.com":
+            assert request.headers["x-goog-api-key"] == "test-api-key"
+            calls.append(json.loads(request.content))
+            return httpx.Response(200, json={"candidates": [{"content": {
+                "parts": [{"text": "Web answer"}],
+            }}]})
         if request.method == "GET":
             return httpx.Response(200, json={"models": []})
         calls.append(json_payload := json.loads(request.content))
@@ -116,12 +108,11 @@ def test_ask_runs_gemini_then_ollama_end_to_end(monkeypatch):
 
     telegram, backend = FakeTelegram(), FakeBackend()
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        search = GeminiAPIWebSearchEngine(client=client)
         llm = OllamaLLMService(client=client)
         handle_message(telegram_message("/ask@eclipsis Dlaczego PKO spada?"),
                        42, backend, telegram, web_search=search, llm=llm)
     assert telegram.messages == [(100, "Podsumowanie")]
-    assert browser.editor.keys[0] == "Dlaczego PKO spada?"
-    assert browser.closed
     assert calls and backend.calls == []
 
 

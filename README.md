@@ -7,19 +7,18 @@ portfolio.
 
 ## AI investment analyst MVP (Pi validation pending)
 
-The next experiment is **Telegram `/ask` → Gemini Free in Chromium (GUI,
-Selenium on Raspberry Pi) → local Llama 8B via Ollama → Telegram**.
-The local model summarizes the research; it does not supply current market data.
-The integration is implemented and covered by mocked tests; live validation
-on the Pi is still pending.
+The `/ask` flow is **Telegram → Gemini API (API key from `.env`) → local Llama
+via Ollama → Telegram**. Gemini API is the default and has no automatic
+Selenium fallback; legacy browser providers remain explicitly selectable.
+The local model summarizes the Gemini response.
 
 - [MVP status and implementation plan](docs/MVP_STATUS.md) — current progress,
   dependencies, owners and acceptance criteria.
 - [Coding agent workflow](docs/AGENTS.md) — read state → work → save state.
 - [Architecture](docs/ARCHITECTURE.md#eksperyment-mvp-gemini-free--lokalny-llm)
   and [features](docs/FEATURES_ROADMAP.md#eksperyment-gemini-free--lokalny-llm).
-- Pi setup: [Ollama](docs/OLLAMA_SETUP.md) and
-  [Chromium/Selenium](docs/SELENIUM_SETUP.md).
+- Setup: [Ollama](docs/OLLAMA_SETUP.md); see
+  [LLM architecture](docs/LLM_ARCHITECTURE.md) for Gemini API configuration.
 - [Full Raspberry Pi setup and component tests](SETUP_RASPBERRY_PI.md),
   [copy-paste quick start](QUICK_START.md), [pytest guide](tests/README.md)
   and [troubleshooting](docs/DEBUGGING.md).

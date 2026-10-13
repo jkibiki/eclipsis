@@ -10,10 +10,11 @@ from selenium.common.exceptions import (
 )
 
 from services.llm import (
-    GeminiWebSearchEngine, LMStudioLLMService, LocalLLMService,
-    OllamaLLMService, WebSearchEngine, llm_factory, web_search_factory,
+    GeminiAPIWebSearchEngine, GeminiWebSearchEngine, LMStudioLLMService, LocalLLMService,
+    OllamaLLMService, RateLimitExceededError, WebSearchEngine, llm_factory,
+    web_search_factory,
 )
-from services.llm.base import ServiceError
+from services.llm.base import AuthenticationError, ServiceError, ServiceTimeoutError
 from services.llm.factory import LOCAL_LLM_ENGINES, WEB_SEARCH_ENGINES
 from services.llm.gemini_service import CopilotWebSearchEngine
 from services.logging_config import ComponentFormatter, get_logger, request_id, setup_logging
@@ -107,6 +108,84 @@ def test_local_configuration_and_lm_studio_invalid_content(monkeypatch):
     )) as client:
         with pytest.raises(ServiceError, match="invalid"):
             LMStudioLLMService(client=client).format_response("Source", "Instructions")
+
+
+def test_gemini_api_sends_key_and_returns_generated_text(monkeypatch, caplog):
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={"candidates": [{"content": {
+            "parts": [{"text": "  Gemini answer  "}, {"text": "\nwith details"}],
+        }}]})
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
+    monkeypatch.setenv("GEMINI_API_MODEL", "gemini-test")
+    monkeypatch.setenv("GEMINI_API_TIMEOUT", "12")
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        answer = GeminiAPIWebSearchEngine(client=client).ask("Question")
+    assert answer == "Gemini answer\nwith details"
+    assert requests[0].url.path.endswith("/models/gemini-test:generateContent")
+    assert requests[0].headers["x-goog-api-key"] == "test-api-key"
+    assert json.loads(requests[0].content)["contents"][0]["parts"][0]["text"] == "Question"
+    assert "test-api-key" not in caplog.text
+    assert GeminiAPIWebSearchEngine().timeout == 12
+
+
+@pytest.mark.parametrize(("response", "error_type", "kind"), [
+    (httpx.Response(401, json={"error": {"message": "invalid key"}}),
+     AuthenticationError, "auth"),
+    (httpx.Response(403, json={"error": {"status": "RESOURCE_EXHAUSTED"}}),
+     RateLimitExceededError, "quota"),
+    (httpx.Response(429, json={"error": {"message": "Too many requests"}}),
+     RateLimitExceededError, "quota"),
+    (httpx.Response(503), ServiceError, "http"),
+    (httpx.Response(200, json={"candidates": []}), ServiceError, "response"),
+])
+def test_gemini_api_errors_are_categorized(monkeypatch, response, error_type, kind):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
+    with httpx.Client(transport=httpx.MockTransport(lambda request: response)) as client:
+        with pytest.raises(error_type) as caught:
+            GeminiAPIWebSearchEngine(client=client).ask("Question")
+    assert caught.value.kind == kind
+    if kind == "quota":
+        assert caught.value.cause
+
+
+def test_gemini_api_missing_key_and_timeout_are_controlled(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with pytest.raises(ServiceError, match="GEMINI_API_KEY"):
+        GeminiAPIWebSearchEngine()
+    monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
+    with httpx.Client(transport=httpx.MockTransport(
+        lambda request: (_ for _ in ()).throw(httpx.ReadTimeout("slow"))
+    )) as client:
+        with pytest.raises(ServiceTimeoutError):
+            GeminiAPIWebSearchEngine(client=client).ask("Question")
+
+
+def test_gemini_default_uses_api_and_never_falls_back_to_browser(monkeypatch):
+    calls = []
+
+    class FailingAPI(WebSearchEngine):
+        def ask(self, question):
+            raise ServiceError("API unavailable", "connection")
+
+    class BrowserFallback(WebSearchEngine):
+        browser_based = True
+
+        def ask(self, question):
+            calls.append(question)
+            return "browser answer"
+
+    assert WEB_SEARCH_ENGINES["gemini"] is GeminiAPIWebSearchEngine
+    monkeypatch.setitem(WEB_SEARCH_ENGINES, "gemini", FailingAPI)
+    monkeypatch.setitem(WEB_SEARCH_ENGINES, "copilot", BrowserFallback)
+    monkeypatch.setenv("WEB_SEARCH_ENGINE", "gemini")
+    monkeypatch.setenv("WEB_SEARCH_FALLBACK", "copilot")
+    with pytest.raises(ServiceError, match="API unavailable"):
+        web_search_factory().ask("Question")
+    assert calls == []
 
 
 def test_factories_are_configurable_and_fallback_is_explicit(monkeypatch, caplog):
