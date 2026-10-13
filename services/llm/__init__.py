@@ -4,11 +4,13 @@ from .base import (
 )
 from .ollama_service import OllamaLLMService, LMStudioLLMService
 from .gemini_service import GeminiWebSearchEngine, CopilotWebSearchEngine
+from .gemini_api_service import GeminiAPIWebSearchEngine, RateLimitExceededError
 from .factory import llm_factory, web_search_factory
 
 __all__ = [
     "LocalLLMService", "WebSearchEngine", "OllamaLLMService",
-    "GeminiWebSearchEngine", "LMStudioLLMService", "CopilotWebSearchEngine",
+    "GeminiWebSearchEngine", "GeminiAPIWebSearchEngine", "RateLimitExceededError",
+    "LMStudioLLMService", "CopilotWebSearchEngine",
     "llm_factory", "web_search_factory", "ServiceError", "ServiceTimeoutError",
     "AuthenticationError", "ServiceConnectionError", "OutOfMemoryError", "InvalidInputError",
 ]

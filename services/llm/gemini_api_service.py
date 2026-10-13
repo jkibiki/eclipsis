@@ -1,0 +1,147 @@
+"""Gemini API adapter; no browser or additional SDK is required."""
+
+import math
+import os
+import time
+from urllib.parse import quote
+
+import httpx
+
+from services.logging_config import get_logger
+from .base import (
+    AuthenticationError, InvalidInputError, ServiceConnectionError, ServiceError,
+    ServiceTimeoutError, WebSearchEngine,
+)
+
+
+logger = get_logger("web_search")
+
+
+class RateLimitExceededError(ServiceError):
+    def __init__(self, message: str, **kwargs) -> None:
+        super().__init__(message, "quota", **kwargs)
+
+
+class GeminiAPIWebSearchEngine(WebSearchEngine):
+    engine = "gemini"
+    default_model = "gemini-2.5-flash"
+    endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+    def __init__(self, api_key=None, model=None, timeout=None, client=None):
+        self.api_key = (api_key if api_key is not None else
+                        os.getenv("GEMINI_API_KEY", "")).strip()
+        if not self.api_key:
+            raise ServiceError(
+                "GEMINI_API_KEY is required", "configuration",
+                component=type(self).__name__,
+                cause="Ustaw klucz Gemini API w zmiennej GEMINI_API_KEY",
+            )
+        self.model = (model or os.getenv("GEMINI_API_MODEL", self.default_model)).strip()
+        if not self.model:
+            raise ValueError("GEMINI_API_MODEL must not be empty")
+        self.timeout = float(timeout if timeout is not None else
+                             os.getenv("GEMINI_API_TIMEOUT", "30"))
+        if not math.isfinite(self.timeout) or self.timeout <= 0:
+            raise ValueError("GEMINI_API_TIMEOUT must be positive")
+        self.client = client
+
+    def _request(self, question):
+        url = self.endpoint.format(model=quote(self.model, safe=""))
+        kwargs = {
+            "headers": {"x-goog-api-key": self.api_key},
+            "json": {"contents": [{"parts": [{"text": question}]}]},
+            "timeout": self.timeout,
+        }
+        if self.client is not None:
+            return self.client.post(url, **kwargs)
+        with httpx.Client(timeout=self.timeout) as client:
+            return client.post(url, **{key: value for key, value in kwargs.items()
+                                      if key != "timeout"})
+
+    def _raise_api_error(self, response):
+        try:
+            error = response.json().get("error", {})
+        except (ValueError, AttributeError):
+            error = {}
+        message = str(error.get("message", "")) if isinstance(error, dict) else ""
+        status = str(error.get("status", "")).upper() if isinstance(error, dict) else ""
+        code = error.get("code") if isinstance(error, dict) else None
+        detail = message.lower()
+        if (response.status_code == 429 or code == 429 or status == "RESOURCE_EXHAUSTED"
+                or any(term in detail for term in ("quota", "rate limit", "resource exhausted"))):
+            raise RateLimitExceededError(
+                "Gemini API quota or rate limit exceeded",
+                component=type(self).__name__,
+                cause="Przekroczono limit Gemini API; spróbuj ponownie później",
+            )
+        if response.status_code in {401, 403}:
+            raise AuthenticationError(
+                "Gemini API authentication failed", component=type(self).__name__,
+                cause="Sprawdź GEMINI_API_KEY i dostęp do Gemini API",
+            )
+        raise ServiceError(
+            f"Gemini API returned HTTP {response.status_code}", "http",
+            component=type(self).__name__,
+        )
+
+    def ask(self, question: str) -> str:
+        question = question.strip()
+        if not question:
+            raise InvalidInputError("Question must not be empty",
+                                    component=type(self).__name__)
+        started = time.monotonic()
+        context = {"engine": self.engine, "model": self.model, "question": question}
+        logger.info("Search request", extra={"action": "request", "context": context})
+        try:
+            response = self._request(question)
+            if response.status_code >= 400:
+                self._raise_api_error(response)
+            try:
+                payload = response.json()
+                candidates = payload["candidates"]
+                parts = candidates[0]["content"]["parts"]
+                answer = "\n".join(part["text"] for part in parts
+                                   if isinstance(part.get("text"), str)).strip()
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                raise ServiceError(
+                    "Gemini API returned an invalid response", "response",
+                    component=type(self).__name__,
+                ) from None
+            if not answer:
+                raise ServiceError(
+                    "Gemini API returned an empty response", "response",
+                    component=type(self).__name__,
+                )
+        except httpx.TimeoutException as exc:
+            error = ServiceTimeoutError("Gemini API request timed out",
+                                        component=type(self).__name__)
+            self._log_error(error, context, started)
+            raise error from exc
+        except httpx.RequestError as exc:
+            error = ServiceConnectionError("Cannot connect to Gemini API",
+                                           component=type(self).__name__)
+            self._log_error(error, context, started)
+            raise error from exc
+        except ServiceError as exc:
+            self._log_error(exc, context, started)
+            raise
+        logger.info("Search response", extra={
+            "action": "response", "latency_ms": (time.monotonic() - started) * 1000,
+            "context": {**context, "response": answer},
+        })
+        return answer
+
+    def health_check(self) -> dict:
+        return {
+            "status": "ok" if self.api_key else "error",
+            "engine": self.engine,
+            "model": self.model,
+        }
+
+    def _log_error(self, error, context, started):
+        logger.error(str(error), extra={
+            "action": "error", "latency_ms": (time.monotonic() - started) * 1000,
+            "component": error.component, "error_type": type(error).__name__,
+            "cause": error.cause,
+            "context": {**context, "error_kind": error.kind},
+        })

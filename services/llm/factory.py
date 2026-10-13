@@ -5,10 +5,15 @@ import os
 from services.logging_config import get_logger
 from .base import LocalLLMService, ServiceError, WebSearchEngine
 from .gemini_service import CopilotWebSearchEngine, GeminiWebSearchEngine
+from .gemini_api_service import GeminiAPIWebSearchEngine
 from .ollama_service import LMStudioLLMService, OllamaLLMService
 
 
-WEB_SEARCH_ENGINES = {"gemini": GeminiWebSearchEngine, "copilot": CopilotWebSearchEngine}
+WEB_SEARCH_ENGINES = {
+    "gemini": GeminiAPIWebSearchEngine,
+    "gemini_browser": GeminiWebSearchEngine,
+    "copilot": CopilotWebSearchEngine,
+}
 LOCAL_LLM_ENGINES = {"ollama": OllamaLLMService, "lm_studio": LMStudioLLMService}
 
 
@@ -36,7 +41,9 @@ class _ConfiguredSearch(WebSearchEngine):
                     "error_kind": exc.kind,
                 },
             })
-            if not self.fallback or self.fallback == self.primary:
+            fallback = WEB_SEARCH_ENGINES.get(self.fallback)
+            if (not self.fallback or self.fallback == self.primary
+                    or getattr(fallback, "browser_based", False)):
                 raise
             return _create(WEB_SEARCH_ENGINES, self.fallback).ask(question)
 

@@ -47,6 +47,11 @@ CATEGORIES = {
         "⚠️ Nieprawidłowe dane wejściowe. Za długie pytanie? Spróbuj krótszego.",
         "Usługa odrzuciła dane wejściowe",
     ),
+    "quota": (
+        "RateLimitExceededError",
+        "⏳ Przekroczono limit Gemini API. Spróbuj ponownie później.",
+        "Limit zapytań lub quota Gemini API został przekroczony",
+    ),
     "configuration": (
         None,
         "⚙️ Błąd konfiguracji usługi. Sprawdź silnik, model i adresy w .env.",
@@ -68,7 +73,7 @@ CATEGORIES = {
 def classify(exc: BaseException) -> str:
     """Map any exception onto one of the CATEGORIES keys."""
     if isinstance(exc, ServiceError):
-        if exc.kind in {"timeout", "auth", "connection", "oom", "input"}:
+        if exc.kind in {"timeout", "auth", "connection", "oom", "input", "quota"}:
             return exc.kind
         return "configuration" if exc.kind in {"configuration", "model"} else "service"
     if isinstance(exc, (TimeoutError, SeleniumTimeout, httpx.TimeoutException)):

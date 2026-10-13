@@ -29,6 +29,7 @@ logger = get_logger("web_search")
 
 class GeminiWebSearchEngine(WebSearchEngine):
     engine = "gemini"
+    browser_based = True
     url = "https://gemini.google.com/app"
     input_selector = "rich-textarea [contenteditable='true'], textarea"
     response_selector = "model-response .markdown"
