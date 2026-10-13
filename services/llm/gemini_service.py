@@ -33,7 +33,7 @@ class GeminiWebSearchEngine(WebSearchEngine):
     input_selector = "rich-textarea [contenteditable='true'], textarea"
     response_selector = "model-response .markdown"
     busy_selector = "button[aria-label*='Stop'], button[aria-label*='Zatrzymaj']"
-    auth_selector = "a[href*='accounts.google.com/ServiceLogin']"
+    auth_selector = "a[href*='accounts.google.com/ServiceLogin'], button, [role='button']"
     # Consent screens, "try Gemini Advanced" banners and other overlays.
     popup_selector = "[role='dialog'], [role='alertdialog'], .cdk-overlay-pane"
 
@@ -76,12 +76,15 @@ class GeminiWebSearchEngine(WebSearchEngine):
         }
 
     def _login_required(self, driver):
-        return (
-            urlsplit(driver.current_url).hostname == "accounts.google.com"
-            or any(item.is_displayed() for item in driver.find_elements(
-                By.CSS_SELECTOR, self.auth_selector
-            ))
-        )
+        if urlsplit(driver.current_url).hostname == "accounts.google.com":
+            return True
+        for item in driver.find_elements(By.CSS_SELECTOR, self.auth_selector):
+            if not item.is_displayed():
+                continue
+            label = f"{item.text or ''} {item.get_attribute('aria-label') or ''}".casefold()
+            if any(marker in label for marker in ("sign in", "log in", "zaloguj")):
+                return True
+        return False
 
     def _diagnose(self, driver, stage):
         """Best-effort page state explaining why a wait timed out."""

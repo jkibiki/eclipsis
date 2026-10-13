@@ -167,6 +167,9 @@ class Element:
     def find_elements(self, by, selector):
         return []
 
+    def get_attribute(self, name):
+        return None
+
 
 class Browser:
     current_url = "https://gemini.google.com/app"
@@ -188,7 +191,7 @@ class Browser:
 
     def find_elements(self, by, selector):
         if selector == GeminiWebSearchEngine.auth_selector:
-            return [Element()] if self.mode == "auth" or (
+            return [Element("Sign in")] if self.mode == "auth" or (
                 self.mode == "auth_after_send" and self.editor.keys
             ) else []
         if selector == GeminiWebSearchEngine.input_selector:
@@ -253,6 +256,27 @@ def test_gemini_retries_after_response_node_is_rerendered(browser_clock):
     assert answer == "Final answer"
     assert browser.stale_raised
     assert browser.closed
+
+
+def test_gemini_detects_visible_sign_in_button_when_service_login_link_is_hidden():
+    class SignInControl(Element):
+        def __init__(self, text, visible):
+            super().__init__(text)
+            self.visible = visible
+
+        def is_displayed(self):
+            return self.visible
+
+    class Page:
+        current_url = "https://gemini.google.com/app"
+
+        def find_elements(self, by, selector):
+            return [
+                SignInControl("Sign in", visible=False),
+                SignInControl("Sign in", visible=True),
+            ]
+
+    assert GeminiWebSearchEngine(headless=True)._login_required(Page())
 
 
 def test_copilot_keeps_30_second_default(monkeypatch):
