@@ -24,7 +24,7 @@ class RateLimitExceededError(ServiceError):
 
 class GeminiAPIWebSearchEngine(WebSearchEngine):
     engine = "gemini"
-    default_model = "gemini-2.5-flash"
+    default_model = "gemini-3.8-flash"
     endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
     def __init__(self, api_key=None, model=None, timeout=None, client=None):
@@ -77,8 +77,16 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
                 "Gemini API authentication failed", component=type(self).__name__,
                 cause="Sprawdź GEMINI_API_KEY i dostęp do Gemini API",
             )
+        if response.status_code == 404:
+            raise ServiceError(
+                f"Gemini API returned HTTP 404 for model {self.model}"
+                + (f": {message}" if message else ""), "http",
+                component=type(self).__name__,
+                cause="Model niedostępny dla tego klucza; ustaw GEMINI_API_MODEL na aktualny model",
+            )
         raise ServiceError(
-            f"Gemini API returned HTTP {response.status_code}", "http",
+            f"Gemini API returned HTTP {response.status_code}"
+            + (f": {message}" if message else ""), "http",
             component=type(self).__name__,
         )
 

@@ -29,7 +29,7 @@ imports from environment values.
 |---|---|
 | `WEB_SEARCH_ENGINE` | `gemini` (API, default), `gemini_browser` (legacy Selenium), or `copilot` |
 | `GEMINI_API_KEY` | Required Gemini API key, read from the environment |
-| `GEMINI_API_MODEL`, `GEMINI_API_TIMEOUT` | API model (`gemini-2.5-flash`) and timeout (30 seconds) |
+| `GEMINI_API_MODEL`, `GEMINI_API_TIMEOUT` | API model (`gemini-3.8-flash`) and timeout (30 seconds) |
 | `WEB_SEARCH_FALLBACK` | Optional alternative; browser providers are never used as fallbacks |
 | `GEMINI_HEADLESS`, `GEMINI_TIMEOUT`, `GEMINI_PROFILE_DIR` | Legacy Gemini browser settings; not used by the API |
 | `COPILOT_HEADLESS`, `COPILOT_TIMEOUT`, `COPILOT_PROFILE_DIR` | Consumer Copilot browser settings |
