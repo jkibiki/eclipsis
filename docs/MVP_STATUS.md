@@ -1,7 +1,7 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-10-12.
-**Bieżący sprint: implementacja usług; weryfikacja live na Pi pozostaje otwarta.**
+Ostatnia aktualizacja: 2026-10-13.
+**Następne zadanie: zastąpić Gemini przez Selenium adapterem Gemini API Free Tier.**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
@@ -42,8 +42,9 @@ stanu usług ani odtworzenia backupu na Pi.
 - Na Pi potwierdzono zgodność Chromium 154.0.8037.92 z ChromeDriver
   154.0.8037.92 oraz Selenium 4.51.0. Krótki prompt działa, a odpowiedź
   dwuzdaniowa zajęła 24,6 s. Timeout Gemini wynosi 90 s; dodano retry
-  odczytu po rerenderze DOM. Research po 90 s nie tworzy węzła odpowiedzi
-  ani wskaźnika generowania; wymaga sprawdzenia stanu strony Gemini.
+  odczytu po rerenderze DOM. 2026-10-13: log live z hostowej usługi wykazał
+  brak odpowiedzi/aktywnego generowania, ukryty link ServiceLogin i widoczny
+  przycisk „Sign in”; detektor logowania rozszerzono na widoczne kontrolki.
 - Gemini może wymagać logowania, zmienić DOM, odmówić researchu lub ograniczyć
   dostęp. Przed automatyzacją operator sprawdza aktualne warunki usługi.
 - Nie potwierdzono Ollama, modelu ani endpointu `localhost:11434`.
@@ -119,23 +120,53 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 | Stan kodu | 2026-10-12: przegląd `telegram_bot.py`, `briefing/`, zależności i dokumentacji |
 | Dokumentacja MVP | 2026-10-12: `git diff --check`, 27 lokalnych linków/kotwic, składnia 11 bloków Bash i skan sekretów — poprawne; testów live nie wykonywano |
 | Ollama / model / API | Nie sprawdzono na Pi |
-| Chromium / ChromeDriver / Selenium | 2026-10-12, gothampi (Debian 13 arm64): Chromium i ChromeDriver 154.0.8037.92, Selenium 4.51.0 / Python 3.13.5. Usunięto kliknięcie zasłanianego edytora, dodano retry `StaleElementReferenceException`, Gemini timeout 90 s; lokalne `tests/test_llm_services.py`: 38 passed. Na GUI, z `.env` i profilem `Default`, krótkie pytania działają; odpowiedź dwuzdaniowa zajęła 24,6 s. Prompt badawczy po 90 s nadal bez odpowiedzi; DOM: 0 `model-response`, 0 wskaźników generowania, adapter nie wykrył aktywnego linku logowania. Driver: `/home/kubadmin/.local/bin/chromedriver`; ścieżki zapisane lokalnie w `.env`. |
-| Gemini Free / źródła / login | 2026-10-12: krótkie odpowiedzi live działają; research timeout po 30 s i po podniesieniu do 90 s, bez węzła odpowiedzi. Źródeł nie zweryfikowano; stan UI dla researchu pozostaje nierozstrzygnięty |
+| Chromium / ChromeDriver / Selenium | 2026-10-13, gothampi: hostowa usługa systemd działa na commit `f25ffd3`; timeout 90 s. Log `/ask` z 06:23 UTC: stage `answer`, host Gemini, edytor widoczny, 0 odpowiedzi, 0 popupów, auth false. Inspekcja UI: ukryty anchor ServiceLogin i widoczny przycisk „Sign in”; lokalny detektor rozszerzono o etykiety widocznych przycisków. |
+| Gemini Free / źródła / login | 2026-10-13: zwykłe krótkie/dwuzdaniowe odpowiedzi działają; research z profilu `Work` timeoutował, bo strona pokazywała „Sign in”. Nowa obsługa auth nie była jeszcze wdrożona na Pi; po pushu oczekiwany natychmiastowy `AuthenticationError`, bez retry. |
 | `/ask` → Gemini → lokalny LLM → Telegram | Zaimplementowane; testowane z fake browserem i MockTransport, live na Pi nie sprawdzono |
 | Testy usług / regresja | 2026-10-12: pełny pytest — 491 testów zaliczonych; CLI potwierdza fabryki i trzy strumienie JSON |
 
 ## Następne kroki
 
-1. Operator weryfikuje Ollama i zapisuje parametry sprzętu oraz wynik testu.
-2. Operator weryfikuje Chromium/Selenium, login i warunki korzystania z Gemini.
-3. Agent utrzymuje testy usług i `/ask`; kolejka workerów pozostaje przyszłym zadaniem.
-4. Operator wykonuje test end-to-end; dopiero po nim oznaczamy MVP jako działające.
+1. Copilot w GitHub WWW implementuje adapter Gemini Developer API Free Tier według sekcji poniżej.
+2. Operator tworzy klucz w AI Studio, upewnia się, że projekt jest w Free Tier, i konfiguruje sekret lokalnie na Pi.
+3. Testuje `/ask` w Telegramie, źródła Google Search i limity bez włączania billing.
+4. Selenium/Chromium GUI pozostaje fallbackiem nieużywanym; nie zmieniaj CI/systemd ani Ollama w ramach migracji API.
 
 ## Przekazanie następnej sesji
 
-Usługi i `/ask` są zaimplementowane w `services/llm/` i `telegram_bot.py`.
-Najpierw zweryfikuj setup oraz logowanie na Pi według `LLM_ARCHITECTURE.md`.
-Starsze szczegółowe checklisty obejmują też niezrealizowane rozszerzenia (kolejka,
-klasyfikacja CAPTCHA); nie traktuj ich jako dowodu ukończenia. Retry błędów
-przejściowych web search jest zaimplementowany (`services/error_handling.py`).
-Nie deklaruj zainstalowanych usług ani zaliczonego testu live.
+### Start dla Copilota w GitHub WWW
+
+Zadanie: dodać wspierany adapter Gemini API dla `/ask`, aby usunąć zależność od
+logowania Google w Chromium. Zaczynaj od `services/llm/base.py`,
+`services/llm/factory.py`, `services/llm/gemini_service.py`,
+`services/llm/ollama_service.py`, `telegram_bot.py` i
+`tests/test_llm_services.py`.
+
+- Dodaj osobny silnik, np. `gemini_api`, bez zmiany znaczenia istniejącego
+  `gemini` (Selenium), i użyj już obecnego `httpx`/`httpx.MockTransport`.
+- Klucz nazwij `GEMINI_API_KEY`; dodaj tylko pusty wpis do `.env.example`.
+  Nie wklejaj klucza do promptu, kodu, testów, logów ani repozytorium. Operator
+  zapisuje go wyłącznie w `.env` na Pi z uprawnieniami `0600`.
+- Kandydat do bezpłatnego researchu: `gemini-2.5-flash` z narzędziem
+  `google_search`. Według oficjalnego cennika sprawdzonego 2026-10-13 darmowy
+  tier obejmuje tokeny oraz do 500 zapytań groundingowych dziennie (limit
+  współdzielony z Flash-Lite). Zweryfikuj ceny, region i dostępność ponownie
+  podczas implementacji; limity mogą się zmieniać.
+- Nie podpinaj billing, nie włączaj Prepay/Postpay ani paid-tier projektu.
+  Jeśli Free Tier/grounding wymagałby billing dla tego konta, zatrzymaj zmianę
+  i zgłoś blokadę operatorowi.
+- Zwracaj cytowania/source URLs z odpowiedzi groundingowej, zachowaj kontrakt
+  `WebSearchEngine` i fallback. Ollama ma nadal tylko formatować surowy wynik.
+- Dodaj testy `MockTransport`: sukces z cytowaniami, brak klucza, 401/403,
+  429, timeout, niepoprawne/puste odpowiedzi. Bez testów live w CI.
+- Free Tier może używać promptów do ulepszania produktów Google; nie wysyłaj
+  danych portfela ani innych poufnych informacji. Po implementacji sprawdź
+  `/ask` na Pi i dokumentuj zużycie/limity bez zapisywania klucza.
+
+Dokumentacja do sprawdzenia przy pracy:
+[Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing),
+[Google Search grounding](https://ai.google.dev/gemini-api/docs/google-search),
+[billing tiers](https://ai.google.dev/gemini-api/docs/billing).
+Wszystkie trzy strony sprawdzono 2026-10-13; nie traktuj podanych limitów jako
+stałych. Nie deklaruj API ani live `/ask` jako działających przed wdrożeniem i
+testem na Pi.
