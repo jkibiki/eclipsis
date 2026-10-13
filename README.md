@@ -358,20 +358,21 @@ docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt
 ### Telegram polling MVP
 
 Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ALLOWED_USER_ID` in `.env`, then start
-the opt-in bot service alongside the API and database:
+the API and database with Compose:
 
 ```sh
-docker compose --profile telegram up -d --build --wait
-docker compose logs -f telegram
+docker compose up -d --build --wait
 ```
 
 The bot supports `/start`, `/health`, `/portfolio`, `/watchlist`, `/watch SYMBOL`,
 and `/unwatch SYMBOL`. Watchlist mutations require explicit inline confirmation
 within five minutes. Lists include stored price source, quote/fetch times (UTC),
 and an explicit daily-data freshness or missing-data status; these are not live quotes.
-Automatic Raspberry Pi deployment builds and starts the `telegram` profile, so
-the Pi's `.env` must contain both Telegram settings. Setup, limitations, and
-testing details are in [docs/TELEGRAM_INTERFACE.md](docs/TELEGRAM_INTERFACE.md).
+On Raspberry Pi, the deploy workflow runs the Telegram poller as a host
+`systemd --user` service so Selenium can use the desktop Chromium profile. It
+does not start the legacy Compose `telegram` profile. Check it with
+`systemctl --user status eclipsis-telegram.service`. Setup and test details are
+in [docs/TELEGRAM_INTERFACE.md](docs/TELEGRAM_INTERFACE.md).
 
 ### Raspberry Pi / Linux: apply the LAN binding update
 

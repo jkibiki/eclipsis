@@ -194,12 +194,12 @@ systemctl is-active "$unit"      # active
 sudo journalctl -u "$unit" -n 50 --no-pager
 ```
 
-This runner service is separate from any existing `eclipsis.service`. Keep
-the application's systemd working directory pointed at the actual clone
-(e.g. `/home/kubadmin/eclipsis`). Do not stop/restart the application service
-during a deployment: an `ExecStop=docker compose down` could interrupt it.
-Compose's `restart: unless-stopped` policies and the Docker service allow
-containers to restart after reboot.
+This runner service is separate from `eclipsis-telegram.service`. The deploy
+workflow intentionally restarts that user service after updating the host
+virtualenv; it does not run `docker compose down`, so the API/database volumes
+and containers remain intact. The Telegram service inherits the GUI environment
+from the same user's systemd manager and must not run without `DISPLAY` or
+`WAYLAND_DISPLAY`.
 
 Reboot when safe (`sudo reboot`), reconnect, and verify the runner service is
 active, GitHub shows **Idle**, and `docker compose ps` in `~/eclipsis` shows
@@ -212,13 +212,26 @@ Under **Actions → Deploy to Raspberry Pi**, verify these steps:
 
 1. Checkout into `_work` with `contents: read` and no persisted credentials.
 2. Switch `~/eclipsis` to `main` and pull with `--ff-only`.
-3. Run `docker compose --profile telegram build --no-cache` in `~/eclipsis`.
-4. Run `docker compose --profile telegram up -d --wait --wait-timeout 180` there, preserving volumes.
+3. Stop any legacy Compose Telegram poller and install host Python dependencies
+   into `~/eclipsis/.venv`.
+4. Build and run the default Compose services only:
+   `docker compose build --no-cache` and
+   `docker compose up -d --wait --wait-timeout 180`. This preserves volumes and
+   leaves the `telegram` Compose profile stopped.
 5. Verify **exactly HTTP 200** from both `/health` and `/db-check`. The workflow
    discovers the published API binding/port, so `API_HOST_PORT` overrides work.
-6. Append a UTC timestamp, deployed commit, and Actions run URL to
+6. Install and restart `eclipsis-telegram.service` with `systemctl --user`.
+   The user manager must have `DISPLAY` or `WAYLAND_DISPLAY`; otherwise deploy
+   fails instead of starting a GUI-dependent browser without a display.
+7. Append a UTC timestamp, deployed commit, and Actions run URL to
    `~/eclipsis/deploy.log` on success. On failure, append an `ERROR` entry with
    the run URL; detailed errors remain in that run's step logs.
+
+The Telegram poller runs on the Pi host, as the repository owner, so Selenium
+can use the authenticated Chromium profile and desktop session. Check it with
+`systemctl --user status eclipsis-telegram.service` and
+`journalctl --user -u eclipsis-telegram.service`. Do not start a second poller
+with the same Telegram token.
 
 Deployments are serialized and running deployments are not cancelled.
 Because the workflow pulls the **latest main**, it may deploy a newer commit

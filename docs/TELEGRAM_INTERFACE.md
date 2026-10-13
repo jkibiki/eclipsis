@@ -21,20 +21,19 @@ Obsługiwane komendy:
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 
-### Konfiguracja i uruchomienie w Docker Compose
+### Konfiguracja i uruchomienie na Raspberry Pi
 
 1. Skopiuj `.env.example` do `.env`.
 2. Ustaw `TELEGRAM_BOT_TOKEN` z BotFather i `TELEGRAM_ALLOWED_USER_ID` na numeryczny Telegram user ID, któremu wolno czytać dane i zatwierdzać zmiany watchlisty.
-3. Uruchom API i bota:
+3. Uruchom API i bazę w Compose:
 
    ```sh
-   docker compose --profile telegram up -d --build
-   docker compose logs -f telegram
+   docker compose up -d --build
    ```
 
-Serwis bot czeka na gotowość API i używa domyślnie `BACKEND_BASE_URL=http://api:8000` w sieci Compose. Bez tokena lub dozwolonego ID bot kończy się z czytelnym błędem konfiguracji; reszta usług działa bez profilu `telegram`.
+Poller Telegrama działa jako hostowa usługa `systemd --user`, nie w kontenerze. Dzięki temu Selenium widzi sesję GUI oraz profil Chromium `Work`. Workflow deployu instaluje zależności do `.venv`, zatrzymuje stary kontener `telegram`, wdraża API/bazę bez profilu i restartuje `eclipsis-telegram.service` po healthcheckach. Menedżer użytkownika musi mieć `DISPLAY` lub `WAYLAND_DISPLAY`.
 
-Deploy na Raspberry Pi zawsze buduje i uruchamia profil `telegram`. Przed deployem ustaw oba parametry Telegrama w istniejącym `.env` na Pi. Workflow zachowuje `up --wait --wait-timeout 180`, health checki API/bazy i wolumeny; nie wykonuje `down`. Bot nie ma osobnego health checka łączności z Telegramem: po deployu sprawdź `/start` i `/health` w Telegramie.
+Nie uruchamiaj `docker compose --profile telegram up` na Pi: kontener nie ma hostowego ChromeDrivera, profilu `Work` ani sesji pulpitu. Status usługi sprawdzisz przez `systemctl --user status eclipsis-telegram.service`, a logi przez `journalctl --user -u eclipsis-telegram.service`.
 
 Lokalny proces można uruchomić po zainstalowaniu `requirements.txt` i ustawieniu tych samych envów, z `BACKEND_BASE_URL=http://127.0.0.1:8000`:
 

@@ -33,15 +33,32 @@ jobs:
           git switch main
           git pull --ff-only origin main
 
+      - name: Stop legacy Telegram container
+        run: |
+          cd "$HOME/eclipsis" || exit 1
+          docker compose --profile telegram stop telegram
+
+      - name: Prepare host Telegram runtime
+        run: |
+          cd "$HOME/eclipsis" || exit 1
+          uid="$(id -u)"
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$uid}"
+          export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+          if systemctl --user is-active --quiet eclipsis-telegram.service; then
+            systemctl --user stop eclipsis-telegram.service
+          fi
+          test -x .venv/bin/python
+          .venv/bin/python -m pip install -r requirements.txt
+
       - name: Build Docker image
         run: |
           cd "$HOME/eclipsis" || exit 1
-          docker compose --profile telegram build --no-cache
+          docker compose build --no-cache
 
       - name: Deploy application
         run: |
           cd "$HOME/eclipsis" || exit 1
-          docker compose --profile telegram up -d --wait --wait-timeout 180
+          docker compose up -d --wait --wait-timeout 180
 
       - name: Check health endpoints
         run: |
@@ -60,6 +77,43 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Install host Telegram service
+        run: |
+          cd "$HOME/eclipsis" || exit 1
+          uid="$(id -u)"
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$uid}"
+          export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+          install -D -m 0644 deploy/eclipsis-telegram.service \
+            "$HOME/.config/systemd/user/eclipsis-telegram.service"
+          systemctl --user daemon-reload
+
+      - name: Start host Telegram service
+        run: |
+          cd "$HOME/eclipsis" || exit 1
+          uid="$(id -u)"
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$uid}"
+          export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+          user_environment="$(systemctl --user show-environment)"
+          if ! grep -Eq '^(DISPLAY|WAYLAND_DISPLAY)=' <<< "$user_environment"; then
+            echo "The systemd user manager has no GUI display environment" >&2
+            exit 1
+          fi
+          binding="$(docker compose port api 8000 | awk 'NR == 1 {print}')"
+          host="${binding%:*}"
+          case "$binding" in
+            0.0.0.0:*) host="127.0.0.1" ;;
+            \[::\]:*) host="[::1]" ;;
+          esac
+          port="${binding##*:}"
+          if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || (( port < 1 || port > 65535 )); then
+            echo "Could not determine the published API port from: $binding" >&2
+            exit 1
+          fi
+          systemctl --user set-environment "BACKEND_BASE_URL=http://$host:$port"
+          systemctl --user enable eclipsis-telegram.service
+          systemctl --user restart eclipsis-telegram.service
+          systemctl --user is-active --quiet eclipsis-telegram.service
 
       - name: Log successful deployment
         run: |

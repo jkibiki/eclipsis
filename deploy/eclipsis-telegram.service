@@ -1,0 +1,17 @@
+[Unit]
+Description=Eclipsis Telegram bot using host Chromium profile
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/eclipsis
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/eclipsis/.venv/bin/python -u telegram_bot.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+
+[Install]
+WantedBy=default.target
