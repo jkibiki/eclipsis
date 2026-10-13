@@ -29,8 +29,8 @@ imports from environment values.
 |---|---|
 | `WEB_SEARCH_ENGINE` | `gemini` (API, default), `gemini_browser` (legacy Selenium), or `copilot` |
 | `GEMINI_API_KEY` | Required Gemini API key, read from the environment |
-| `GEMINI_API_MODELS`, `GEMINI_API_TIMEOUT` | Comma-separated ordered model list; the first is primary, the rest are tried on timeout/5xx (`gemini-2.5-flash,gemini-2.5-flash-lite`); timeout per model (30 seconds) |
-| `GEMINI_API_GOOGLE_SEARCH` | Google Search grounding (`true` by default); the prompt always includes today's date |
+| `GEMINI_API_MODELS`, `GEMINI_API_TIMEOUT` | Comma-separated ordered model list; the first is primary, the rest are tried on timeout, 5xx, 404 or 429 (`gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite`); timeout per model (30 seconds) |
+| `GEMINI_API_GOOGLE_SEARCH` | Google Search grounding (`false` by default; free tier returns 429, requires billing); the prompt always includes today's date |
 | `WEB_SEARCH_FALLBACK` | Optional alternative; browser providers are never used as fallbacks |
 | `GEMINI_HEADLESS`, `GEMINI_TIMEOUT`, `GEMINI_PROFILE_DIR` | Legacy Gemini browser settings; not used by the API |
 | `COPILOT_HEADLESS`, `COPILOT_TIMEOUT`, `COPILOT_PROFILE_DIR` | Consumer Copilot browser settings |

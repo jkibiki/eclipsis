@@ -132,9 +132,13 @@ def test_gemini_api_sends_key_and_returns_generated_text(monkeypatch, caplog):
     prompt = payload["contents"][0]["parts"][0]["text"]
     assert prompt.endswith("\n\nQuestion")
     assert date.today().isoformat() in prompt
-    assert payload["tools"] == [{"google_search": {}}]
+    assert "tools" not in payload
     assert "test-api-key" not in caplog.text
     assert GeminiAPIWebSearchEngine().timeout == 12
+    monkeypatch.setenv("GEMINI_API_GOOGLE_SEARCH", "true")
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        GeminiAPIWebSearchEngine(client=client).ask("Question")
+    assert json.loads(requests[-1].content)["tools"] == [{"google_search": {}}]
 
 
 @pytest.mark.parametrize(("response", "error_type", "kind"), [
@@ -169,22 +173,40 @@ def test_gemini_api_missing_key_and_timeout_are_controlled(monkeypatch):
             GeminiAPIWebSearchEngine(client=client).ask("Question")
 
 
-def test_gemini_api_falls_back_to_next_model_when_overloaded(monkeypatch):
+def test_gemini_api_iterates_models_until_one_answers(monkeypatch):
     models = []
+    failures = [httpx.Response(503, json={"error": {"message": "high demand"}}),
+                httpx.Response(404, json={"error": {"message": "no longer available"}}),
+                httpx.Response(429, json={"error": {"message": "quota"}})]
 
     def respond(request):
-        models.append(request.url.path.rsplit("/", 1)[-1])
-        if len(models) == 1:
-            return httpx.Response(503, json={"error": {"message": "high demand"}})
+        models.append(request.url.path.rsplit("/", 1)[-1].split(":")[0])
+        if len(models) <= len(failures):
+            return failures[len(models) - 1]
         return httpx.Response(200, json={"candidates": [{"content": {
             "parts": [{"text": "Fallback answer"}]}}]})
 
     monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
-    monkeypatch.setenv("GEMINI_API_MODELS", " primary, backup ,primary,")
+    monkeypatch.setenv("GEMINI_API_MODELS", " a, b ,a,c,d,")
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         answer = GeminiAPIWebSearchEngine(client=client).ask("Question")
     assert answer == "Fallback answer"
-    assert models == ["primary:generateContent", "backup:generateContent"]
+    assert models == ["a", "b", "c", "d"]
+
+
+def test_gemini_api_does_not_iterate_on_auth_error(monkeypatch):
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        return httpx.Response(401, json={"error": {"message": "invalid key"}})
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
+    monkeypatch.setenv("GEMINI_API_MODELS", "a,b")
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(AuthenticationError):
+            GeminiAPIWebSearchEngine(client=client).ask("Question")
+    assert len(calls) == 1
 
 
 def test_gemini_default_uses_api_and_never_falls_back_to_browser(monkeypatch):

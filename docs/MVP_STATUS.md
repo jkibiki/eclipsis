@@ -1,15 +1,17 @@
 # MVP Status
 
 Ostatnia aktualizacja: 2026-10-13.
-**Następne zadanie: operator ustawia `gemini-2.5-flash` i `LOCAL_LLM_ENGINE=none` na Pi, potem test live `/ask`.**
+**Następne zadanie: zdecydować o billing dla Google Search grounding (aktualne wiadomości w `/ask`).**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
-- `/ask` korzysta z **Gemini Developer API Free Tier** (`gemini-2.5-flash`,
-  fallback `gemini-2.5-flash-lite`) z groundingiem Google Search. Selenium/Chromium
-  pozostaje tylko jawnym, nieużywanym silnikiem `gemini_browser`.
+- `/ask` korzysta z **Gemini Developer API Free Tier**; modele z jednej listy
+  `GEMINI_API_MODELS=gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite`,
+  iterowanej po kolei. Bez Google Search (Free Tier zwraca 429) — odpowiedzi nie
+  zawierają bieżących wiadomości. Selenium/Chromium pozostaje tylko jawnym,
+  nieużywanym silnikiem `gemini_browser`.
 - Formatowanie lokalnym LLM (Ollama/Bielik) jest **tymczasowo wyłączone**
   (`LOCAL_LLM_ENGINE=none`); bot wysyła surową odpowiedź Gemini.
 - Pierwszy interfejs: `/ask <pytanie>` w istniejącym bocie Telegram.
@@ -31,9 +33,9 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 - [x] Obsługa błędów `/ask`: typowane wyjątki, natychmiastowe powiadomienia
   Telegram, `bot_errors.log`, retry z backoffem, alert admina, health check,
   `/status`. Opis: [ERROR_HANDLING.md](ERROR_HANDLING.md).
-- [x] Adapter Gemini API (`GeminiAPIWebSearchEngine`): Google Search grounding,
-  dzisiejsza data w prompcie, fallback modelu przy timeout/5xx, błędy 404/429/5xx
-  z komunikatem Google, 5xx traktowane jako przejściowe (retry).
+- [x] Adapter Gemini API (`GeminiAPIWebSearchEngine`): lista modeli iterowana przy
+  timeout/5xx/404/429, aktualna data w prompcie, opcjonalny Google Search
+  (`GEMINI_API_GOOGLE_SEARCH`), błędy z komunikatem Google, 5xx jako przejściowe.
 
 Powyższy stan kodu sprawdzono w repozytorium; nie jest dowodem aktualnego
 stanu usług ani odtworzenia backupu na Pi.
@@ -44,11 +46,10 @@ stanu usług ani odtworzenia backupu na Pi.
 
 ## Blokery i niewiadome
 
-- 2026-10-13, gothampi: `gemini-2.5-flash` zwrócił HTTP 404 dla obecnego klucza
-  (Google ogranicza modele 2.5 do kont, które już ich używały). Jeśli 404 się
-  powtórzy, potrzebny jest inny projekt/klucz albo billing.
-- Grounding Google Search dla Gemini 3+ (`3.8-flash`, `3.5-flash-lite`) zwraca 429
-  w Free Tier (wg cennika „Not available”); bez groundingu te modele odpowiadają.
+- 2026-10-13, gothampi, test wszystkich modeli tekstowych z `ListModels`:
+  `gemini-2.5-flash`/`-lite` → 404 („no longer available to new users”);
+  Google Search → 429 na **każdym** modelu (Free Tier, wg cennika „Not available”).
+  Aktualne wiadomości wymagają billing (5000 darmowych wyszukiwań/mies. dla Gemini 3+).
 - Ollama + `bielik-1.5b` na Pi przekroczyła timeout 120 s przy formatowaniu.
 - Nie znamy modelu Pi, RAM, wolnego dysku ani rzeczywistej szybkości Llama 8B.
 - Na Pi potwierdzono zgodność Chromium 154.0.8037.92 z ChromeDriver
@@ -134,20 +135,17 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 | Ollama / model / API | Nie sprawdzono na Pi |
 | Chromium / ChromeDriver / Selenium | 2026-10-13, gothampi: hostowa usługa systemd działa na commit `f25ffd3`; timeout 90 s. Log `/ask` z 06:23 UTC: stage `answer`, host Gemini, edytor widoczny, 0 odpowiedzi, 0 popupów, auth false. Inspekcja UI: ukryty anchor ServiceLogin i widoczny przycisk „Sign in”; lokalny detektor rozszerzono o etykiety widocznych przycisków. |
 | Gemini Free / źródła / login | 2026-10-13: zwykłe krótkie/dwuzdaniowe odpowiedzi działają; research z profilu `Work` timeoutował, bo strona pokazywała „Sign in”. Nowa obsługa auth nie była jeszcze wdrożona na Pi; po pushu oczekiwany natychmiastowy `AuthenticationError`, bez retry. |
-| `/ask` → Gemini → lokalny LLM → Telegram | 2026-10-13, gothampi, `WEB_SEARCH_ENGINE=gemini`: 404 dla `gemini-2.5-flash`; 503/timeout dla `gemini-3.8-flash`; `gemini-3.5-flash-lite` odpowiedział w 13 s, ale bez daty/wyszukiwania (błędna data 2024). Ollama `bielik-1.5b` timeout 120 s. Test bezpośredni API: bez `google_search` 200, z `google_search` 429 dla modeli 3.x. Po zmianach (2.5 + grounding + data, formatowanie wyłączone) live nie sprawdzono. |
+| `/ask` → Gemini → lokalny LLM → Telegram | 2026-10-13, gothampi, `WEB_SEARCH_ENGINE=gemini`: 404 dla `gemini-2.5-flash`; 503/timeout dla `gemini-3.8-flash`; `gemini-3.5-flash-lite` odpowiedział w 13 s, ale bez daty (błędna data 2024). Ollama `bielik-1.5b` timeout 120 s. |
+| Gemini API — modele (Free Tier) | 2026-10-13, gothampi, bez Google Search: `3.5-flash-lite` 0,7 s, `3.1-flash-lite` 3,1 s, `3.5-flash` 3,5 s, `3.6-flash` 4,8 s, `flash-lite-latest` 6,3 s, `3-flash-preview` 20 s, `3.8-flash` 39 s; `3.7-flash` i `flash-latest` timeout 45 s; `2.5-*` 404. Z Google Search: 429 na wszystkich. Wybrano `3.6-flash,3.5-flash-lite,3.1-flash-lite` (`3.5-flash` jest wycofany i przekierowuje na `3.6-flash`). |
 | Testy usług / regresja | 2026-10-13: pytest bez `test_database_backup.py` (wymaga `fcntl`, Linux) — zaliczone na Windows |
 
 ## Następne kroki
 
-1. Operator w `.env` na Pi: `GEMINI_API_MODELS=gemini-2.5-flash,gemini-2.5-flash-lite`
-   (usunąć stare `GEMINI_API_MODEL`/`GEMINI_API_FALLBACK_MODELS`), `LOCAL_LLM_ENGINE=none`;
-   wdrożenie kodu i `systemctl --user restart eclipsis-telegram`.
-2. Test live: `/ask jaki jest dzień?` (oczekiwana poprawna data) oraz pytanie
-   o PKO BP z wczoraj (oczekiwane aktualne fakty z wyszukiwania).
-3. Przy 404 dla 2.5 — zdecydować: nowy projekt/klucz albo billing (Gemini 3+:
-   5000 darmowych wyszukiwań/mies. w paid tier).
-4. Zwracać źródła (`groundingMetadata`) w odpowiedzi — jeszcze niezaimplementowane.
-5. Wrócić do formatowania lokalnym LLM po doborze szybszego modelu/timeoutu.
+1. Decyzja operatora: billing w AI Studio → `GEMINI_API_GOOGLE_SEARCH=true`
+   i aktualne wiadomości w `/ask`; bez billing bot zna tylko datę, nie newsy.
+2. Test live w Telegramie: `/ask jaki jest dzień?` po wdrożeniu.
+3. Zwracać źródła (`groundingMetadata`) w odpowiedzi — po włączeniu wyszukiwania.
+4. Wrócić do formatowania lokalnym LLM po doborze szybszego modelu/timeoutu.
 
 ## Przekazanie następnej sesji
 

@@ -16,6 +16,8 @@ from .base import (
 
 
 logger = get_logger("web_search")
+# Errors specific to one model; the next model in GEMINI_API_MODELS may still work.
+FALLBACK_KINDS = frozenset({"timeout", "overloaded", "quota", "model"})
 
 
 class RateLimitExceededError(ServiceError):
@@ -30,7 +32,7 @@ class ServiceOverloadedError(ServiceError):
 
 class GeminiAPIWebSearchEngine(WebSearchEngine):
     engine = "gemini"
-    default_models = "gemini-2.5-flash,gemini-2.5-flash-lite"
+    default_models = "gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
     endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
     def __init__(self, api_key=None, models=None, timeout=None, client=None):
@@ -55,14 +57,16 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
                              os.getenv("GEMINI_API_TIMEOUT", "30"))
         if not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("GEMINI_API_TIMEOUT must be positive")
+        # Free tier rejects Google Search grounding (HTTP 429) for all current models.
         self.google_search = os.getenv(
-            "GEMINI_API_GOOGLE_SEARCH", "true").strip().lower() not in {"0", "false", "no"}
+            "GEMINI_API_GOOGLE_SEARCH", "false").strip().lower() in {"1", "true", "yes"}
         self.client = client
 
     def _request(self, question, model):
         url = self.endpoint.format(model=quote(model, safe=""))
         # The model has no clock; without the date it guesses from its training data.
-        prompt = f"Dzisiejsza data: {date.today().isoformat()}.\n\n{question}"
+        prompt = (f"Aktualna data: {date.today().isoformat()}. To prawdziwa bieżąca data, "
+                  f"nie hipotetyczna.\n\n{question}")
         payload = {"contents": [{"parts": [{"text": prompt}]}]}
         if self.google_search:
             payload["tools"] = [{"google_search": {}}]
@@ -87,7 +91,8 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         if (response.status_code == 429 or code == 429 or status == "RESOURCE_EXHAUSTED"
                 or any(term in detail for term in ("quota", "rate limit", "resource exhausted"))):
             raise RateLimitExceededError(
-                "Gemini API quota or rate limit exceeded",
+                f"Gemini API quota or rate limit exceeded for model {model}"
+                + (f": {message}" if message else ""),
                 component=type(self).__name__,
                 cause="Przekroczono limit Gemini API; spróbuj ponownie później",
             )
@@ -106,7 +111,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         if response.status_code == 404:
             raise ServiceError(
                 f"Gemini API returned HTTP 404 for model {model}"
-                + (f": {message}" if message else ""), "http",
+                + (f": {message}" if message else ""), "model",
                 component=type(self).__name__,
                 cause="Model niedostępny dla tego klucza; popraw listę GEMINI_API_MODELS",
             )
@@ -125,12 +130,13 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         for index, model in enumerate(models):
             try:
                 return self._ask_model(question, model)
-            except (ServiceTimeoutError, ServiceOverloadedError):
-                if index == len(models) - 1:
+            except ServiceError as exc:
+                if exc.kind not in FALLBACK_KINDS or index == len(models) - 1:
                     raise
                 logger.warning("Gemini model unavailable; trying fallback", extra={
                     "action": "fallback",
-                    "context": {"model": model, "fallback": models[index + 1]},
+                    "context": {"model": model, "fallback": models[index + 1],
+                                "error_kind": exc.kind},
                 })
 
     def _ask_model(self, question: str, model: str) -> str:
