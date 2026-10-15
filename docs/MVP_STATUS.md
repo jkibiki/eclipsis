@@ -1,6 +1,6 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-10-13.
+Ostatnia aktualizacja: 2026-10-15.
 **Następne zadanie: zdecydować o billing dla Google Search grounding (aktualne wiadomości w `/ask`).**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
@@ -39,6 +39,8 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 - [x] Dzienny limit zapytań do Gemini (`GEMINI_API_DAILY_LIMIT`, domyślnie 100):
   licznik w tabeli `api_usage`, sprawdzany przed każdym wywołaniem API; po
   przekroczeniu lub przy niedostępnej bazie pytanie nie trafia do Google.
+  Dzień odnawia się o północy `America/Los_Angeles` (PST/PDT, z uwzględnieniem
+  zmiany czasu), zgodnie z oknem RPD Google.
 
 Powyższy stan kodu sprawdzono w repozytorium; nie jest dowodem aktualnego
 stanu usług ani odtworzenia backupu na Pi.
@@ -141,6 +143,7 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 | `/ask` → Gemini → lokalny LLM → Telegram | 2026-10-13, gothampi, `WEB_SEARCH_ENGINE=gemini`: 404 dla `gemini-2.5-flash`; 503/timeout dla `gemini-3.8-flash`; `gemini-3.5-flash-lite` odpowiedział w 13 s, ale bez daty (błędna data 2024). Ollama `bielik-1.5b` timeout 120 s. |
 | Gemini API — modele (Free Tier) | 2026-10-13, gothampi, bez Google Search: `3.5-flash-lite` 0,7 s, `3.1-flash-lite` 3,1 s, `3.5-flash` 3,5 s, `3.6-flash` 4,8 s, `flash-lite-latest` 6,3 s, `3-flash-preview` 20 s, `3.8-flash` 39 s; `3.7-flash` i `flash-latest` timeout 45 s; `2.5-*` 404. Z Google Search: 429 na wszystkich. Wybrano `3.6-flash,3.5-flash-lite,3.1-flash-lite` (`3.5-flash` jest wycofany i przekierowuje na `3.6-flash`). |
 | Testy usług / regresja | 2026-10-13: pytest bez `test_database_backup.py` (wymaga `fcntl`, Linux) — zaliczone na Windows |
+| Limit Gemini — Pacific Time | 2026-10-15, Python 3.12 / SQLite: `python -m pytest -q` — 559 zaliczonych; testy północy PST/PDT, dni DST 23/25 h, kolejnych prób modeli i fail-closed. Bez wywołań live. |
 
 ## Następne kroki
 

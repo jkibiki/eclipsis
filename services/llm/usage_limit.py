@@ -15,7 +15,7 @@ from .base import ServiceConnectionError, ServiceError
 
 
 logger = get_logger("web_search")
-LIMIT_TIMEZONE = ZoneInfo("Europe/Warsaw")
+LIMIT_TIMEZONE = ZoneInfo("America/Los_Angeles")
 _table_lock = threading.Lock()
 _table_ready = False
 
@@ -37,7 +37,7 @@ def _default_session_factory():
 
 
 class DailyUsageLimiter:
-    """Atomically counts calls per service and local day; ``limit=0`` disables it."""
+    """Counts calls per service and Pacific day (Google RPD); ``limit=0`` disables it."""
 
     def __init__(self, service: str, limit: int, session_factory=None, clock=None) -> None:
         if limit < 0:
@@ -62,7 +62,7 @@ class DailyUsageLimiter:
         """Count one call or raise before it is sent; returns today's count."""
         if self.limit == 0:
             return None
-        day = self.clock().date()
+        day = self.clock().astimezone(LIMIT_TIMEZONE).date()
         try:
             count = self._increment(day)
         except SQLAlchemyError as exc:
@@ -78,7 +78,8 @@ class DailyUsageLimiter:
             raise DailyLimitExceededError(
                 f"Daily limit of {self.limit} {self.service} requests reached for {day}",
                 component=component,
-                cause=f"Wykorzystano dzienny limit {self.limit} zapytań; odnowi się o północy",
+                cause=f"Wykorzystano dzienny limit {self.limit} zapytań; "
+                      "odnowi się o północy czasu pacyficznego (America/Los_Angeles)",
             )
         return count
 
