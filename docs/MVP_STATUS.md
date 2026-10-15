@@ -7,9 +7,9 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
-- `/ask` korzysta z **Gemini Developer API Free Tier**; modele z jednej listy
+- `/ask` korzysta z **Gemini Developer API**; modele z jednej listy
   `GEMINI_API_MODELS=gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite`,
-  iterowanej po kolei. Bez Google Search (Free Tier zwraca 429) — odpowiedzi nie
+  iterowanej po kolei. Bez jawnie włączonego Google Search — odpowiedzi nie
   zawierają bieżących wiadomości. Selenium/Chromium pozostaje tylko jawnym,
   nieużywanym silnikiem `gemini_browser`.
 - Formatowanie lokalnym LLM (Ollama/Bielik) jest **tymczasowo wyłączone**
@@ -41,6 +41,10 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
   przekroczeniu lub przy niedostępnej bazie pytanie nie trafia do Google.
   Dzień odnawia się o północy `America/Los_Angeles` (PST/PDT, z uwzględnieniem
   zmiany czasu), zgodnie z oknem RPD Google.
+- [x] Read-only Cloud Monitoring reader i prywatne `/quota`: odkrywanie
+  descriptorów, paginacja, typy próbek, freshness i wymiary. Search-tier router
+  jest opt-in i strict; z powodu nieudowodnionego free allowance raportuje
+  UNKNOWN i nie wysyła `/ask`. Bez testu live ani zmiany ustawień GCP.
 
 Powyższy stan kodu sprawdzono w repozytorium; nie jest dowodem aktualnego
 stanu usług ani odtworzenia backupu na Pi.
@@ -51,10 +55,10 @@ stanu usług ani odtworzenia backupu na Pi.
 
 ## Blokery i niewiadome
 
-- 2026-10-13, gothampi, test wszystkich modeli tekstowych z `ListModels`:
+- 2026-10-13, gothampi, historyczny test konkretnego konta/modelów:
   `gemini-2.5-flash`/`-lite` → 404 („no longer available to new users”);
-  Google Search → 429 na **każdym** modelu (Free Tier, wg cennika „Not available”).
-  Aktualne wiadomości wymagają billing (5000 darmowych wyszukiwań/mies. dla Gemini 3+).
+  Google Search → 429 na **każdym** testowanym modelu. To obserwacja konta z
+  2026-10-13, nie potwierdzenie aktualnego globalnego limitu ani ceny.
 - Ollama + `bielik-1.5b` na Pi przekroczyła timeout 120 s przy formatowaniu.
 - Nie znamy modelu Pi, RAM, wolnego dysku ani rzeczywistej szybkości Llama 8B.
 - Na Pi potwierdzono zgodność Chromium 154.0.8037.92 z ChromeDriver
@@ -141,21 +145,29 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 | Chromium / ChromeDriver / Selenium | 2026-10-13, gothampi: hostowa usługa systemd działa na commit `f25ffd3`; timeout 90 s. Log `/ask` z 06:23 UTC: stage `answer`, host Gemini, edytor widoczny, 0 odpowiedzi, 0 popupów, auth false. Inspekcja UI: ukryty anchor ServiceLogin i widoczny przycisk „Sign in”; lokalny detektor rozszerzono o etykiety widocznych przycisków. |
 | Gemini Free / źródła / login | 2026-10-13: zwykłe krótkie/dwuzdaniowe odpowiedzi działają; research z profilu `Work` timeoutował, bo strona pokazywała „Sign in”. Nowa obsługa auth nie była jeszcze wdrożona na Pi; po pushu oczekiwany natychmiastowy `AuthenticationError`, bez retry. |
 | `/ask` → Gemini → lokalny LLM → Telegram | 2026-10-13, gothampi, `WEB_SEARCH_ENGINE=gemini`: 404 dla `gemini-2.5-flash`; 503/timeout dla `gemini-3.8-flash`; `gemini-3.5-flash-lite` odpowiedział w 13 s, ale bez daty (błędna data 2024). Ollama `bielik-1.5b` timeout 120 s. |
-| Gemini API — modele (Free Tier) | 2026-10-13, gothampi, bez Google Search: `3.5-flash-lite` 0,7 s, `3.1-flash-lite` 3,1 s, `3.5-flash` 3,5 s, `3.6-flash` 4,8 s, `flash-lite-latest` 6,3 s, `3-flash-preview` 20 s, `3.8-flash` 39 s; `3.7-flash` i `flash-latest` timeout 45 s; `2.5-*` 404. Z Google Search: 429 na wszystkich. Wybrano `3.6-flash,3.5-flash-lite,3.1-flash-lite` (`3.5-flash` jest wycofany i przekierowuje na `3.6-flash`). |
+| Gemini API — historyczne testy modeli konta | 2026-10-13, gothampi, bez Google Search: `3.5-flash-lite` 0,7 s, `3.1-flash-lite` 3,1 s, `3.5-flash` 3,5 s, `3.6-flash` 4,8 s, `flash-lite-latest` 6,3 s, `3-flash-preview` 20 s, `3.8-flash` 39 s; `3.7-flash` i `flash-latest` timeout 45 s; `2.5-*` 404. Z Google Search: 429 na wszystkich. To nie jest aktualna rekomendacja ani potwierdzenie dostępności; router wymaga ręcznego override modelu. |
 | Testy usług / regresja | 2026-10-13: pytest bez `test_database_backup.py` (wymaga `fcntl`, Linux) — zaliczone na Windows |
 | Limit Gemini — Pacific Time | 2026-10-15, Python 3.12 / SQLite: `python -m pytest -q` — 559 zaliczonych; testy północy PST/PDT, dni DST 23/25 h, kolejnych prób modeli i fail-closed. Bez wywołań live. |
+| Monitoring / Search tier | 2026-10-15, Python 3.12: `pytest -q tests/test_gemini_quota.py tests/test_llm_services.py tests/test_telegram_bot.py` — 146 passed; pełne `pytest -q` — 584 passed. Read-only reader i strict router sprawdzone wyłącznie na mockach; darmowy pozostały allowance UNKNOWN, bez live GCP/paid calls i bez testu na Pi. |
 
 ## Następne kroki
 
-1. Decyzja operatora: billing w AI Studio → `GEMINI_API_GOOGLE_SEARCH=true`
-   i aktualne wiadomości w `/ask`; bez billing bot zna tylko datę, nie newsy.
-2. Test live w Telegramie: `/ask jaki jest dzień?` po wdrożeniu.
-3. Zwracać źródła (`groundingMetadata`) w odpowiedzi — po włączeniu wyszukiwania.
-4. Wrócić do formatowania lokalnym LLM po doborze szybszego modelu/timeoutu.
+1. Operator, przez SSH na Pi, może skonfigurować ADC/project/read permissions i
+   sprawdzić `/quota`; brak danych/uprawnień nie oznacza zera ani pozostałego limitu.
+2. Przed dowolnym live Search operator sam weryfikuje aktualne ceny, pulę,
+   jednostkę, modele i możliwość naliczenia kosztów. Agent nie włącza billing.
+3. Router pozostaje strict/UNKNOWN i blokuje `/ask` z routerem włączonym, dopóki
+   wiarygodny pomiar wolnego allowance nie będzie dostępny.
+4. Bezpieczny rollback: wyłączyć router i Google Search, następnie zrestartować bota.
+5. Testy Pi/live nie zostały wykonane przez agenta; `/quota` i różnica między
+   lokalnymi próbami API a zewnętrznym usage wymagają weryfikacji operatora.
 
 ## Przekazanie następnej sesji
 
-### Start dla Copilota w GitHub WWW
+### Historyczny handoff (nieaktualny)
+
+Poniższe zadanie zostało wykonane. Stare założenia o modelach i wartościach
+Search allowance nie są potwierdzone i nie mogą być użyte jako konfiguracja.
 
 Zadanie: dodać wspierany adapter Gemini API dla `/ask`, aby usunąć zależność od
 logowania Google w Chromium. Zaczynaj od `services/llm/base.py`,
@@ -168,26 +180,22 @@ logowania Google w Chromium. Zaczynaj od `services/llm/base.py`,
 - Klucz nazwij `GEMINI_API_KEY`; dodaj tylko pusty wpis do `.env.example`.
   Nie wklejaj klucza do promptu, kodu, testów, logów ani repozytorium. Operator
   zapisuje go wyłącznie w `.env` na Pi z uprawnieniami `0600`.
-- Kandydat do bezpłatnego researchu: `gemini-2.5-flash` z narzędziem
-  `google_search`. Według oficjalnego cennika sprawdzonego 2026-10-13 darmowy
-  tier obejmuje tokeny oraz do 500 zapytań groundingowych dziennie (limit
-  współdzielony z Flash-Lite). Zweryfikuj ceny, region i dostępność ponownie
-  podczas implementacji; limity mogą się zmieniać.
+- Historyczny pomysł `gemini-2.5-flash` i dawna wartość 500 grounding requests/day
+  nie zostały potwierdzone dla aktualnej oferty ani konta; nie ustawiaj ich jako
+  modelu/limitu. Sprawdź aktualne oficjalne źródła przed decyzją operatora.
 - Nie podpinaj billing, nie włączaj Prepay/Postpay ani paid-tier projektu.
-  Jeśli Free Tier/grounding wymagałby billing dla tego konta, zatrzymaj zmianę
-  i zgłoś blokadę operatorowi.
+  Ten agent nie włącza Search ani billing.
 - Zwracaj cytowania/source URLs z odpowiedzi groundingowej, zachowaj kontrakt
   `WebSearchEngine` i fallback. Ollama ma nadal tylko formatować surowy wynik.
 - Dodaj testy `MockTransport`: sukces z cytowaniami, brak klucza, 401/403,
   429, timeout, niepoprawne/puste odpowiedzi. Bez testów live w CI.
-- Free Tier może używać promptów do ulepszania produktów Google; nie wysyłaj
-  danych portfela ani innych poufnych informacji. Po implementacji sprawdź
-  `/ask` na Pi i dokumentuj zużycie/limity bez zapisywania klucza.
+- Przed wysłaniem danych operator sprawdza aktualne warunki prywatności; nie
+  wysyłaj danych portfela ani innych poufnych informacji.
 
 Dokumentacja do sprawdzenia przy pracy:
 [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing),
 [Google Search grounding](https://ai.google.dev/gemini-api/docs/google-search),
 [billing tiers](https://ai.google.dev/gemini-api/docs/billing).
-Wszystkie trzy strony sprawdzono 2026-10-13; nie traktuj podanych limitów jako
-stałych. Nie deklaruj API ani live `/ask` jako działających przed wdrożeniem i
-testem na Pi.
+Linki są punktami startowymi do weryfikacji; stan stron i oferty mógł się zmienić.
+Nie deklaruj live `/ask` ani darmowego allowance jako działających bez testu
+operatora na Pi i jednoznacznych oficjalnych danych.

@@ -31,6 +31,7 @@ short `cause`.
 | `ValueError` | `InvalidInputError` / `input` | Empty or rejected question | ⚠️ Nieprawidłowe dane wejściowe. Za długie pytanie? Spróbuj krótszego. |
 | `RateLimitExceededError` | `ServiceError` / `quota` | Gemini API rate limit or quota exhausted; not retried automatically | ⏳ Przekroczono limit Gemini API. Spróbuj ponownie później. |
 | `DailyLimitExceededError` | `ServiceError` / `daily_limit` | Local `GEMINI_API_DAILY_LIMIT` reached; the question is not sent to Google, not retried | 🛑 Osiągnięto dzienny limit zapytań do Gemini — pytanie nie zostało wysłane. |
+| `SearchAllowanceUnavailable` | `ServiceError` / `quota` | Strict tier router cannot verify a fresh free Search allowance | 🛑 Darmowy limit wyszukiwania jest nieznany — pytanie nie zostało wysłane; sprawdź `/quota`. |
 | class name | `ServiceError` / `configuration`, `model` | Unknown engine, missing `GEMINI_API_KEY`, bad URL, model not pulled (`ollama pull …`) | ⚙️ Błąd konfiguracji usługi. Sprawdź silnik, model i adresy w .env. |
 | class name | `ServiceError` / `http`, `response` | Unexpected HTTP status, invalid/empty model output | ❗ Usługa zwróciła błąd lub nieprawidłową odpowiedź. |
 | class name | any other `Exception` | Bug or unforeseen failure | 🚨 Nieoczekiwany błąd. Sprawdź /status lub zapytaj admina. |
@@ -129,7 +130,8 @@ verbatim: keep logs private.
   `context.diagnostics` shows `stage` (`page_load`, `editor`, `answer`), visible
   `popups`, `editor_visible` and response count at the moment of timeout.
 - **Gemini API quota error** — wait for the quota window to reset; this error is
-  not retried and never switches to Selenium.
+  not retried and never switches to Selenium. A 429 does not prove that a free
+  Search allowance was exhausted; `/quota` reports available read-only telemetry.
   For Ollama, raise `OLLAMA_TIMEOUT` or use a smaller model.
 - **AuthenticationError** — log in to Gemini again in the dedicated profile; the
   cookies expired.

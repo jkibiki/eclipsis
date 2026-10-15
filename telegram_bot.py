@@ -19,6 +19,8 @@ from services.error_handling import (
 )
 from services.llm import LocalLLMService, WebSearchEngine, llm_factory, web_search_factory
 from services.llm.base import ServiceError
+from services.llm.cloud_monitoring import default_monitoring_reader
+from services.llm.usage_limit import DailyUsageLimiter, LIMIT_TIMEZONE
 from services.logging_config import get_logger, request_id, setup_logging
 
 load_dotenv()
@@ -27,7 +29,8 @@ logger = get_logger("bot")
 MAX_MESSAGE_LENGTH = 3900
 CONFIRMATION_TTL = 300
 COMMANDS = (
-    "/health, /status, /portfolio, /watchlist, /watch SYMBOL, /unwatch SYMBOL, /ask QUESTION"
+    "/health, /status, /quota, /portfolio, /watchlist, /watch SYMBOL, "
+    "/unwatch SYMBOL, /ask QUESTION"
 )
 FORMAT_PROMPT = (
     "Podsumuj materiał dla inwestora po polsku, krótko i czytelnie. "
@@ -347,6 +350,7 @@ def handle_message(
     llm: LocalLLMService | None = None,
     monitor: ErrorRateMonitor | None = None,
     retry: RetryPolicy | None = None,
+    quota_reader=None,
 ) -> None:
     user = message.get("from")
     chat = message.get("chat")
@@ -386,6 +390,8 @@ def handle_message(
             answer = backend.health()
         elif command == "/status":
             answer = monitor.status_text() if monitor else "Monitoring błędów niedostępny."
+        elif command == "/quota":
+            answer = _quota_status(quota_reader or default_monitoring_reader())
         elif command == "/portfolio":
             answer = _format_list(backend.portfolio(), portfolio=True, backend=backend)
         elif command == "/watchlist":
@@ -447,6 +453,89 @@ def _component(service: Any, default: str) -> str:
     return default if name.startswith("_") else name
 
 
+def _quota_status(reader) -> str:
+    """Report local attempt counts separately from remote Monitoring telemetry."""
+    lines = ["Gemini / Search quota — odczyt, bez zmian w GCP:"]
+    try:
+        limiter = DailyUsageLimiter.from_env("gemini", "GEMINI_API_DAILY_LIMIT")
+        count = limiter.current_count()
+        day = limiter.clock().astimezone(LIMIT_TIMEZONE).date().isoformat()
+        current = "niedostępny" if count is None else str(count)
+        limit = "bez limitu" if limiter.limit == 0 else str(limiter.limit)
+        lines.append(
+            f"Lokalne próby API: {current}/{limit}; dzień Pacific {day} "
+            "(America/Los_Angeles). Każda próba HTTP, także fallback, jest liczona."
+        )
+    except Exception as exc:
+        lines.append(f"Lokalny licznik: niedostępny ({type(exc).__name__}).")
+
+    router_enabled = os.getenv("GEMINI_SEARCH_ROUTER_ENABLED", "false").lower() in {
+        "1", "true", "yes",
+    }
+    search_enabled = os.getenv("GEMINI_API_GOOGLE_SEARCH", "false").lower() in {
+        "1", "true", "yes",
+    }
+    legacy_primary = next(
+        (item.strip() for item in os.getenv("GEMINI_API_MODELS", "").split(",")
+         if item.strip()),
+        "domyślny",
+    )
+    lines.append(
+        f"Router: {'włączony' if router_enabled else 'wyłączony'}; "
+        f"Google Search: {'włączony' if search_enabled else 'wyłączony'}; "
+        "wybrany tier/model: " + (
+            "brak — allowance nie jest zweryfikowane; skonfigurowane modele: "
+            f"monthly={os.getenv('GEMINI_SEARCH_MONTHLY_MODEL', '') or 'brak'}, "
+            f"daily={os.getenv('GEMINI_SEARCH_DAILY_MODEL', '') or 'brak'}"
+            if router_enabled
+            else f"legacy primary={legacy_primary} (lista GEMINI_API_MODELS)"
+        ) + "."
+    )
+    try:
+        report = reader.read()
+    except Exception as exc:
+        lines.append(
+            f"Cloud Monitoring: błąd odczytu ({type(exc).__name__}); "
+            "darmowy pozostały limit Search: UNKNOWN."
+        )
+        return "\n".join(lines)
+    lines.append(
+        f"Cloud Monitoring: {report.status}; projekt={report.project_id or 'nieustawiony'}; "
+        f"zakres={report.scope}; źródło={report.source}."
+    )
+    lines.append(
+        f"Okno dzienne: {report.daily_window[0].isoformat()} – "
+        f"{report.daily_window[1].isoformat()} (Pacific midnight/DST)."
+    )
+    lines.append(
+        f"Okno miesięczne telemetryczne: rolling 30d "
+        f"({report.monthly_window[0].isoformat()} – {report.monthly_window[1].isoformat()}); "
+        "nie jest potwierdzeniem okresu rozliczeniowego."
+    )
+    age = report.latest_sample_age_seconds
+    lines.append(
+        "Najnowsza próbka: "
+        + (f"{int(age)} s temu" if age is not None else "brak")
+        + f"; status={report.status}."
+    )
+    lines.append(
+        "Pozostały darmowy allowance Google Search: UNKNOWN — metryki quota usage/limit "
+        "nie dowodzą limitu darmowych wyszukiwań ani jego okna."
+    )
+    for item in report.observations[:6]:
+        value = "UNKNOWN" if item.value is None else str(item.value)
+        labels = item.dimensions.get("metric_labels") or {}
+        lines.append(
+            f"{item.metric_type} [{item.metric_kind}, {item.unit or 'unit unspecified'}]="
+            f"{value}; etykiety={labels}; "
+            f"obserwacja={item.observed_at.isoformat() if item.observed_at else 'brak'}"
+            + (f"; {item.reason}" if item.reason else "")
+        )
+    if report.reason:
+        lines.append(f"Szczegóły: {report.reason}.")
+    return "\n".join(lines)
+
+
 def _report_error(
     exc: BaseException, component: str, question: str, user_id: int | None,
     notify: Callable[[str], None], alert: Callable[[str], None] | None,
@@ -490,6 +579,8 @@ def _ask_question(
         })
         policy = retry or RetryPolicy.from_env()
         search = web_search or web_search_factory()
+        if getattr(search, "strict_search_router", False):
+            policy = RetryPolicy(max_attempts=1, backoff_seconds=policy.backoff_seconds)
         component = _component(search, f"WebSearchEngine({os.getenv('WEB_SEARCH_ENGINE', 'gemini')})")
 
         def on_retry(exc: BaseException, attempt: int, delay: float) -> None:

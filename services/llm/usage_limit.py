@@ -5,6 +5,7 @@ import threading
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
@@ -82,6 +83,22 @@ class DailyUsageLimiter:
                       "odnowi się o północy czasu pacyficznego (America/Los_Angeles)",
             )
         return count
+
+    def current_count(self) -> int | None:
+        """Return this service's count for the current Pacific day, if readable."""
+        if self.limit == 0:
+            return 0
+        day = self.clock().astimezone(LIMIT_TIMEZONE).date()
+        try:
+            factory = self.session_factory or _default_session_factory()
+            with factory() as session:
+                return session.execute(
+                    select(ApiUsage.count).where(
+                        ApiUsage.service == self.service, ApiUsage.day == day,
+                    )
+                ).scalar_one_or_none() or 0
+        except SQLAlchemyError:
+            return None
 
     def _increment(self, day) -> int | None:
         factory = self.session_factory or _default_session_factory()

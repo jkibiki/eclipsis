@@ -1,0 +1,12 @@
+{
+  "metricDescriptors": [
+    {
+      "type": "generativelanguage.googleapis.com/quota/generate_content_search_request_usage/usage",
+      "metricKind": "DELTA",
+      "valueType": "INT64",
+      "unit": "1",
+      "description": "Redacted schema fixture; not evidence of a free allowance.",
+      "labels": [{"key": "fixture_dimension"}]
+    }
+  ]
+}

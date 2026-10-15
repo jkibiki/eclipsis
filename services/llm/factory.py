@@ -31,7 +31,17 @@ class _ConfiguredSearch(WebSearchEngine):
     def __init__(self, primary, fallback):
         self.primary, self.fallback = primary, fallback
 
+    @property
+    def strict_search_router(self):
+        return (
+            self.primary == "gemini"
+            and os.getenv("GEMINI_SEARCH_ROUTER_ENABLED", "false").strip().lower()
+            in {"1", "true", "yes"}
+        )
+
     def ask(self, question: str) -> str:
+        if self.strict_search_router:
+            return _create(WEB_SEARCH_ENGINES, self.primary).ask(question)
         try:
             return _create(WEB_SEARCH_ENGINES, self.primary).ask(question)
         except ServiceError as exc:

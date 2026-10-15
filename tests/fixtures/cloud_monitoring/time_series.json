@@ -1,0 +1,30 @@
+{
+  "timeSeries": [
+    {
+      "metric": {
+        "type": "generativelanguage.googleapis.com/quota/generate_content_search_request_usage/usage",
+        "labels": {"fixture_dimension": "REDACTED"}
+      },
+      "resource": {
+        "type": "global",
+        "labels": {"project_id": "REDACTED"}
+      },
+      "points": [
+        {
+          "interval": {
+            "startTime": "2026-10-15T19:00:00Z",
+            "endTime": "2026-10-15T19:01:00Z"
+          },
+          "value": {"int64Value": "2"}
+        },
+        {
+          "interval": {
+            "startTime": "2026-10-15T19:01:00Z",
+            "endTime": "2026-10-15T19:02:00Z"
+          },
+          "value": {"int64Value": "3"}
+        }
+      ]
+    }
+  ]
+}
