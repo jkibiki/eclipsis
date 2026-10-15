@@ -207,6 +207,36 @@ values are useful evidence, not a reason to bypass that threshold. The
 generic runtime Search series are discovery evidence only, not additional
 allowance inputs in the application reader.
 
+#### Controlled Search measurement, 2026-10-15
+
+At the operator's request, the Telegram service was temporarily stopped and
+allowed to settle for 65 seconds. One `gemini-3.6-flash:generateContent`
+request was sent through the existing adapter and persistent limiter, with
+Google Search enabled, one configured model, no retry, and no fallback.
+The prompt asked for separate current research on Nikkei, the Bank of Japan,
+and US CPI. Monitoring baseline and subsequent raw time series were collected
+using authenticated curl; individual Search descriptors were also confirmed
+with `metricDescriptors.get`.
+
+| Measurement | Result |
+|---|---|
+| Generation start / completion (UTC) | 21:44:51.982 / 21:45:07.779 |
+| Gemini HTTP / outbound attempts | 200 / 1 |
+| Response `groundingMetadata.webSearchQueries` | 3 distinct nonempty queries (BoJ, Nikkei, CPI) |
+| Persistent local counter | 3/100 before, 4/100 after |
+| Tokens reported by Gemini | input 502, output 630, thinking 2181, total 3313 |
+| New Search DELTA sample | value 1; interval 21:44:22.001–21:45:22 UTC; model `gemini-3`, limit `SearchRequestUsage` |
+| New generation DELTA sample | value 1; interval 21:44:49.001–21:45:49 UTC; model `gemini-3.6-flash` |
+| First post-request read | 21:46:38.903 UTC; Search and generation increments visible |
+| Confirmation | 21:48:50.368 UTC, 222.7 seconds after completion: same one Search increment, local count still 4 |
+
+The bot was restored in `finally` and verified active. No additional generation
+was sent during confirmation. This controlled result demonstrates that the
+observed Search quota increment is not equal to the number of distinct query
+strings in this response (1 versus 3). It does not independently establish
+billed query units, the invoice, or remaining free allowance, and does not
+justify subtracting this metric from a monthly query allowance.
+
 Operator references: [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing),
 [Google Search grounding](https://ai.google.dev/gemini-api/docs/google-search),
 [Gemini rate limits](https://ai.google.dev/gemini-api/docs/rate-limits),
