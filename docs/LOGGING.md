@@ -103,6 +103,27 @@ not changed.
 
 ## Reading logs
 
+### Gemini / Telegram component logs
+
+The bot writes structured events to `logs/web_search.log` separately from
+the API logs. Every received Gemini HTTP response records `context.http_status`,
+including errors (403/429/404). Successful responses also include:
+
+- `google_search_enabled`: whether the request enabled the Search tool; this
+  alone does not prove that the model used it.
+- `usage`: token counts reported by Gemini, named `input`, `output`, `total`,
+  `thinking`, and `cached`. These names intentionally avoid the secret
+  redactor's `token` pattern. Missing/invalid counts are omitted, not estimated
+  or reported as zero. `total` may include thinking as well as input/output.
+- `grounding`: counts of returned `queries`, `chunks`, and `supports`, when
+  present. Raw search queries and grounding documents are not added to logs.
+
+Token usage is per response, not an account-wide balance or billing estimate.
+`daily_count` is the separate persistent local HTTP-attempt counter, including
+failed requests and model fallback attempts. `/quota` reports this local cap
+and read-only Cloud Monitoring availability; unknown provider limits must not
+be interpreted as remaining free Search allowance.
+
 ### API
 
 | Endpoint | Description |

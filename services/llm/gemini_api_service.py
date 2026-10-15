@@ -173,6 +173,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
                 context["daily_count"] = f"{daily_count}/{self.limiter.limit}"
             logger.info("Search request", extra={"action": "request", "context": context})
             response = self._request(question, model)
+            context["http_status"] = response.status_code
             if response.status_code >= 400:
                 self._raise_api_error(response, model)
             try:
@@ -205,9 +206,38 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         except ServiceError as exc:
             self._log_error(exc, context, started)
             raise
+        usage = payload.get("usageMetadata")
+        grounding = candidates[0].get("groundingMetadata")
         logger.info("Search response", extra={
             "action": "response", "latency_ms": (time.monotonic() - started) * 1000,
-            "context": {**context, "response": answer},
+            "context": {
+                **context, "response": answer,
+                "google_search_enabled": self.google_search,
+                "usage": {
+                    name: usage[field]
+                    for name, field in (
+                        ("input", "promptTokenCount"),
+                        ("output", "candidatesTokenCount"),
+                        ("total", "totalTokenCount"),
+                        ("thinking", "thoughtsTokenCount"),
+                        ("cached", "cachedContentTokenCount"),
+                    )
+                    if isinstance(usage, dict)
+                    and isinstance(usage.get(field), int)
+                    and not isinstance(usage[field], bool)
+                    and usage[field] >= 0
+                },
+                "grounding": {
+                    name: len(grounding[field])
+                    for name, field in (
+                        ("queries", "webSearchQueries"),
+                        ("chunks", "groundingChunks"),
+                        ("supports", "groundingSupports"),
+                    )
+                    if isinstance(grounding, dict)
+                    and isinstance(grounding.get(field), list)
+                },
+            },
         })
         return answer
 

@@ -1,7 +1,7 @@
 # MVP Status
 
 Ostatnia aktualizacja: 2026-10-15.
-**Następne zadanie: zdecydować o billing dla Google Search grounding (aktualne wiadomości w `/ask`).**
+**Następne zadanie: skonfigurować read-only monitoring limitów konta i zweryfikować billing Google Search.**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
@@ -14,6 +14,12 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
   nieużywanym silnikiem `gemini_browser`.
 - Formatowanie lokalnym LLM (Ollama/Bielik) jest **tymczasowo wyłączone**
   (`LOCAL_LLM_ENGINE=none`); bot wysyła surową odpowiedź Gemini.
+- 2026-10-15: na polecenie operatora włączono Search na Pi przez prywatny
+  drop-in użytkownika systemd `eclipsis-telegram.service.d/90-google-search.conf`
+  (`Environment=GEMINI_API_GOOGLE_SEARCH=true`). Override dotyczy usługi:
+  wpis `.env` nadal ma `false`, więc samodzielne uruchomienie CLI może się różnić.
+  Nie włączano billing ani nie zmieniano uprawnień GCP. Router pozostał wyłączony,
+  lokalny limit wynosi 100 prób HTTP/dzień Pacific.
 - Pierwszy interfejs: `/ask <pytanie>` w istniejącym bocie Telegram.
 - Przykład: „Dlaczego kurs PKO BP spadał ostatni tydzień, co mówią rynki?”.
 - Nie implementujemy teraz schedulera, pamięci rozmów ani zapisu raportów.
@@ -149,18 +155,25 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 | Testy usług / regresja | 2026-10-13: pytest bez `test_database_backup.py` (wymaga `fcntl`, Linux) — zaliczone na Windows |
 | Limit Gemini — Pacific Time | 2026-10-15, Python 3.12 / SQLite: `python -m pytest -q` — 559 zaliczonych; testy północy PST/PDT, dni DST 23/25 h, kolejnych prób modeli i fail-closed. Bez wywołań live. |
 | Monitoring / Search tier | 2026-10-15, Python 3.12: `pytest -q tests/test_gemini_quota.py tests/test_llm_services.py tests/test_telegram_bot.py` — 146 passed; pełne `pytest -q` — 584 passed. Read-only reader i strict router sprawdzone wyłącznie na mockach; darmowy pozostały allowance UNKNOWN, bez live GCP/paid calls i bez testu na Pi. |
+| Live Search / Nikkei 225 | 2026-10-15, gothampi, 22:31:38–22:32:01 CEST: za zgodą operatora symulowane wejście do rzeczywistego `handle_message`, rzeczywiste Gemini API i wysyłka Telegram (2 części); nie testowano odbioru komendy przez polling. Pytanie: dlaczego Nikkei 225 spada w ostatnim tygodniu, weryfikacja ostatnich 7 dni i źródeł. `gemini-3.6-flash`: HTTP 200, ok. 22,65 s, bez 4xx/429/403, bez fallbacku. Metadane: 4 queries, 20 grounding chunks, 33 supports; input 277, output 1851, thinking 1981, total 4109 tokenów. Licznik PostgreSQL: 0/100 → 1/100. Pełna odpowiedź wysłana operatorowi w Telegramie; twierdzeń rynkowych nie weryfikowano niezależnie. Cloud Monitoring `unconfigured`, rzeczywiste limity konta i darmowy Search allowance UNKNOWN. |
+| Telemetria odpowiedzi / lokalne zabezpieczenia | 2026-10-15, Windows / Python 3.12.10: `python -m pytest -q tests/test_llm_services.py tests/test_gemini_quota.py` — 85 passed. Mocki sprawdzają status HTTP, zachowanie liczników tokenów po redakcji, brak/niepoprawne metadane, limit przed HTTP, błędy bazy fail-closed, liczenie fallbacków i strict router. Nie wyczerpywano produkcyjnego limitu 100 ani limitów Google. |
 
 ## Następne kroki
 
 1. Operator, przez SSH na Pi, może skonfigurować ADC/project/read permissions i
    sprawdzić `/quota`; brak danych/uprawnień nie oznacza zera ani pozostałego limitu.
-2. Przed dowolnym live Search operator sam weryfikuje aktualne ceny, pulę,
+2. Przed dalszym live Search operator sam weryfikuje aktualne ceny, pulę,
    jednostkę, modele i możliwość naliczenia kosztów. Agent nie włącza billing.
 3. Router pozostaje strict/UNKNOWN i blokuje `/ask` z routerem włączonym, dopóki
    wiarygodny pomiar wolnego allowance nie będzie dostępny.
-4. Bezpieczny rollback: wyłączyć router i Google Search, następnie zrestartować bota.
-5. Testy Pi/live nie zostały wykonane przez agenta; `/quota` i różnica między
-   lokalnymi próbami API a zewnętrznym usage wymagają weryfikacji operatora.
+4. Bezpieczny rollback: wyłączyć router i Google Search; na Pi usunąć override
+   `90-google-search.conf`, wykonać `systemctl --user daemon-reload` oraz
+   `systemctl --user restart eclipsis-telegram`. Samo `.env=false` nie nadpisuje
+   zmiennej ustawionej przez systemd.
+5. Live Search przez handler potwierdzono powyżej. Pełny test odebrania komendy
+   Telegram przez polling i rzeczywiste limity dostawcy nadal wymagają weryfikacji.
+   Tymczasowy probe nie jest częścią kodu aplikacji; trwałe metadane odpowiedzi
+   są zapisywane w `logs/web_search.log` (opis w [LOGGING.md](LOGGING.md)).
 
 ## Przekazanie następnej sesji
 

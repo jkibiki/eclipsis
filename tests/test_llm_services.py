@@ -147,6 +147,58 @@ def test_gemini_api_sends_key_and_returns_generated_text(monkeypatch, caplog):
     assert json.loads(requests[-1].content)["tools"] == [{"google_search": {}}]
 
 
+@pytest.mark.parametrize(("metadata", "expected_usage", "expected_grounding"), [
+    ({}, {}, {}),
+    ({"usageMetadata": None, "groundingMetadata": None}, {}, {}),
+    ({
+        "usageMetadata": {
+            "promptTokenCount": 277, "candidatesTokenCount": 1851,
+            "totalTokenCount": 4109, "thoughtsTokenCount": 1981,
+            "cachedContentTokenCount": 0, "private": "not-logged",
+        },
+        "groundingMetadata": {
+            "webSearchQueries": ["private query"],
+            "groundingChunks": [{}, {}], "groundingSupports": [{}],
+        },
+    }, {"input": 277, "output": 1851, "total": 4109, "thinking": 1981, "cached": 0},
+     {"queries": 1, "chunks": 2, "supports": 1}),
+    ({
+        "usageMetadata": {
+            "promptTokenCount": True, "candidatesTokenCount": "12",
+            "totalTokenCount": -1,
+        },
+        "groundingMetadata": {"webSearchQueries": "not a list"},
+    }, {}, {}),
+])
+def test_gemini_logs_usage_and_grounding_without_sensitive_metadata(
+    monkeypatch, caplog, metadata, expected_usage, expected_grounding,
+):
+    from services.logging_config import ComponentFormatter
+
+    monkeypatch.setenv("GEMINI_API_GOOGLE_SEARCH", "true")
+    payload = {
+        "candidates": [{
+            "content": {"parts": [{"text": "Answer"}]},
+            "groundingMetadata": metadata.get("groundingMetadata"),
+        }],
+        "usageMetadata": metadata.get("usageMetadata"),
+    }
+    with caplog.at_level(logging.INFO), httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload)),
+    ) as client:
+        assert GeminiAPIWebSearchEngine(
+            api_key="test-api-key", models=["test-model"], client=client,
+        ).ask("Question") == "Answer"
+    record = next(record for record in caplog.records if record.msg == "Search response")
+    context = json.loads(ComponentFormatter().format(record))["context"]
+    assert context["http_status"] == 200
+    assert context["google_search_enabled"] is True
+    assert context["usage"] == expected_usage
+    assert context["grounding"] == expected_grounding
+    assert "private query" not in ComponentFormatter().format(record)
+    assert "not-logged" not in ComponentFormatter().format(record)
+
+
 @pytest.mark.parametrize(("response", "error_type", "kind"), [
     (httpx.Response(401, json={"error": {"message": "invalid key"}}),
      AuthenticationError, "auth"),
@@ -157,12 +209,14 @@ def test_gemini_api_sends_key_and_returns_generated_text(monkeypatch, caplog):
     (httpx.Response(503), ServiceError, "overloaded"),
     (httpx.Response(200, json={"candidates": []}), ServiceError, "response"),
 ])
-def test_gemini_api_errors_are_categorized(monkeypatch, response, error_type, kind):
+def test_gemini_api_errors_are_categorized(monkeypatch, caplog, response, error_type, kind):
     monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
     with httpx.Client(transport=httpx.MockTransport(lambda request: response)) as client:
         with pytest.raises(error_type) as caught:
             GeminiAPIWebSearchEngine(client=client).ask("Question")
     assert caught.value.kind == kind
+    errors = [record for record in caplog.records if getattr(record, "action", "") == "error"]
+    assert errors[-1].context["http_status"] == response.status_code
     if kind == "quota":
         assert caught.value.cause
 
