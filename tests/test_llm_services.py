@@ -234,6 +234,15 @@ def test_daily_limiter_counts_per_day_and_rejects_over_limit(session_factory):
     assert _limiter(session_factory, 3).reserve("X") == 3
 
 
+def test_daily_limiter_reports_current_pacific_day_count(session_factory):
+    limiter = _limiter(session_factory, 3)
+    assert limiter.current_count() == 0
+    assert limiter.reserve("X") == 1
+    assert limiter.reserve("X") == 2
+    assert limiter.current_count() == 2
+    assert _limiter(session_factory, 3, day="2026-10-14").current_count() == 0
+
+
 @pytest.mark.parametrize("before,after,days", [
     ("2026-01-15T07:59:59+00:00", "2026-01-15T08:00:00+00:00",
      ("2026-01-14", "2026-01-15")),

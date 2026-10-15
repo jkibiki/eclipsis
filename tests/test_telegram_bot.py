@@ -7,10 +7,12 @@ import pytest
 
 from models import PriceHistory
 from services.llm import GeminiAPIWebSearchEngine, OllamaLLMService
-from services.llm.base import ServiceError
+from services.error_handling import RetryPolicy
+from services.llm.base import ServiceError, ServiceTimeoutError
 from telegram_bot import (
     BackendClient, BackendError, Confirmations, Settings, TelegramApiError, TelegramClient,
-    _format_list, _format_price, handle_callback, handle_message, main, run_polling,
+    _ask_question, _format_list, _format_price, handle_callback, handle_message, main,
+    run_polling,
 )
 
 
@@ -158,6 +160,30 @@ def test_ask_handles_search_failure_and_local_fallback(search_fails, monkeypatch
         assert telegram.messages[1:] == [(100, "Raw answer")]
 
 
+def test_strict_router_disables_transient_ask_retries(monkeypatch):
+    monkeypatch.setenv("GEMINI_SEARCH_ROUTER_ENABLED", "true")
+
+    class RoutedSearch:
+        strict_search_router = True
+
+        def __init__(self):
+            self.calls = 0
+
+        def ask(self, question):
+            self.calls += 1
+            raise ServiceTimeoutError("uncertain send result")
+
+    search = RoutedSearch()
+    notifications = []
+    result = _ask_question(
+        "Question", search, None, notifications.append,
+        retry=RetryPolicy(max_attempts=3, backoff_seconds=0),
+    )
+    assert result is None
+    assert search.calls == 1
+    assert notifications
+
+
 def test_ask_splits_long_response_without_losing_content():
     class Search:
         def ask(self, question):
@@ -189,6 +215,97 @@ def test_commands_cover_start_health_portfolio_and_watchlist():
     )
     assert telegram.messages[3][1] == "Watchlista (1):\nVWCE\n  cena: brak danych"
     assert backend.calls == ["health", "portfolio", "watchlist"]
+
+
+def test_quota_command_is_private_best_effort_and_keeps_local_count_separate(monkeypatch):
+    import telegram_bot
+
+    class LocalLimiter:
+        limit = 100
+
+        @staticmethod
+        def clock():
+            return datetime(2026, 10, 15, 12, tzinfo=timezone.utc)
+
+        @staticmethod
+        def current_count():
+            return 3
+
+    class FailingReader:
+        def read(self):
+            raise TimeoutError("monitoring unavailable")
+
+    monkeypatch.setattr(
+        telegram_bot, "DailyUsageLimiter",
+        type("LimiterFactory", (), {"from_env": staticmethod(lambda *args: LocalLimiter())}),
+    )
+    telegram, backend = FakeTelegram(), FakeBackend()
+    handle_message(
+        telegram_message("/quota"), 42, backend, telegram,
+        quota_reader=FailingReader(),
+    )
+    assert "Lokalne próby API: 3/100" in telegram.messages[0][1]
+    assert "UNKNOWN" in telegram.messages[0][1]
+    assert "błąd odczytu" in telegram.messages[0][1]
+    assert backend.calls == []
+
+    handle_message(
+        telegram_message("/quota", chat_type="group"), 42, backend, telegram,
+        quota_reader=FailingReader(),
+    )
+    assert telegram.messages[-1][1] == "Dla bezpieczeństwa użyj bota w prywatnej rozmowie."
+
+
+def test_quota_does_not_reconcile_different_remote_and_local_units(monkeypatch):
+    import telegram_bot
+
+    class LocalLimiter:
+        limit = 100
+
+        @staticmethod
+        def clock():
+            return datetime(2026, 10, 15, 12, tzinfo=timezone.utc)
+
+        @staticmethod
+        def current_count():
+            return 3
+
+    observed = datetime(2026, 10, 15, 19, 1, tzinfo=timezone.utc)
+    observation = type("Observation", (), {
+        "metric_type": "generativelanguage.googleapis.com/quota/search/usage",
+        "metric_kind": "DELTA",
+        "unit": "1",
+        "value": 900,
+        "dimensions": {"metric_labels": {"pool": "REDACTED"}},
+        "observed_at": observed,
+        "reason": None,
+    })()
+    report = type("Report", (), {
+        "status": "ok",
+        "project_id": "fixture-project",
+        "scope": "GCP project",
+        "source": "Google Cloud Monitoring",
+        "daily_window": (observed.replace(hour=7), observed),
+        "monthly_window": (observed - timedelta(days=30), observed),
+        "latest_sample_age_seconds": 60,
+        "observations": (observation,),
+        "reason": None,
+    })()
+    reader = type("Reader", (), {"read": lambda self: report})()
+    monkeypatch.setattr(
+        telegram_bot, "DailyUsageLimiter",
+        type("LimiterFactory", (), {"from_env": staticmethod(lambda *args: LocalLimiter())}),
+    )
+
+    telegram = FakeTelegram()
+    handle_message(
+        telegram_message("/quota"), 42, FakeBackend(), telegram, quota_reader=reader,
+    )
+    text = telegram.messages[0][1]
+    assert "Lokalne próby API: 3/100" in text
+    assert "usage [DELTA, 1]=900" in text
+    assert "Pozostały darmowy allowance Google Search: UNKNOWN" in text
+    assert "903" not in text
 
 
 def test_empty_data_is_explicit_and_private_chat_is_required():

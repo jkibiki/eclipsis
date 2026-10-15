@@ -29,9 +29,14 @@ imports from environment values.
 |---|---|
 | `WEB_SEARCH_ENGINE` | `gemini` (API, default), `gemini_browser` (legacy Selenium), or `copilot` |
 | `GEMINI_API_KEY` | Required Gemini API key, read from the environment |
-| `GEMINI_API_MODELS`, `GEMINI_API_TIMEOUT` | Comma-separated ordered model list; the first is primary, the rest are tried on timeout, 5xx, 404 or 429 (`gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite`); timeout per model (30 seconds) |
-| `GEMINI_API_GOOGLE_SEARCH` | Google Search grounding (`false` by default; free tier returns 429, requires billing); the prompt always includes today's date |
+| `GEMINI_API_MODELS`, `GEMINI_API_TIMEOUT` | Legacy comma-separated ordered model list; the first is primary, the rest are tried on timeout, 5xx, 404 or 429 (`gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite`, historical account-tested IDs); router mode uses only explicit tier overrides; timeout per model (30 seconds) |
+| `GEMINI_API_GOOGLE_SEARCH` | Google Search grounding (`false` by default); explicitly enabling Search may incur charges, and token generation may also be billable |
 | `GEMINI_API_DAILY_LIMIT` | Max Gemini HTTP requests per Pacific day, resetting at midnight `America/Los_Angeles` (PST/PDT, DST-aware), matching [Google RPD limits](https://ai.google.dev/gemini-api/docs/rate-limits). Default `100`, `0` = no limit. Every model attempt and retry counts. Counted atomically in the `api_usage` table (needs `DATABASE_URL` reachable from the bot); if the database is unavailable, requests are rejected |
+| `GEMINI_SEARCH_ROUTER_ENABLED` | Strict search-allowance router (`false` by default). Requires explicit Search opt-in; current Monitoring quota metrics do not prove remaining free Search allowance, so routed `/ask` requests are blocked as UNKNOWN |
+| `GEMINI_MONITORING_PROJECT_ID` | Optional GCP project for read-only `/quota` telemetry; ADC is used, never the Gemini API key |
+| `GEMINI_MONITORING_CACHE_SECONDS`, `GEMINI_MONITORING_MAX_AGE_SECONDS` | Bounded Monitoring cache (60 s) and freshness threshold (900 s) |
+| `GEMINI_SEARCH_MONTHLY_MODEL`, `GEMINI_SEARCH_DAILY_MODEL` | Operator-selected, one-per-pool model IDs; blank until availability is verified on the operator's account |
+| `GEMINI_SEARCH_MONTHLY_MARGIN`, `GEMINI_SEARCH_DAILY_MARGIN` | Margins in a verified allowance's own units (100 / 25); not a hard zero-overage guarantee |
 | `WEB_SEARCH_FALLBACK` | Optional alternative; browser providers are never used as fallbacks |
 | `GEMINI_HEADLESS`, `GEMINI_TIMEOUT`, `GEMINI_PROFILE_DIR` | Legacy Gemini browser settings; not used by the API |
 | `COPILOT_HEADLESS`, `COPILOT_TIMEOUT`, `COPILOT_PROFILE_DIR` | Consumer Copilot browser settings |
@@ -55,6 +60,110 @@ question to another provider. No adapter blindly retries an already submitted
 question. Local
 failures try the configured local fallback, then return the original web answer,
 with warnings in `llm.log`. Unsupported names follow the same fallback rules.
+
+### Read-only Cloud Monitoring and search allowance routing
+
+`/quota` reports the persistent local HTTP-attempt counter separately from raw
+project-level Cloud Monitoring observations. The reader discovers metric
+descriptors, preserves resource/metric labels, paginates descriptors and time
+series, and respects DELTA, GAUGE, and CUMULATIVE sample semantics without
+summing gauges or overlapping label dimensions. Partial DELTA coverage is marked
+as partial, and a CUMULATIVE sample without a window-start baseline is UNKNOWN. It is telemetry only: a quota
+`limit` is not treated as the free Google Search allowance. Current official
+evidence available to this implementation does not establish that the candidate
+Gemini quota metrics expose the free Search allowance or its reset/billing
+window. Therefore `/quota` reports free remaining as **UNKNOWN**, and enabling
+the router makes `/ask` fail closed before sending a request. It does not
+activate billing or Google Search.
+
+If Google documents and exposes semantically matching allowance data, the router
+policy selects one explicitly configured monthly-pool model first, then one
+daily-pool model only after a verified monthly pool is exhausted. Unknown,
+stale, ambiguous, or unavailable required data blocks instead of falling back
+to the legacy model list. Strict mode makes one provider/model attempt and
+disables generic transient retry/provider fallback to avoid duplicate charges
+or silently changing providers. A 429 is never evidence that free allowance was
+exhausted. These allowances are project-level and can be consumed by other
+clients. Monitoring delay, concurrent use, and variable search activity per
+generation mean margins cannot guarantee zero paid usage.
+The local counter and remote metric values are deliberately not reconciled:
+local values count outbound generation HTTP attempts, while Monitoring metric
+units and dimensions have not been proven equivalent to Search allowance units.
+Request metadata from individual responses is also not treated as account-level
+billing truth.
+
+The Monitoring reader uses ADC with the read-only
+`https://www.googleapis.com/auth/monitoring.read` scope. On the Pi, configure
+ADC for the intended project, enable Cloud Monitoring only if authorized, and
+grant only `monitoring.metricDescriptors.list` and
+`monitoring.timeSeries.list` (for example via an appropriately scoped Monitoring
+Viewer role). No quota, billing, or IAM settings are modified. Never put ADC
+keys/tokens in `.env`, source control, or logs.
+
+The read-only REST calls are:
+
+```text
+GET https://monitoring.googleapis.com/v3/projects/{project_id}/metricDescriptors
+    ?filter=metric.type%20%3D%20starts_with(...)
+GET https://monitoring.googleapis.com/v3/projects/{project_id}/timeSeries
+    ?filter=metric.type%20%3D%20%22{metric_type}%22
+    &interval.startTime={RFC3339}&interval.endTime={RFC3339}
+GET https://serviceusage.googleapis.com/v1beta1/projects/{project_number}/services/generativelanguage.googleapis.com/consumerQuotaMetrics
+```
+
+This implementation calls the first two Cloud Monitoring methods and follows
+their `nextPageToken` values. It does not call Service Usage: that API describes
+consumer quota metrics/limits, not proof of remaining free Search billing
+allowance. The metric names `quota/generate_requests_per_model/{usage,limit}`
+and `quota/generate_content_search_request_usage/{usage,limit}` are treated only
+as discovery candidates; their presence, labels, and meaning must come from
+runtime descriptors and are not assumed. The redacted illustrative API-shape
+fixtures are in `tests/fixtures/cloud_monitoring/`; they are not captured
+production metrics.
+
+Operator references: [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing),
+[Google Search grounding](https://ai.google.dev/gemini-api/docs/google-search),
+[Gemini rate limits](https://ai.google.dev/gemini-api/docs/rate-limits),
+[Cloud Monitoring Gemini metric catalog](https://docs.cloud.google.com/monitoring/api/metrics_gcp_d_h),
+[metricDescriptors.list](https://docs.cloud.google.com/monitoring/api/ref_v3/rest/v3/projects.metricDescriptors/list),
+[timeSeries.list](https://docs.cloud.google.com/monitoring/api/ref_v3/rest/v3/projects.timeSeries/list).
+Re-check current pricing, units, pool scope, eligible models, and reset boundaries
+before any paid/live test; Search allowance is not a token-generation cost cap.
+
+#### Raspberry Pi over SSH: operator verification
+
+These steps are a handoff checklist, not evidence that cloud or live access
+works. Do not enable billing or Search as part of setup.
+
+1. On the Pi, update the application and install repository requirements.
+   Keep `.env` private (`chmod 600 .env`); set `GEMINI_MONITORING_PROJECT_ID`
+   only to the intended project. Do not copy a service-account key into the repo.
+2. Configure ADC through the operator's approved identity path (for example,
+   `gcloud auth application-default login` in an appropriate interactive
+   session, or securely provision workload identity). Confirm the ADC path and
+   project locally without printing a token:
+   `gcloud auth application-default print-access-token >/dev/null` and
+   `gcloud config get-value project`.
+3. Enable the Cloud Monitoring API and grant the two read permissions only if
+   authorized. The API calls are `projects.metricDescriptors.list` and
+   `projects.timeSeries.list`; they only read descriptors and time series.
+   `/quota` must say `permission`, `unsupported`, `no_data`, or `stale`
+   explicitly when applicable; none means zero remaining.
+4. Restart the host Telegram service and send `/quota` in the authorized private
+   chat. Compare its local Pacific-day request count/limit to database state and
+   remote metric dimensions/timestamps to Cloud Monitoring. It must still say
+   free Search allowance `UNKNOWN` unless a documented metric proves otherwise.
+5. **Only after the operator independently accepts possible charges and privacy
+   implications**, decide whether to enable Search. Use one authorized `/ask`
+   with a low-risk question, then compare the local HTTP-attempt count and
+   Monitoring samples. A response may trigger a variable number of Search
+   operations; no upper bound is claimed. Do not do live tests in CI or agent
+   runs.
+6. If access is denied, repair ADC/permissions through the operator's normal
+   process; do not broaden access automatically. To roll back, set
+   `GEMINI_SEARCH_ROUTER_ENABLED=false` and
+   `GEMINI_API_GOOGLE_SEARCH=false`, then restart the bot. Legacy behavior is
+   restored with the router disabled; `/quota` remains best-effort.
 
 ## Raspberry Pi GUI launch and live verification
 

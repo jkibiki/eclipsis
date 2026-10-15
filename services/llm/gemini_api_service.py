@@ -14,6 +14,8 @@ from .base import (
     ServiceTimeoutError, WebSearchEngine,
 )
 from .usage_limit import DailyUsageLimiter
+from .cloud_monitoring import default_monitoring_reader
+from .search_allowance import GeminiSearchTierRouter, SearchAllowanceUnavailable
 
 
 logger = get_logger("web_search")
@@ -58,11 +60,22 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
                              os.getenv("GEMINI_API_TIMEOUT", "30"))
         if not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("GEMINI_API_TIMEOUT must be positive")
-        # Free tier rejects Google Search grounding (HTTP 429) for all current models.
+        # Search is opt-in; the strict router never infers a free allowance from 429.
         self.google_search = os.getenv(
             "GEMINI_API_GOOGLE_SEARCH", "false").strip().lower() in {"1", "true", "yes"}
+        self.search_router_enabled = os.getenv(
+            "GEMINI_SEARCH_ROUTER_ENABLED", "false"
+        ).strip().lower() in {"1", "true", "yes"}
+        self.search_router = (
+            GeminiSearchTierRouter.from_env(default_monitoring_reader())
+            if self.search_router_enabled else None
+        )
         self.client = client
         self.limiter = limiter or DailyUsageLimiter.from_env("gemini", "GEMINI_API_DAILY_LIMIT")
+
+    @property
+    def strict_search_router(self):
+        return self.search_router_enabled
 
     def _request(self, question, model):
         url = self.endpoint.format(model=quote(model, safe=""))
@@ -128,6 +141,14 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         if not question:
             raise InvalidInputError("Question must not be empty",
                                     component=type(self).__name__)
+        if self.search_router is not None:
+            if not self.google_search:
+                raise SearchAllowanceUnavailable(
+                    "Google Search is disabled; set GEMINI_API_GOOGLE_SEARCH=true explicitly "
+                    "after reviewing billing and privacy implications"
+                )
+            selection = self.search_router.select_model()
+            return self._ask_model(question, selection.model, tier=selection.tier)
         models = self.models
         for index, model in enumerate(models):
             try:
@@ -141,9 +162,11 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
                                 "error_kind": exc.kind},
                 })
 
-    def _ask_model(self, question: str, model: str) -> str:
+    def _ask_model(self, question: str, model: str, tier: str | None = None) -> str:
         started = time.monotonic()
         context = {"engine": self.engine, "model": model, "question": question}
+        if tier:
+            context["search_tier"] = tier
         try:
             daily_count = self.limiter.reserve(type(self).__name__)
             if daily_count is not None:
