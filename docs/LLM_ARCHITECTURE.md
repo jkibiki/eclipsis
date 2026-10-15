@@ -164,6 +164,49 @@ Cloud Billing's read-only `projects.getBillingInfo` returned
 the discovery did not change billing, quotas, APIs, or IAM and did not send a
 new Gemini generation request.
 
+Follow-up discovery at 23:36 CEST queried `metricDescriptors` separately with
+`metric.type = has_substring("search")` and
+`metric.type = has_substring("grounding")`. Monitoring rejects OR between these
+two metric-type restrictions (HTTP 400); use separate queries and deduplicate
+by metric type. Across services 236 matching descriptors were returned, but
+only nine belonged to Gemini Developer API: the three Search usage
+`{exceeded,limit,usage}` descriptors and six Maps grounding descriptors
+(`map_grounding_request_{free_tier,paid}/{exceeded,limit,usage}`). Maps are not
+Google Search. Time series were read for all nine in a 30-day discovery window;
+the successful pass used 14 HTTP requests, all 200, including three generic
+`serviceruntime` queries restricted to the Gemini service.
+
+Exact Search series and samples from that pass:
+
+- `generativelanguage.googleapis.com/quota/generate_content_search_request_usage/usage`:
+  DELTA/INT64, `model=gemini-3`, `limit_name=SearchRequestUsage`, `method=""`,
+  resource `generativelanguage.googleapis.com/Location`, `location=global`.
+  Three returned increments of 1 ended at `2026-10-15T20:32:22Z`,
+  `20:41:22Z`, and `21:10:22Z`. Their observed sum is 3, not a guaranteed
+  complete billing total.
+- Same family's `/limit`: GAUGE/INT64, nine returned points all
+  `9223372036854775807`; latest at `2026-10-15T21:10:00Z`. `/exceeded`
+  returned no series; absence is not a proof that no errors occurred.
+- `serviceruntime.googleapis.com/quota/rate/net_usage`, filtered by
+  `resource.labels.service="generativelanguage.googleapis.com"`: two Search
+  series with `metric.labels.quota_metric` respectively
+  `generativelanguage.googleapis.com/search_grounding_request_per_project_per_day`
+  and the same name ending `_per_user`. Both are DELTA/INT64 and contain
+  increments 1, 1, 1 ending at `20:32:00Z`, `20:42:00Z`, `21:11:00Z`.
+  These project and project/user views must not be added together.
+- `serviceruntime.googleapis.com/quota/limit`: four Search series, for
+  project, project/user, and their `_free_tier` counterparts. All returned
+  values were `9223372036854775807`. Free-tier samples ended on October 13;
+  no matching free-tier Search usage series was returned in the discovery.
+- `serviceruntime.googleapis.com/quota/allocation/usage`: no Gemini series.
+  All six Maps series queries also returned no series.
+
+The newest Search usage sample was about 26 minutes old at discovery time,
+so it exceeded the reader's 900-second freshness threshold. Raw historical
+values are useful evidence, not a reason to bypass that threshold. The
+generic runtime Search series are discovery evidence only, not additional
+allowance inputs in the application reader.
+
 Operator references: [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing),
 [Google Search grounding](https://ai.google.dev/gemini-api/docs/google-search),
 [Gemini rate limits](https://ai.google.dev/gemini-api/docs/rate-limits),
