@@ -147,6 +147,7 @@ are project-specific observations, not portable defaults:
 | Service Usage `search_grounding_request_per_project_per_day_free_tier` | `-1` | The words "free tier" do not make an unlimited quota a free billing balance |
 | `generate_requests_per_model/limit`, `gemini-3.6-flash` | 1000 RPM | Paid generation rate quota, separate from Search |
 | Service Usage generation free-tier requests | `gemini-3.6-flash`: 5 RPM / 20 RPD; `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite`: 15 RPM / 500 RPD | Free-tier generation limits, not Search credits or evidence that this billing-enabled project uses the free tier |
+| Service Usage generation free-tier input tokens | 250000 TPM for each of the three configured models | Input-token rate quota, not output tokens or a monthly Search pool |
 
 No monthly Search allowance metric was found in either returned inventory.
 The official [Search pricing explanation](https://ai.google.dev/gemini-api/docs/google-search#pricing)

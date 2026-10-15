@@ -1,7 +1,7 @@
 # MVP Status
 
 Ostatnia aktualizacja: 2026-10-15.
-**Następne zadanie: skonfigurować read-only monitoring limitów konta i zweryfikować billing Google Search.**
+**Następne zadanie: ustalić wiarygodne źródło pozostałego darmowego Search allowance i jego okna rozliczeniowego; read-only Monitoring na Pi działa.**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
@@ -20,6 +20,14 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
   wpis `.env` nadal ma `false`, więc samodzielne uruchomienie CLI może się różnić.
   Nie włączano billing ani nie zmieniano uprawnień GCP. Router pozostał wyłączony,
   lokalny limit wynosi 100 prób HTTP/dzień Pacific.
+- 2026-10-15, wieczorem: potwierdzono istniejące gcloud/ADC i dostęp Monitoring
+  oraz Service Usage na Pi. Projekt dla usługi ustawiono prywatnym drop-inem
+  `eclipsis-telegram.service.d/91-cloud-monitoring.conf`
+  (`GEMINI_MONITORING_PROJECT_ID`); nie zapisano poświadczeń w repozytorium.
+  Read-only Cloud Billing wykazało już istniejące `billingEnabled=true`.
+  Nie należy mylić braku zmian billing przez agenta z projektem bez billing.
+  Znalezione quota nie dowodzą pozostałego darmowego Search allowance:
+  router pozostaje wyłączony, a jego tryb strict nadal blokuje UNKNOWN.
 - Pierwszy interfejs: `/ask <pytanie>` w istniejącym bocie Telegram.
 - Przykład: „Dlaczego kurs PKO BP spadał ostatni tydzień, co mówią rynki?”.
 - Nie implementujemy teraz schedulera, pamięci rozmów ani zapisu raportów.
@@ -157,11 +165,14 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 | Monitoring / Search tier | 2026-10-15, Python 3.12: `pytest -q tests/test_gemini_quota.py tests/test_llm_services.py tests/test_telegram_bot.py` — 146 passed; pełne `pytest -q` — 584 passed. Read-only reader i strict router sprawdzone wyłącznie na mockach; darmowy pozostały allowance UNKNOWN, bez live GCP/paid calls i bez testu na Pi. |
 | Live Search / Nikkei 225 | 2026-10-15, gothampi, 22:31:38–22:32:01 CEST: za zgodą operatora symulowane wejście do rzeczywistego `handle_message`, rzeczywiste Gemini API i wysyłka Telegram (2 części); nie testowano odbioru komendy przez polling. Pytanie: dlaczego Nikkei 225 spada w ostatnim tygodniu, weryfikacja ostatnich 7 dni i źródeł. `gemini-3.6-flash`: HTTP 200, ok. 22,65 s, bez 4xx/429/403, bez fallbacku. Metadane: 4 queries, 20 grounding chunks, 33 supports; input 277, output 1851, thinking 1981, total 4109 tokenów. Licznik PostgreSQL: 0/100 → 1/100. Pełna odpowiedź wysłana operatorowi w Telegramie; twierdzeń rynkowych nie weryfikowano niezależnie. Cloud Monitoring `unconfigured`, rzeczywiste limity konta i darmowy Search allowance UNKNOWN. |
 | Telemetria odpowiedzi / lokalne zabezpieczenia | 2026-10-15, Windows / Python 3.12.10: `python -m pytest -q tests/test_llm_services.py tests/test_gemini_quota.py` — 85 passed. Mocki sprawdzają status HTTP, zachowanie liczników tokenów po redakcji, brak/niepoprawne metadane, limit przed HTTP, błędy bazy fail-closed, liczenie fallbacków i strict router. Nie wyczerpywano produkcyjnego limitu 100 ani limitów Google. |
+| Live curl / quota discovery | 2026-10-15, gothampi, ok. 23:11–23:14 CEST: ADC-authenticated curl do Monitoring metricDescriptors/timeSeries, Service Usage consumerQuotaMetrics (FULL) i Cloud Billing getBillingInfo — HTTP 200. Odkryto 146 descriptorów Gemini i 86 quota metrics; brak miesięcznej metryki pozostałego Search allowance. Search `limit` dla `gemini-3` = 9223372036854775807; Service Usage odpowiada `-1`, jednostka dzienna. Search usage = 3 próbki po 1, a nie liczba zapytań wyszukiwarki; starszy probe Nikkei miał 4 queries na 1 przyrost. Dzienne limity free/paid i free-tier generation opisano w [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md). Bez nowego wywołania generowania Gemini i bez zmian billing/quota/IAM. |
+| Naprawa readera i live `/quota` | 2026-10-15, commit kodu `760b7de`: odtworzono live `Cloud Monitoring request budget exceeded` (10 requestów, raport odrzucony). Przyczyna: filtr substring dobierał `generate_requests_per_model_per_day_internal/usage`. Po dokładnej selekcji dwóch obsługiwanych rodzin na Pi: status `ok`, 9 HTTP requests, 8 obserwacji; najnowsza próbka miała 487 s. `/quota` przez handler wysłano rzeczywiście do Telegrama (2489 znaków), z nazwami okien i informacją o pominięciu 2 obserwacji; nie testowano odbioru komendy przez polling. Licznik lokalny przed/po = 3/100; strict router zweryfikowany jako blocked/UNKNOWN. |
+| Regresja po odkryciu live | 2026-10-15, Windows / Python 3.12.10: `python -m pytest -q tests/test_gemini_quota.py tests/test_telegram_bot.py tests/test_llm_services.py` — 156 passed. Nowy test z realnym zestawem nazw descriptorów najpierw odtworzył błąd budżetu; po poprawce sprawdza 9 requestów i odrzucenie metryk internal/File Search. Testy `/quota` zachowują całe raporty >3900 znaków i jawne okna próbek. |
 
 ## Następne kroki
 
-1. Operator, przez SSH na Pi, może skonfigurować ADC/project/read permissions i
-   sprawdzić `/quota`; brak danych/uprawnień nie oznacza zera ani pozostałego limitu.
+1. ADC/project/read permissions i `/quota` zweryfikowano live na Pi. Monitorować
+   freshness próbek; brak/stare dane nie oznaczają zera ani pozostałego limitu.
 2. Przed dalszym live Search operator sam weryfikuje aktualne ceny, pulę,
    jednostkę, modele i możliwość naliczenia kosztów. Agent nie włącza billing.
 3. Router pozostaje strict/UNKNOWN i blokuje `/ask` z routerem włączonym, dopóki
@@ -170,8 +181,11 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
    `90-google-search.conf`, wykonać `systemctl --user daemon-reload` oraz
    `systemctl --user restart eclipsis-telegram`. Samo `.env=false` nie nadpisuje
    zmiennej ustawionej przez systemd.
-5. Live Search przez handler potwierdzono powyżej. Pełny test odebrania komendy
-   Telegram przez polling i rzeczywiste limity dostawcy nadal wymagają weryfikacji.
+5. Live Search i `/quota` przez handler potwierdzono powyżej. Pełny test odebrania
+   komendy Telegram przez polling oraz pozostałe darmowe saldo Search nadal
+   wymagają weryfikacji. Nie wyliczać `5000 - SearchRequestUsage`: jednostka
+   metryki nie jest dowiedziona jako billing queries, a rolling 30d nie jest
+   miesiącem rozliczeniowym.
    Tymczasowy probe nie jest częścią kodu aplikacji; trwałe metadane odpowiedzi
    są zapisywane w `logs/web_search.log` (opis w [LOGGING.md](LOGGING.md)).
 
