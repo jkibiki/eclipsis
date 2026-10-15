@@ -3,6 +3,7 @@ import logging
 import sys
 from datetime import date, datetime
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -215,7 +216,8 @@ def test_gemini_api_does_not_iterate_on_auth_error(monkeypatch):
 
 
 def _limiter(session_factory, limit, day="2026-10-13"):
-    clock = lambda: datetime.fromisoformat(f"{day}T12:00:00")  # noqa: E731
+    clock = lambda: datetime.fromisoformat(f"{day}T12:00:00").replace(  # noqa: E731
+        tzinfo=ZoneInfo("America/Los_Angeles"))
     return DailyUsageLimiter("gemini", limit, session_factory=session_factory, clock=clock)
 
 
@@ -225,10 +227,60 @@ def test_daily_limiter_counts_per_day_and_rejects_over_limit(session_factory):
     with pytest.raises(DailyLimitExceededError) as caught:
         limiter.reserve("X")
     assert caught.value.kind == "daily_limit" and "2" in caught.value.cause
+    assert "o północy czasu pacyficznego (America/Los_Angeles)" in caught.value.cause
     assert classify(caught.value) == "daily_limit"
     assert _limiter(session_factory, 2, day="2026-10-14").reserve("X") == 1
     assert DailyUsageLimiter("other", 1, session_factory=session_factory).reserve("X") == 1
     assert _limiter(session_factory, 3).reserve("X") == 3
+
+
+@pytest.mark.parametrize("before,after,days", [
+    ("2026-01-15T07:59:59+00:00", "2026-01-15T08:00:00+00:00",
+     ("2026-01-14", "2026-01-15")),
+    ("2026-07-15T06:59:59+00:00", "2026-07-15T07:00:00+00:00",
+     ("2026-07-14", "2026-07-15")),
+])
+def test_daily_limiter_resets_at_pacific_midnight(session_factory, before, after, days):
+    from models import ApiUsage
+
+    now = datetime.fromisoformat(before)
+    limiter = DailyUsageLimiter("gemini", 1, session_factory=session_factory, clock=lambda: now)
+    assert limiter.reserve("X") == 1
+    with pytest.raises(DailyLimitExceededError):
+        limiter.reserve("X")
+    now = datetime.fromisoformat(after)
+    assert limiter.reserve("X") == 1
+    with session_factory() as session:
+        rows = session.query(ApiUsage).filter_by(service="gemini").order_by(ApiUsage.day).all()
+        assert [(row.day.isoformat(), row.count) for row in rows] == [(day, 1) for day in days]
+
+
+@pytest.mark.parametrize("start,within_day,next_day", [
+    ("2026-03-08T08:00:00+00:00",
+     ("2026-03-08T09:59:59+00:00", "2026-03-08T10:00:00+00:00",
+      "2026-03-09T06:59:59+00:00"),
+     "2026-03-09T07:00:00+00:00"),
+    ("2026-11-01T07:00:00+00:00",
+     ("2026-11-01T08:30:00+00:00", "2026-11-01T09:30:00+00:00",
+      "2026-11-02T07:59:59+00:00"),
+     "2026-11-02T08:00:00+00:00"),
+])
+def test_daily_limiter_keeps_same_bucket_across_dst(
+    session_factory, start, within_day, next_day,
+):
+    now = datetime.fromisoformat(start)
+    limiter = DailyUsageLimiter("gemini", 1, session_factory=session_factory, clock=lambda: now)
+    assert limiter.reserve("X") == 1
+    for instant in within_day:
+        now = datetime.fromisoformat(instant)
+        with pytest.raises(DailyLimitExceededError):
+            limiter.reserve("X")
+    now = datetime.fromisoformat(next_day)
+    assert limiter.reserve("X") == 1
+
+
+def test_daily_limiter_default_clock_uses_pacific_time():
+    assert DailyUsageLimiter("gemini", 1).clock().tzinfo == ZoneInfo("America/Los_Angeles")
 
 
 def test_daily_limiter_zero_disables_and_env_is_validated(monkeypatch):
@@ -266,6 +318,26 @@ def test_gemini_api_does_not_call_google_after_daily_limit(monkeypatch, session_
         with pytest.raises(DailyLimitExceededError):
             engine.ask("Question")
     assert len(calls) == 1
+
+
+def test_gemini_api_counts_each_model_attempt(monkeypatch, session_factory):
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"candidates": [{"content": {
+            "parts": [{"text": "Answer"}]}}]})
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
+    monkeypatch.setenv("GEMINI_API_MODELS", "a,b")
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        engine = GeminiAPIWebSearchEngine(client=client, limiter=_limiter(session_factory, 2))
+        assert engine.ask("Question") == "Answer"
+        with pytest.raises(DailyLimitExceededError):
+            engine.ask("Question")
+    assert len(calls) == 2
 
 
 def test_gemini_default_uses_api_and_never_falls_back_to_browser(monkeypatch):
