@@ -276,7 +276,7 @@ def test_quota_does_not_reconcile_different_remote_and_local_units(monkeypatch):
         "metric_kind": "DELTA",
         "unit": "1",
         "value": 900,
-        "dimensions": {"metric_labels": {"pool": "REDACTED"}},
+        "dimensions": {"window": "rolling_30d", "metric_labels": {"pool": "REDACTED"}},
         "observed_at": observed,
         "reason": None,
     })()
@@ -304,8 +304,25 @@ def test_quota_does_not_reconcile_different_remote_and_local_units(monkeypatch):
     text = telegram.messages[0][1]
     assert "Lokalne próby API: 3/100" in text
     assert "usage [DELTA, 1]=900" in text
+    assert "okno=rolling_30d" in text
     assert "Pozostały darmowy allowance Google Search: UNKNOWN" in text
     assert "903" not in text
+
+
+def test_quota_splits_long_report_without_losing_tail_or_exceeding_message_limit(monkeypatch):
+    import telegram_bot
+
+    report = "Monitoring " + "x" * 8000 + "\nremaining free allowance UNKNOWN"
+    monkeypatch.setattr(telegram_bot, "_quota_status", lambda reader: report)
+    telegram = FakeTelegram()
+    handle_message(
+        telegram_message("/quota"), 42, FakeBackend(), telegram,
+        quota_reader=object(),
+    )
+    messages = [text for _, text in telegram.messages]
+    assert len(messages) == 3
+    assert "".join(messages) == report
+    assert all(len(text) <= telegram_bot.MAX_MESSAGE_LENGTH for text in messages)
 
 
 def test_empty_data_is_explicit_and_private_chat_is_required():

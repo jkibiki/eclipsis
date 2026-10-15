@@ -288,9 +288,12 @@ class CloudMonitoringReader:
             return False
         if not metric_type.startswith("generativelanguage.googleapis.com/quota/"):
             return False
-        leaf = metric_type.rsplit("/", 1)[-1]
-        candidate = "search" in metric_type.lower() or "generate_requests_per_model" in metric_type
-        return candidate and leaf in {"usage", "limit"}
+        family, _, leaf = metric_type.removeprefix(
+            "generativelanguage.googleapis.com/quota/"
+        ).partition("/")
+        return family in {
+            "generate_content_search_request_usage", "generate_requests_per_model",
+        } and leaf in {"usage", "limit"}
 
     def _request_json(self, path: str, params: dict) -> dict:
         if self._request_count >= self.max_requests:

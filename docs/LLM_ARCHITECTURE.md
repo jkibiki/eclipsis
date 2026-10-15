@@ -68,7 +68,11 @@ project-level Cloud Monitoring observations. The reader discovers metric
 descriptors, preserves resource/metric labels, paginates descriptors and time
 series, and respects DELTA, GAUGE, and CUMULATIVE sample semantics without
 summing gauges or overlapping label dimensions. Partial DELTA coverage is marked
-as partial, and a CUMULATIVE sample without a window-start baseline is UNKNOWN. It is telemetry only: a quota
+as partial, and a CUMULATIVE sample without a window-start baseline is UNKNOWN.
+Each displayed observation names its window (`daily` or `rolling_30d`); the
+report shows at most six series/windows and explicitly reports omissions.
+Long `/quota` reports are split across Telegram messages, not silently truncated.
+It is telemetry only: a quota
 `limit` is not treated as the free Google Search allowance. Current official
 evidence available to this implementation does not establish that the candidate
 Gemini quota metrics expose the free Search allowance or its reset/billing
@@ -117,9 +121,47 @@ consumer quota metrics/limits, not proof of remaining free Search billing
 allowance. The metric names `quota/generate_requests_per_model/{usage,limit}`
 and `quota/generate_content_search_request_usage/{usage,limit}` are treated only
 as discovery candidates; their presence, labels, and meaning must come from
-runtime descriptors and are not assumed. The redacted illustrative API-shape
+runtime descriptors and are not assumed. Only these exact two metric families
+are queried. Substring matches such as
+`generate_requests_per_model_per_day_internal` or File Search quotas are not
+supported: the former exhausted the bounded reader request budget on the live
+project. Four supported descriptors require nine HTTP requests for two windows,
+within the default budget of ten (pagination remains bounded).
+The redacted illustrative API-shape
 fixtures are in `tests/fixtures/cloud_monitoring/`; they are not captured
 production metrics.
+
+#### Live discovery, 2026-10-15
+
+Read-only ADC-authenticated curl calls on the Pi returned 146
+`generativelanguage` descriptors and 86 Service Usage quota metrics. Results
+are project-specific observations, not portable defaults:
+
+| Evidence | Observed value | Meaning / limitation |
+|---|---|---|
+| `generate_content_search_request_usage/limit`, model `gemini-3`, `SearchRequestUsage` | `9223372036854775807` | No useful finite Search usage ceiling; not free credits |
+| Same family's DELTA `/usage` | 3 complete returned intervals, each value 1 | Sparse request telemetry; not a count of all billable search queries |
+| Service Usage `generate_content_search_request_usage` | unit `1/d/{project}/{model}`, effective limit `-1` | Unlimited quota; not a monthly free allowance |
+| Service Usage `generate_content_search_request_free` | 1500/day for `gemini-2.0` and `gemini-2.5`; `gemini-3` bucket has no numeric limit fields | Do not apply the family/default bucket to Gemini 3 or infer a usable limit from missing fields |
+| Service Usage `generate_content_search_request_paid` | `gemini-3`: 1500/day | Paid-tier daily technical quota, not proof of 1500 free uses |
+| Service Usage `search_grounding_request_per_project_per_day_free_tier` | `-1` | The words "free tier" do not make an unlimited quota a free billing balance |
+| `generate_requests_per_model/limit`, `gemini-3.6-flash` | 1000 RPM | Paid generation rate quota, separate from Search |
+| Service Usage generation free-tier requests | `gemini-3.6-flash`: 5 RPM / 20 RPD; `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite`: 15 RPM / 500 RPD | Free-tier generation limits, not Search credits or evidence that this billing-enabled project uses the free tier |
+
+No monthly Search allowance metric was found in either returned inventory.
+The official [Search pricing explanation](https://ai.google.dev/gemini-api/docs/google-search#pricing)
+on that date describes 5000 free search queries/month shared across Gemini 3+
+models, then $14/1000 queries, with token generation priced separately. One
+prompt can run multiple searches. The earlier Nikkei probe had four queries
+but only one interval-count increment in the Search usage metric. Do not
+calculate `5000 - sum(SearchRequestUsage)` or treat rolling 30 days as the
+billing month. `search_allowances()` deliberately still returns UNKNOWN for
+both pools; it does not yet implement a billable-query/billing-window mapper.
+
+Cloud Billing's read-only `projects.getBillingInfo` returned
+`billingEnabled=true` for the inspected project. Billing was already enabled;
+the discovery did not change billing, quotas, APIs, or IAM and did not send a
+new Gemini generation request.
 
 Operator references: [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing),
 [Google Search grounding](https://ai.google.dev/gemini-api/docs/google-search),

@@ -392,6 +392,12 @@ def handle_message(
             answer = monitor.status_text() if monitor else "Monitoring błędów niedostępny."
         elif command == "/quota":
             answer = _quota_status(quota_reader or default_monitoring_reader())
+            for start in range(0, len(answer), MAX_MESSAGE_LENGTH):
+                telegram.send_message(chat_id, answer[start:start + MAX_MESSAGE_LENGTH])
+            logger.info("Telegram response sent", extra={
+                "action": "response", "context": {"command": command},
+            })
+            return
         elif command == "/portfolio":
             answer = _format_list(backend.portfolio(), portfolio=True, backend=backend)
         elif command == "/watchlist":
@@ -527,9 +533,15 @@ def _quota_status(reader) -> str:
         labels = item.dimensions.get("metric_labels") or {}
         lines.append(
             f"{item.metric_type} [{item.metric_kind}, {item.unit or 'unit unspecified'}]="
-            f"{value}; etykiety={labels}; "
+            f"{value}; okno={item.dimensions.get('window', 'nieokreślone')}; "
+            f"etykiety={labels}; "
             f"obserwacja={item.observed_at.isoformat() if item.observed_at else 'brak'}"
             + (f"; {item.reason}" if item.reason else "")
+        )
+    if len(report.observations) > 6:
+        lines.append(
+            f"Pokazano 6 z {len(report.observations)} serii/okien telemetrycznych; "
+            "pozostałe pominięto, nie zsumowano."
         )
     if report.reason:
         lines.append(f"Szczegóły: {report.reason}.")

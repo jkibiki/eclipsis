@@ -231,6 +231,49 @@ def test_monitoring_distinguishes_unsupported_metrics_and_empty_series(descripto
     assert report.latest_sample_age_seconds is None
 
 
+def test_live_descriptor_set_does_not_exhaust_reader_budget_on_internal_metrics():
+    calls = []
+    metrics = [
+        f"generativelanguage.googleapis.com/quota/{family}/{leaf}"
+        for family in ("generate_content_search_request_usage", "generate_requests_per_model")
+        for leaf in ("limit", "usage")
+    ]
+    metrics.append(
+        "generativelanguage.googleapis.com/quota/"
+        "generate_requests_per_model_per_day_internal/usage"
+    )
+
+    def respond(request):
+        calls.append(request)
+        if request.url.path.endswith("/metricDescriptors"):
+            return httpx.Response(200, json={"metricDescriptors": [
+                {"type": metric, "metricKind": "DELTA", "valueType": "INT64"}
+                for metric in metrics
+            ]})
+        return httpx.Response(200, json={"timeSeries": []})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        reader = CloudMonitoringReader(
+            "fixture-project", lambda: "fixture-token", client=client, clock=lambda: NOW,
+        )
+        report = reader.read()
+    assert report.status == "no_data"
+    assert len(calls) == 9
+    assert all("internal" not in str(request.url) for request in calls)
+
+
+@pytest.mark.parametrize("family", [
+    "generate_requests_per_model_per_day_internal",
+    "create_file_search_store_requests",
+    "map_grounding_request_free_tier",
+    "generate_content_search_request_usage_internal",
+])
+def test_monitoring_does_not_guess_supported_metrics_from_substrings(family):
+    assert not CloudMonitoringReader._is_relevant(
+        f"generativelanguage.googleapis.com/quota/{family}/usage",
+    )
+
+
 def test_monitoring_marks_stale_samples_unknown_and_keeps_utc_observation_time():
     def respond(request):
         if request.url.path.endswith("/metricDescriptors"):
