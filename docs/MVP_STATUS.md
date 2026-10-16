@@ -7,6 +7,11 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-16, po testach: rezygnujemy z generacji 2 i jej dobowej puli Search.
+  Usunieto dzienny Search tier z routera, ustawien i `/quota`; pozostaje
+  miesieczna pula Gemini 3+ (strict nadal blokuje UNKNOWN). Lokalne 100 prob
+  na dzien Pacific i dzienne okno telemetrii pozostaja niezalezne od generacji.
+  Historyczne wyniki testow ponizej zachowano; nie sa aktualna polityka routingu.
 - 2026-10-16, 21:10 CEST: wykonano jedno zapytanie Gemini 3.6 Flash z Search,
   bez retry/fallbacku, z billingowym punktem odniesienia operatora 13 jednostek
   Search free (wszystkie z 15 pazdziernika). HTTP 200; odpowiedz zawierala

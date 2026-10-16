@@ -491,8 +491,7 @@ def _quota_status(reader) -> str:
         f"Google Search: {'włączony' if search_enabled else 'wyłączony'}; "
         "wybrany tier/model: " + (
             "brak — allowance nie jest zweryfikowane; skonfigurowane modele: "
-            f"monthly={os.getenv('GEMINI_SEARCH_MONTHLY_MODEL', '') or 'brak'}, "
-            f"daily={os.getenv('GEMINI_SEARCH_DAILY_MODEL', '') or 'brak'}"
+            f"monthly={os.getenv('GEMINI_SEARCH_MONTHLY_MODEL', '') or 'brak'}"
             if router_enabled
             else f"legacy primary={legacy_primary} (lista GEMINI_API_MODELS)"
         ) + "."

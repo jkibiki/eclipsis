@@ -35,8 +35,8 @@ imports from environment values.
 | `GEMINI_SEARCH_ROUTER_ENABLED` | Strict search-allowance router (`false` by default). Requires explicit Search opt-in; current Monitoring quota metrics do not prove remaining free Search allowance, so routed `/ask` requests are blocked as UNKNOWN |
 | `GEMINI_MONITORING_PROJECT_ID` | Optional GCP project for read-only `/quota` telemetry; ADC is used, never the Gemini API key |
 | `GEMINI_MONITORING_CACHE_SECONDS`, `GEMINI_MONITORING_MAX_AGE_SECONDS` | Bounded Monitoring cache (60 s) and freshness threshold (900 s) |
-| `GEMINI_SEARCH_MONTHLY_MODEL`, `GEMINI_SEARCH_DAILY_MODEL` | Operator-selected, one-per-pool model IDs; blank until availability is verified on the operator's account |
-| `GEMINI_SEARCH_MONTHLY_MARGIN`, `GEMINI_SEARCH_DAILY_MARGIN` | Margins in a verified allowance's own units (100 / 25); not a hard zero-overage guarantee |
+| `GEMINI_SEARCH_MONTHLY_MODEL` | Operator-selected Gemini 3+ monthly-pool model ID; blank until explicitly configured |
+| `GEMINI_SEARCH_MONTHLY_MARGIN` | Margin in the verified monthly allowance's own units (100); not a hard zero-overage guarantee |
 | `WEB_SEARCH_FALLBACK` | Optional alternative; browser providers are never used as fallbacks |
 | `GEMINI_HEADLESS`, `GEMINI_TIMEOUT`, `GEMINI_PROFILE_DIR` | Legacy Gemini browser settings; not used by the API |
 | `COPILOT_HEADLESS`, `COPILOT_TIMEOUT`, `COPILOT_PROFILE_DIR` | Consumer Copilot browser settings |
@@ -81,8 +81,8 @@ the router makes `/ask` fail closed before sending a request. It does not
 activate billing or Google Search.
 
 If Google documents and exposes semantically matching allowance data, the router
-policy selects one explicitly configured monthly-pool model first, then one
-daily-pool model only after a verified monthly pool is exhausted. Unknown,
+policy selects one explicitly configured Gemini 3+ monthly-pool model.
+There is no daily Search pool or generation-2 fallback. Unknown,
 stale, ambiguous, or unavailable required data blocks instead of falling back
 to the legacy model list. Strict mode makes one provider/model attempt and
 disables generic transient retry/provider fallback to avoid duplicate charges
@@ -157,7 +157,7 @@ prompt can run multiple searches. The earlier Nikkei probe had four queries
 but only one interval-count increment in the Search usage metric. Do not
 calculate `5000 - sum(SearchRequestUsage)` or treat rolling 30 days as the
 billing month. `search_allowances()` deliberately still returns UNKNOWN for
-both pools; it does not yet implement a billable-query/billing-window mapper.
+the monthly pool; it does not yet implement a billable-query/billing-window mapper.
 
 Cloud Billing's read-only `projects.getBillingInfo` returned
 `billingEnabled=true` for the inspected project. Billing was already enabled;
@@ -271,10 +271,10 @@ including the read at 18:39:11 UTC, 181 s after the response. Empty series do
 not prove zero billing. Private raw evidence was retained outside the repo.
 The bot was restored and verified active; no production configuration changed.
 
-The requested future routing order is Gemini 2.5 daily pool first (Pacific
+The previously requested routing order was Gemini 2.5 daily pool first (Pacific
 midnight reset), then Gemini 3 with an operator-defined rolling 30-day cap.
-It remains unimplemented pending a usable daily-pool model and allowance
-mapping. A rolling 30-day cap is not a calendar-month billing guarantee.
+That policy was abandoned after the access tests below; the daily Search
+pool has been removed. A rolling 30-day cap is not a calendar-month billing guarantee.
 
 Follow-up tests checked the other two 2.5 variants, one Search-enabled
 request per model, with the same question, adapter and limiter:

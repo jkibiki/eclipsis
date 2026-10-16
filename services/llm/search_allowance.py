@@ -29,7 +29,7 @@ def select_search_tier(
     allowances: dict, models: dict[str, str], now: datetime,
     max_age: float = 900, margins: dict[str, int] | None = None,
 ) -> TierSelection:
-    """Select monthly, then daily, stopping at the first unknown or stale pool."""
+    """Select the monthly pool only when its allowance is verified and fresh."""
     margins = margins or {}
     if not math.isfinite(max_age) or max_age <= 0:
         raise SearchAllowanceUnavailable("Allowance freshness threshold is invalid")
@@ -41,7 +41,7 @@ def select_search_tier(
     if now.utcoffset() is None:
         raise SearchAllowanceUnavailable("Current time must include a timezone")
     now = now.astimezone(timezone.utc)
-    for tier in ("monthly", "daily"):
+    for tier in ("monthly",):
         allowance = allowances.get(tier)
         if not isinstance(allowance, dict) or allowance.get("verified") is not True:
             reason = allowance.get("reason") if isinstance(allowance, dict) else None
@@ -63,7 +63,7 @@ def select_search_tier(
         if not model:
             raise SearchAllowanceUnavailable(f"No model is configured for the {tier} pool")
         return TierSelection(tier, model, remaining, observed_at)
-    raise SearchAllowanceUnavailable("No verified free Search allowance remains in either pool")
+    raise SearchAllowanceUnavailable("No verified free Search allowance remains in the monthly pool")
 
 
 class GeminiSearchTierRouter:
@@ -74,12 +74,10 @@ class GeminiSearchTierRouter:
         self.reader = reader or CloudMonitoringReader.from_env()
         self.models = models or {
             "monthly": os.getenv("GEMINI_SEARCH_MONTHLY_MODEL", "").strip(),
-            "daily": os.getenv("GEMINI_SEARCH_DAILY_MODEL", "").strip(),
         }
         self.max_age = max_age
         self.margins = margins or {
             "monthly": int(os.getenv("GEMINI_SEARCH_MONTHLY_MARGIN", "100")),
-            "daily": int(os.getenv("GEMINI_SEARCH_DAILY_MARGIN", "25")),
         }
 
     @classmethod
@@ -88,7 +86,6 @@ class GeminiSearchTierRouter:
             max_age = float(os.getenv("GEMINI_MONITORING_MAX_AGE_SECONDS", "900"))
             margins = {
                 "monthly": int(os.getenv("GEMINI_SEARCH_MONTHLY_MARGIN", "100")),
-                "daily": int(os.getenv("GEMINI_SEARCH_DAILY_MARGIN", "25")),
             }
         except ValueError:
             raise ValueError("Gemini search router margins and freshness must be numeric") from None

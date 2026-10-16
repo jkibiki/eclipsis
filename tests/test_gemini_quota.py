@@ -112,6 +112,7 @@ def test_missing_or_ambiguous_metric_labels_never_become_allowance():
         report = reader.read()
         allowances = reader.search_allowances()
     assert report.observations
+    assert set(allowances) == {"monthly"}
     assert all(item.dimensions["metric_labels"] == {} for item in report.observations)
     assert all(item.descriptor_labels == ("model", "limit_name")
                for item in report.observations)
@@ -371,27 +372,26 @@ def _allowance(remaining, observed=NOW, verified=True):
     return {"remaining": remaining, "observed_at": observed, "verified": verified}
 
 
-def test_router_selects_monthly_then_daily_but_stops_on_unknown_or_stale():
-    models = {"monthly": "operator-monthly", "daily": "operator-daily"}
+def test_router_selects_only_monthly_and_stops_on_unknown_or_stale():
+    models = {"monthly": "operator-monthly"}
     selection = select_search_tier(
-        {"monthly": _allowance(101), "daily": _allowance(999)},
-        models, NOW, margins={"monthly": 100},
+        {"monthly": _allowance(101)},
+        {**models, "daily": "obsolete-daily"}, NOW, margins={"monthly": 100},
     )
     assert (selection.tier, selection.model) == ("monthly", "operator-monthly")
-    selection = select_search_tier(
-        {"monthly": _allowance(100), "daily": _allowance(26)},
-        models, NOW, margins={"monthly": 100, "daily": 25},
-    )
-    assert (selection.tier, selection.model) == ("daily", "operator-daily")
     with pytest.raises(SearchAllowanceUnavailable, match="No verified free"):
         select_search_tier(
-            {"monthly": _allowance(0), "daily": _allowance(0)},
+            {"monthly": _allowance(100), "daily": _allowance(999)},
+            models, NOW, margins={"monthly": 100},
+        )
+    with pytest.raises(SearchAllowanceUnavailable, match="No verified free"):
+        select_search_tier(
+            {"monthly": _allowance(0)},
             models, NOW,
         )
     with pytest.raises(SearchAllowanceUnavailable, match="unknown"):
         select_search_tier(
-            {"monthly": {"verified": False, "reason": "monthly unknown"},
-             "daily": _allowance(500)},
+            {"monthly": {"verified": False, "reason": "monthly unknown"}},
             models, NOW,
         )
     with pytest.raises(SearchAllowanceUnavailable, match="stale"):
@@ -448,7 +448,7 @@ def test_router_mode_does_not_try_model_fallback_after_timeout(monkeypatch):
 
     class SelectedTier:
         def select_model(self):
-            return type("Selection", (), {"model": "operator-model", "tier": "daily"})()
+            return type("Selection", (), {"model": "operator-model", "tier": "monthly"})()
 
     with httpx.Client(transport=httpx.MockTransport(timeout)) as client:
         engine = GeminiAPIWebSearchEngine(

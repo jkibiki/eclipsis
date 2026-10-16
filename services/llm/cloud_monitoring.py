@@ -446,10 +446,6 @@ class CloudMonitoringReader:
                 "verified": False, "remaining": None, "reason": reason,
                 "observed_at": report.observed_at,
             },
-            "daily": {
-                "verified": False, "remaining": None, "reason": reason,
-                "observed_at": report.observed_at,
-            },
         }
 
 
