@@ -7,6 +7,13 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-16, 21:37-21:39 CEST: wykonano porownanie trzech modeli Gemini 3,
+  po dwa pytania z Search; wszystkie 6 wywolan HTTP 200, bez retry/fallbacku.
+  Razem 5988 tokenow i 13 webSearchQueries, Search Monitoring +6,
+  licznik lokalny 4 -> 10/100. Najmniej tokenow w probce: 3.5 Flash-Lite.
+  Raport i checklista jutrzejszego billingu:
+  [GEMINI_MODEL_COMPARISON_2026-10-16.md](GEMINI_MODEL_COMPARISON_2026-10-16.md).
+  Brak zmiany produkcyjnej listy modeli; bot przywrocony active.
 - 2026-10-16, po testach: rezygnujemy z generacji 2 i jej dobowej puli Search.
   Usunieto dzienny Search tier z routera, ustawien i `/quota`; pozostaje
   miesieczna pula Gemini 3+ (strict nadal blokuje UNKNOWN). Lokalne 100 prob

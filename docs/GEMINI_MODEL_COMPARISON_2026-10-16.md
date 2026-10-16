@@ -1,0 +1,157 @@
+# Gemini 3: porownanie tokenow i Search, 2026-10-16
+
+## Zakres i warunki
+
+Wykonano zatwierdzone 6 wywolan: 3 modele x 2 identyczne pytania.
+Wszystkie zwrocily HTTP 200. Bez retry, fallbacku, historii rozmowy
+i lokalnego formatowania. Adapter dodawal aktualna date. Google Search
+wlaczony; domyslne ustawienia generowania i myslenia, timeout 90 s.
+Limit 120 slow byl instrukcja, nie twardym limitem tokenow.
+Nie zmieniano produkcyjnej listy modeli ani polityki routingu.
+Bot byl zatrzymany na czas pomiaru, potem przywrocony i potwierdzony active.
+
+Projekt: `gen-lang-client-0021067516`.
+Wersja modelu zwrocona przez API w kazdym przypadku byla zgodna z zadana.
+Data wszystkich wywolan: 16 pazdziernika 2026.
+Czas CEST = UTC + 2 godziny; dzien Pacific zaczal sie o 07:00 UTC.
+
+Wspolny prefiks pytan (dokladna tresc wyslana do adaptera):
+
+> Uzyj Google Search do sprawdzenia aktualnych danych. Odpowiedz po polsku
+> w najwyzej 120 slowach, podaj daty i zrodla.
+
+- P1: `Dlaczego Nikkei 225 spadal w ostatnim tygodniu?`
+- P2: `Jaka jest najnowsza decyzja Europejskiego Banku Centralnego w sprawie stop procentowych? Podaj date decyzji i poziom stopy depozytowej.`
+
+## Wyniki pojedynczych wywolan
+
+Input = `promptTokenCount`, odpowiedz = `candidatesTokenCount`,
+myslenie = `thoughtsTokenCount`, razem = `totalTokenCount`.
+Search = liczba elementow `groundingMetadata.webSearchQueries`.
+Chunks/supports to liczby elementow grounding, nie jednostki billingowe.
+
+| Nr | Model | Pytanie | Start UTC (CEST) | Czas s | Input | Odpowiedz | Myslenie | Razem | Search | Chunks | Supports |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | gemini-3.6-flash | P1 | 19:37:54 (21:37:54) | 13.903 | 297 | 355 | 2076 | 2728 | 1 | 3 | 7 |
+| 2 | gemini-3.5-flash-lite | P1 | 19:38:23 (21:38:23) | 3.293 | 83 | 351 | brak pola | 434 | 2 | 5 | 7 |
+| 3 | gemini-3.1-flash-lite | P1 | 19:38:41 (21:38:41) | 3.179 | 83 | 377 | brak pola | 460 | 3 | 9 | 7 |
+| 4 | gemini-3.6-flash | P2 | 19:38:59 (21:38:59) | 8.482 | 335 | 268 | 1126 | 1729 | 3 | 3 | 8 |
+| 5 | gemini-3.5-flash-lite | P2 | 19:39:23 (21:39:23) | 2.406 | 101 | 191 | brak pola | 292 | 2 | 4 | 4 |
+| 6 | gemini-3.1-flash-lite | P2 | 19:39:40 (21:39:40) | 2.335 | 101 | 244 | brak pola | 345 | 2 | 4 | 6 |
+
+Dla Lite API nie zwrocilo `thoughtsTokenCount`; raportowane total jest
+rowne input + odpowiedz. Nie dopisujemy nieobserwowanej wartosci do metadanych.
+Roznice input mimo identycznej tresci sa obserwacja API, nie dowodem na
+konkretny sposob liczenia wewnetrznych instrukcji lub narzedzi.
+
+## Sumy porownawcze: tylko ten test
+
+| Model | Wywolania | Input | Odpowiedz | Raportowane myslenie | Razem | Search | Sredni czas s |
+|---|---:|---:|---:|---|---:|---:|---:|
+| gemini-3.6-flash | 2 | 632 | 623 | 3202 | 4457 | 4 | 11.193 |
+| gemini-3.5-flash-lite | 2 | 184 | 542 | brak pola | 726 | 4 | 2.850 |
+| gemini-3.1-flash-lite | 2 | 184 | 621 | brak pola | 805 | 5 | 2.757 |
+| Lacznie | 6 | 1000 | 1786 | 3202 jawnie raportowane | 5988 | 13 | 5.600 |
+
+W tej malej probce 3.5 Flash-Lite zuzywal najmniej tokenow lacznie.
+3.1 Flash-Lite byl nieco szybszy, ale uruchomil o jedno wyszukiwanie wiecej.
+Nie jest to reprezentatywny benchmark ani porownanie cen: modele moga miec
+rozne stawki, a wynik zalezy od pytania i losowosci generowania.
+Nie zweryfikowano niezaleznie twierdzen finansowych w odpowiedziach.
+Nie zmieniamy automatycznie modelu produkcyjnego na podstawie dwoch prob.
+
+## Dokladne wyszukiwania zwrocone przez API
+
+1. `Nikkei 225 fall October 2026`
+2. `Nikkei 225 spadki pazdziernik 2026`; `Nikkei 225 fall October 2026 reason`
+3. `why did Nikkei 225 fall week of October 9 2026 to October 16 2026`;
+   `Nikkei 225 performance last week October 2026`;
+   `dlaczego Nikkei 225 spadał w październiku 2026`
+4. `ECB deposit facility rate latest decision 2026`;
+   `ECB interest rate decision September 2026`;
+   `ECB interest rate decision October 2026`
+5. `ECB interest rate decision September 2026 October 2026`;
+   `EBC decyzja stopy procentowe 2026`
+6. `ECB interest rate decision October 2026`;
+   `najnowsza decyzja EBC stopy procentowe październik 2026`
+
+## Odpowiedzi: streszczenia, nie zweryfikowane fakty
+
+- Nr 1: model przypisal tygodniowy spadek Nikkei o 5,37% wyprzedazy AI,
+  inflacji USA i drogiej ropie. Wskazal The Japan Times, BBN Times i Morningstar.
+- Nr 2: model podal ok. 5,4% spadku, problemy finansowania AI i odczyt CPI.
+  Wskazal The Japan Times, Invezz i Forex Club. Tekst zawieral niezreczne
+  sformulowania i niejednoznaczny opis inflacji.
+- Nr 3: model wymienil technologie, inflacje i rope; podal dzienny spadek
+  4,9% 15 pazdziernika. Wskazal Investing.com, The Japan Times i Invezz.
+- Nr 4: model wskazal decyzje EBC z 10 wrzesnia 2026, podwyzke o 25 pb
+  i stope depozytowa 2,50%; jako zrodlo podal EBC.
+- Nr 5: model podal te same date, podwyzke i stope, wskazujac ECB / Bank.pl.
+- Nr 6: model podal te same date, podwyzke i stope; widoczna odpowiedz
+  konczyla sie pustym naglowkiem "Zrodla:", mimo obecnych metadanych grounding.
+
+Pelne odpowiedzi i surowe metadane zapisano prywatnie na Pi poza repozytorium:
+`~/.local/state/eclipsis/gemini3-comparison-20261016T193644Z/`.
+Kopia znajduje sie w artefaktach sesji. Nie sa to tresci potwierdzone przez
+operatora; ponowne generowanie moze zwrocic inne wyniki.
+
+## Liczniki Monitoring i lokalne
+
+Odczyty przez ADC/curl, z paginacja, od polnocy Pacific do chwili pomiaru.
+Przed: 19:37:54 UTC. Po: 19:42:44 UTC, ok. 181 s po ostatniej odpowiedzi.
+
+| Licznik | Przed | Po | Przyrost |
+|---|---:|---:|---:|
+| Lokalny licznik wszystkich prob Gemini | 4 | 10 | 6 |
+| Search DELTA, model gemini-3 | 1 | 7 | 6 |
+| Generation DELTA, gemini-3.6-flash | 1 | 3 | 2 |
+| Generation DELTA, gemini-3.5-flash-lite | brak serii | 2 | 2 nowe |
+| Generation DELTA, gemini-3.1-flash-lite | brak serii | 2 | 2 nowe |
+| Runtime Search project | 1 | 4 | 3 widoczne |
+| Runtime Search project/user | 1 | 4 | 3 widoczne |
+
+Runtime nie odzwierciedlal jeszcze wszystkich szesciu prob w ostatnim
+odczycie. Nie interpretujemy tego jako utraty danych ani innej taryfy:
+mozliwe jest opoznienie publikacji. Project i project/user to osobne widoki,
+nie sumujemy ich. Search DELTA liczy w tej probie 6 zadan, podczas gdy
+odpowiedzi zawieraja 13 zapytan wyszukiwarki.
+
+## Jutro: porownanie z billingiem
+
+Stan podany przez operatora przed dzisiejszymi udanymi testami:
+SKU `7166-DCCD-7D46` ("Generate content search query gemini 3 free"):
+13 jednostek, wszystkie z 15 pazdziernika. Wczesniej widoczne tokeny 3.6:
+input 1460, output 10962. To odczyt operatora, nie eksport billingowy.
+
+Dzisiejszy wczesniejszy pojedynczy test o 19:10 UTC (21:10 CEST):
+3.6 Flash, input 318, odpowiedz 302, myslenie 1470, razem 2090,
+2 wyszukiwania. Trzy odrzucone proby modeli 2.5 nie zwrocily usageMetadata.
+
+| Zakres udanych testow 16 pazdziernika | Input | Odpowiedz | Myslenie jawne | Razem | Search |
+|---|---:|---:|---:|---:|---:|
+| 3.6 Flash: wczesniejszy test + dwa obecne | 950 | 925 | 4672 | 6547 | 6 |
+| 3.5 Flash-Lite: dwa obecne | 184 | 542 | brak pola | 726 | 4 |
+| 3.1 Flash-Lite: dwa obecne | 184 | 621 | brak pola | 805 | 5 |
+| Suma dzisiejszych 7 udanych wywolan | 1318 | 2088 | 4672 | 8078 | 15 |
+
+Lista porownania na 17 pazdziernika:
+
+1. Ten sam projekt, zakres 15-16 pazdziernika, grupowanie po SKU; sprawdzic
+   tez osobno 16 pazdziernika i strefe czasowa raportu.
+2. Search free: hipoteza 13 historycznych + 15 dzisiejszych = **28** jednostek.
+   Dla samego testu szesciu wywolan przyrost wynosi **13** wedlug metadanych.
+   To prognoza do weryfikacji, nie saldo zwrocone przez API ani dowod faktury.
+3. Sprawdzic tez platny SKU Search, nie tylko free.
+4. Porownac input i output osobno dla kazdego modelu; nie sumowac tokenow
+   roznych modeli jako wspolnej pozycji cenowej.
+5. Jesli billing wlicza myslenie do output, kandydat do porownania dla
+   dzisiejszego 3.6 to **5597** (925 + 4672) output i **950** input.
+   Dla Lite: odpowiednio 542/184 i 621/184.
+6. Przy niezmienionym zakresie i bez innego uzycia historyczne 3.6 SKU moglyby
+   pokazac input **2410** (1460 + 950) i output **16559** (10962 + 5597).
+   To warunkowe przewidywanie; jednostki, korekty i opoznienia trzeba sprawdzic.
+7. Brak aktualizacji nie oznacza darmowego wywolania. Zapisac czas odczytu,
+   ilosc, jednostke i koszt kazdego SKU; nowe aski po tym tescie trzeba doliczyc.
+
+Eksport BigQuery nie byl wlaczany. Nie wysylano testowych wiadomosci Telegram;
+wywolania szly bezposrednio przez ten sam adapter i licznik co bot.
