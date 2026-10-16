@@ -1,12 +1,22 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-10-15.
+Ostatnia aktualizacja: 2026-10-16.
 **Następne zadanie: ustalić wiarygodne źródło pozostałego darmowego Search allowance i jego okna rozliczeniowego; read-only Monitoring na Pi działa.**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-16: operator wybral docelowo Gemini 2.5 jako pierwsza pule dobowa
+  (reset Pacific), a Gemini 3 jako fallback z wlasnym limitem rolling 30 dni.
+  Polityka nie jest wdrozona: pojedynczy test 2.5 z Search zwrocil HTTP 404
+  "no longer available to new users", mimo HTTP 200 dla metadanych modelu.
+  Wykonano dokladnie jedna probe, bez retry/fallbacku; lokalny licznik 0 -> 1/100.
+  Brak odpowiedzi, usageMetadata i dowodu wykonania Search. Monitoring przed
+  i 181 s po probie nie zwrocil dzisiejszych serii Search/generation/runtime.
+  Bot zostal przywrocony i potwierdzony active; konfiguracja modeli bez zmian.
+  Nastepny krok: ustalic dostepny model dla puli dobowej; samo models.get nie
+  wystarcza do potwierdzenia dostepu do generateContent.
 - `/ask` korzysta z **Gemini Developer API**; modele z jednej listy
   `GEMINI_API_MODELS=gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite`,
   iterowanej po kolei. Bez jawnie włączonego Google Search — odpowiedzi nie

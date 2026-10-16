@@ -246,6 +246,36 @@ Operator references: [Gemini pricing](https://ai.google.dev/gemini-api/docs/pric
 Re-check current pricing, units, pool scope, eligible models, and reset boundaries
 before any paid/live test; Search allowance is not a token-generation cost cap.
 
+#### Single Gemini 2.5 access test, 2026-10-16
+
+The operator reduced the proposed ten-request test to exactly one request.
+At 18:36:09 UTC, the existing adapter and persistent limiter sent a
+`gemini-2.5-flash:generateContent` request with Google Search enabled, asking
+why Nikkei 225 fell over the last week. There were no retries or fallback.
+HTTP 404 arrived after 0.603 s: "This model models/gemini-2.5-flash is no
+longer available to new users." The error suggested `gemini-3.8-flash`, but
+that model was not tested or configured.
+
+Earlier `models.get` returned HTTP 200 and advertised `generateContent` for
+2.5 Flash, Flash-Lite and Pro. Metadata access therefore does not prove
+generation access. This test establishes rejection of 2.5 Flash for this key,
+not rejection of every 2.5 variant. Service Usage exposed family `gemini-2.5`
+Search limits of 1500/day free-tier and 5000/day paid-tier; these definitions
+alone do not establish this billing-enabled project's free allowance.
+
+The local Pacific-day counter increased from 0 to 1/100 because failed
+outbound attempts count. No answer or usageMetadata was returned; token usage
+is unavailable, not a measured zero. Before/after Monitoring reads for the
+current Pacific day returned no Search, generation or runtime Search series,
+including the read at 18:39:11 UTC, 181 s after the response. Empty series do
+not prove zero billing. Private raw evidence was retained outside the repo.
+The bot was restored and verified active; no production configuration changed.
+
+The requested future routing order is Gemini 2.5 daily pool first (Pacific
+midnight reset), then Gemini 3 with an operator-defined rolling 30-day cap.
+It remains unimplemented pending a usable daily-pool model and allowance
+mapping. A rolling 30-day cap is not a calendar-month billing guarantee.
+
 #### Raspberry Pi over SSH: operator verification
 
 These steps are a handoff checklist, not evidence that cloud or live access
