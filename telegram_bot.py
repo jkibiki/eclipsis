@@ -26,6 +26,8 @@ from services.logging_config import get_logger, request_id, setup_logging
 load_dotenv()
 
 logger = get_logger("bot")
+from services.telegram_formatting import format_ask_messages
+
 MAX_MESSAGE_LENGTH = 3900
 CONFIRMATION_TTL = 300
 COMMANDS = (
@@ -205,9 +207,12 @@ class TelegramClient:
         return result
 
     def send_message(
-        self, chat_id: int, text: str, reply_markup: dict[str, Any] | None = None
+        self, chat_id: int, text: str, reply_markup: dict[str, Any] | None = None,
+        *, parse_mode: str | None = None,
     ) -> None:
         data: dict[str, Any] = {"chat_id": chat_id, "text": text}
+        if parse_mode is not None:
+            data["parse_mode"] = parse_mode
         if reply_markup is not None:
             data["reply_markup"] = reply_markup
         self._call("sendMessage", data)
@@ -416,8 +421,8 @@ def handle_message(
                     user_id=allowed_user_id, monitor=monitor, retry=retry,
                 )
                 if answer is not None:
-                    for start in range(0, len(answer), MAX_MESSAGE_LENGTH):
-                        telegram.send_message(chat_id, answer[start:start + MAX_MESSAGE_LENGTH])
+                    for message in format_ask_messages(answer, MAX_MESSAGE_LENGTH):
+                        telegram.send_message(chat_id, message, parse_mode="HTML")
                     logger.info("Telegram message sent", extra={
                         "action": "response", "context": {"command": command},
                     })

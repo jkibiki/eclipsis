@@ -319,6 +319,22 @@ The financial claims in the model's answer were not independently verified.
 Raw evidence remains private outside the repository; the bot was restored
 and verified active, with production configuration unchanged.
 
+#### Telegram answer formatting
+
+Gemini receives a short style instruction: concise opening, short paragraphs,
+simple lists, no tables or nested headings, and a separate sources section.
+This is not a hard output-token cap.
+
+Only `/ask` answers pass through `services/telegram_formatting.py`.
+The renderer escapes arbitrary HTML, converts a conservative Markdown subset
+(bold, italic, inline code, HTTP(S) links, headings, lists and fenced code),
+removes separator lines and sends independently valid Telegram HTML chunks.
+Chunk limits account for UTF-16 units, including emoji. Paragraph boundaries
+are preferred; oversized lines split at spaces where possible. Unsupported
+Markdown remains literal rather than being interpreted as arbitrary HTML.
+No second LLM is used for this rendering; it does not verify or rewrite facts.
+Other bot commands, including `/quota`, retain plain-text delivery.
+
 #### Raspberry Pi over SSH: operator verification
 
 These steps are a handoff checklist, not evidence that cloud or live access

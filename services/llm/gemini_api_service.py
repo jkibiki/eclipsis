@@ -81,7 +81,12 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         url = self.endpoint.format(model=quote(model, safe=""))
         # The model has no clock; without the date it guesses from its training data.
         prompt = (f"Aktualna data: {date.today().isoformat()}. To prawdziwa bieżąca data, "
-                  f"nie hipotetyczna.\n\n{question}")
+                  "nie hipotetyczna.\n"
+                  "Odpowiadaj czytelnie dla Telegrama: najpierw krótka odpowiedź, "
+                  "potem krótkie akapity i proste listy. Bez tabel i wielopoziomowych "
+                  "nagłówków. Dostosuj szczegółowość do pytania. "
+                  "Źródła z linkami umieść w osobnej sekcji.\n\n"
+                  f"{question}")
         payload = {"contents": [{"parts": [{"text": prompt}]}]}
         if self.google_search:
             payload["tools"] = [{"google_search": {}}]

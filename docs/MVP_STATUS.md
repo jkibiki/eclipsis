@@ -7,6 +7,10 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-16: `/ask` otrzymal renderer bez lokalnego LLM: bezpieczny Telegram
+  HTML, naglowki, pogrubienia, kursywa, listy, linki i kod; akapity oraz podzial
+  dlugich wiadomosci z uwzglednieniem UTF-16. Prompt Gemini zawiera wskazowki
+  czytelnego stylu. `/quota` bez zmiany trybu wysylki.
 - 2026-10-16: poprawiono czytelnosc `/quota`: osobne sekcje, puste linie,
   punkty i wciete szczegoly kazdej serii, krotsze daty UTC i nazwy metryk
   bez wspolnego prefiksu. Bez zmian semantyki licznikow/UNKNOWN ani limitow.

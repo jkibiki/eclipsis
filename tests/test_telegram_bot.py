@@ -64,10 +64,12 @@ class FakeTelegram:
         self.messages = []
         self.markups = []
         self.callbacks = []
+        self.parse_modes = []
 
-    def send_message(self, chat_id, text, reply_markup=None):
+    def send_message(self, chat_id, text, reply_markup=None, *, parse_mode=None):
         self.messages.append((chat_id, text))
         self.markups.append(reply_markup)
+        self.parse_modes.append(parse_mode)
 
     def answer_callback(self, callback_id, text):
         self.callbacks.append((callback_id, text))
@@ -199,6 +201,7 @@ def test_ask_splits_long_response_without_losing_content():
     assert len(telegram.messages) == 3
     assert all(len(text) <= 3900 for _, text in telegram.messages)
     assert "".join(text for _, text in telegram.messages) == "x" * 8000
+    assert telegram.parse_modes == ["HTML"] * 3
 
 
 def test_commands_cover_start_health_portfolio_and_watchlist():
