@@ -62,9 +62,54 @@ przed testem. Odpowiedzi i strony są niezaufanymi danymi, nie instrukcjami
 wykonania narzędzi lub zapisów do bazy. Lokalny model nie gwarantuje poprawności
 researchu ani nie może wymyślać źródeł.
 
-Scheduler briefingu, kontekst portfela i zapis raportów w PostgreSQL są
-odłożone do kolejnej fazy. Zainstalowany APScheduler obsługuje już ceny,
-ale nie oznacza działającego schedulera raportów.
+Scheduler briefingu i automatyczny kontekst portfela pozostają odłożone do
+kolejnej fazy. Fundament zapisu artefaktów opisano poniżej. Zainstalowany
+APScheduler obsługuje już ceny, ale nie oznacza działającego schedulera raportów.
+
+### Fundament trwałych briefingów (zaimplementowany)
+
+`briefing/storage_schemas.py`, `briefing/repository.py` i `briefing/pipeline.py`
+udostępniają osobny fundament zapisu i składania raportów. Nie uruchamiają
+automatycznie schedulera ani nie zmieniają `/ask` i istniejących stubów analitycznych.
+
+- `Briefing` przechowuje `instrument_note`, `daily_digest` i `weekly_digest`.
+  Notatka ma zakres `instrument` i identyfikator instrumentu; digest ma zakres
+  `portfolio`, `watchlist` lub `portfolio_watchlist`. To obecna pojedyncza
+  instalacja/portfel, nie granica autoryzacji ani model wieloużytkownikowy.
+- `BriefingRepository.save_*` dodaje nowy rekord, nigdy nie nadpisuje historii.
+  Zapis obejmuje metadane generowania/dostarczenia, tekst, JSON i nullable
+  `previous_briefing_id`. Repozytorium wykonuje `flush`; wywołujący kontroluje
+  `commit`/`rollback`, autoryzację oraz politykę retry.
+- `latest_previous` wybiera najnowszy `ready`/`partial` z tym samym typem,
+  zakresem i instrumentem, o `as_of` **ściśle wcześniejszym** od punktu odcięcia.
+  Remis rozstrzygają `generated_at`, potem `id`. Nieudane próby pozostają
+  zapisane (`failed`), ale nie są kontekstem. Ponowne generowanie tego samego
+  `as_of` jest nową wersją, nie wcześniejszym okresem.
+- `previous_context` zwraca jawne DTO: do 5 punktów po 160 znaków i do 10
+  aktywnych kluczy po 160 znaków; bez poprzedniego markdownu. Przy braku
+  punktów używa skrótu `summary`, przy braku historii zwraca `None`.
+  To ograniczenie znakowe, nie licznik tokenów.
+- `BriefingPipeline.process_instruments` grupuje portfolio/watchlistę po
+  instrumencie i szeregowo wywołuje dostarczony adapter `generate` raz na
+  instrument. Adapter otrzymuje `InstrumentGenerationInput`, w tym poprzedni
+  kontekst. Portfolio/watchlista są jawnym snapshotem wejściowym, nie są
+  automatycznie pobierane ani wysyłane do istniejącego dostawcy AI.
+- `assemble_daily` wybiera najnowszą poprawną notatkę na instrument w
+  przedziale `[start, end)`, filtruje zakres i składa do 6 aktywnych,
+  nowych/zaktualizowanych elementów. `assemble_weekly` składa zapisane dzienne
+  digesty tego samego zakresu (najnowsza wersja na `as_of`), do 12 elementów.
+  Deduplikacja używa `(instrument_id, item_key)`, preferując nowszy stan;
+  ranking to proste `high`/`medium`/`low`. `source_briefing_ids` zapisuje lineage.
+  `as_of` wyniku to `end`. Brak źródeł lub źródło `partial` daje `partial`.
+
+To podstawowy rollup, nie docelowa synteza AI ani pełne wykrywanie zmian.
+Klucze, novelty, confidence i źródła dostarcza adapter; walidacja schematu nie
+potwierdza faktów. Tygodniowy widzi wyłącznie elementy zachowane w dziennych
+digestach, nie pełną historię notatek. Pełny stan aktywnych tematów,
+research/porównywanie faktów, kontrola kompletności pokrycia, harmonogramy,
+budżety tokenów i zapytań, retry/idempotencja zadań oraz wysyłka Telegram
+pozostają do kolejnego PR. Treść jest niezaufana; przyszły adapter dostarczenia
+musi użyć bezpiecznego renderera, nie wykonywać poleceń z tekstu.
 
 ## Widok systemu
 
