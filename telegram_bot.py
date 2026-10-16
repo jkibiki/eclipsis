@@ -461,7 +461,7 @@ def _component(service: Any, default: str) -> str:
 
 def _quota_status(reader) -> str:
     """Report local attempt counts separately from remote Monitoring telemetry."""
-    lines = ["Gemini / Search quota — odczyt, bez zmian w GCP:"]
+    lines = ["GEMINI / SEARCH — QUOTA", "Odczyt danych, bez zmian w GCP.", "", "LOKALNY LIMIT"]
     try:
         limiter = DailyUsageLimiter.from_env("gemini", "GEMINI_API_DAILY_LIMIT")
         count = limiter.current_count()
@@ -469,8 +469,9 @@ def _quota_status(reader) -> str:
         current = "niedostępny" if count is None else str(count)
         limit = "bez limitu" if limiter.limit == 0 else str(limiter.limit)
         lines.append(
-            f"Lokalne próby API: {current}/{limit}; dzień Pacific {day} "
-            "(America/Los_Angeles). Każda próba HTTP, także fallback, jest liczona."
+            f"• Lokalne próby API: {current}/{limit}\n"
+            f"  Dzień Pacific: {day} (America/Los_Angeles).\n"
+            "  Każda próba HTTP, także fallback, jest liczona."
         )
     except Exception as exc:
         lines.append(f"Lokalny licznik: niedostępny ({type(exc).__name__}).")
@@ -486,10 +487,11 @@ def _quota_status(reader) -> str:
          if item.strip()),
         "domyślny",
     )
+    lines.extend(["", "KONFIGURACJA"])
     lines.append(
-        f"Router: {'włączony' if router_enabled else 'wyłączony'}; "
-        f"Google Search: {'włączony' if search_enabled else 'wyłączony'}; "
-        "wybrany tier/model: " + (
+        f"• Router: {'włączony' if router_enabled else 'wyłączony'}\n"
+        f"• Google Search: {'włączony' if search_enabled else 'wyłączony'}\n"
+        "• Model: " + (
             "brak — allowance nie jest zweryfikowane; skonfigurowane modele: "
             f"monthly={os.getenv('GEMINI_SEARCH_MONTHLY_MODEL', '') or 'brak'}"
             if router_enabled
@@ -505,41 +507,51 @@ def _quota_status(reader) -> str:
         )
         return "\n".join(lines)
     lines.append(
-        f"Cloud Monitoring: {report.status}; projekt={report.project_id or 'nieustawiony'}; "
-        f"zakres={report.scope}; źródło={report.source}."
+        f"\nCLOUD MONITORING\n"
+        f"• Status: {report.status}\n"
+        f"• Projekt: {report.project_id or 'nieustawiony'}\n"
+        f"• Zakres: {report.scope}\n"
+        f"• Źródło: {report.source}"
     )
     lines.append(
-        f"Okno dzienne: {report.daily_window[0].isoformat()} – "
-        f"{report.daily_window[1].isoformat()} (Pacific midnight/DST)."
+        f"\nOKNA POMIARU (UTC)\n"
+        f"• Okno dzienne (od północy Pacific):\n"
+        f"  {report.daily_window[0]:%Y-%m-%d %H:%M} – "
+        f"{report.daily_window[1]:%Y-%m-%d %H:%M}"
     )
     lines.append(
-        f"Okno miesięczne telemetryczne: rolling 30d "
-        f"({report.monthly_window[0].isoformat()} – {report.monthly_window[1].isoformat()}); "
-        "nie jest potwierdzeniem okresu rozliczeniowego."
+        f"• Okno miesięczne telemetryczne: rolling 30d\n"
+        f"  {report.monthly_window[0]:%Y-%m-%d %H:%M} – "
+        f"{report.monthly_window[1]:%Y-%m-%d %H:%M}\n"
+        "  To nie jest potwierdzony okres rozliczeniowy."
     )
     age = report.latest_sample_age_seconds
     lines.append(
-        "Najnowsza próbka: "
+        "• Najnowsza próbka: "
         + (f"{int(age)} s temu" if age is not None else "brak")
         + f"; status={report.status}."
     )
     lines.append(
-        "Pozostały darmowy allowance Google Search: UNKNOWN — metryki quota usage/limit "
-        "nie dowodzą limitu darmowych wyszukiwań ani jego okna."
+        "\nDARMOWY SEARCH\n"
+        "Pozostały darmowy allowance Google Search: UNKNOWN\n"
+        "  Metryki quota usage/limit nie dowodzą limitu darmowych\n"
+        "  wyszukiwań ani jego okna."
     )
+    lines.extend(["", "SERIE TELEMETRYCZNE"])
     for item in report.observations[:6]:
         value = "UNKNOWN" if item.value is None else str(item.value)
         labels = item.dimensions.get("metric_labels") or {}
         lines.append(
-            f"{item.metric_type} [{item.metric_kind}, {item.unit or 'unit unspecified'}]="
-            f"{value}; okno={item.dimensions.get('window', 'nieokreślone')}; "
-            f"etykiety={labels}; "
-            f"obserwacja={item.observed_at.isoformat() if item.observed_at else 'brak'}"
-            + (f"; {item.reason}" if item.reason else "")
+            f"\n• {item.metric_type.removeprefix('generativelanguage.googleapis.com/quota/')}"
+            f" [{item.metric_kind}, {item.unit or 'unit unspecified'}]={value}\n"
+            f"  okno={item.dimensions.get('window', 'nieokreślone')}\n"
+            f"  Etykiety: {', '.join(f'{key}={val}' for key, val in labels.items() if val) or 'brak'}\n"
+            f"  Obserwacja UTC: {item.observed_at.strftime('%Y-%m-%d %H:%M:%S') if item.observed_at else 'brak'}"
+            + (f"\n  Uwaga: {item.reason}" if item.reason else "")
         )
     if len(report.observations) > 6:
         lines.append(
-            f"Pokazano 6 z {len(report.observations)} serii/okien telemetrycznych; "
+            f"\nPokazano 6 z {len(report.observations)} serii/okien telemetrycznych; "
             "pozostałe pominięto, nie zsumowano."
         )
     if report.reason:

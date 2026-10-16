@@ -7,6 +7,10 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-16: poprawiono czytelnosc `/quota`: osobne sekcje, puste linie,
+  punkty i wciete szczegoly kazdej serii, krotsze daty UTC i nazwy metryk
+  bez wspolnego prefiksu. Bez zmian semantyki licznikow/UNKNOWN ani limitow.
+  Walidacja: 66 testow Telegram; raport nadal dzielony na wiadomosci.
 - 2026-10-16, 21:59-22:01 CEST: druga seria porownawcza, po dwa pytania
   na 3.8 Flash, 3.1 Pro Preview i 3 Flash Preview. Wszystkie 6 HTTP 200,
   bez retry/fallbacku; 14582 tokeny, 15 wyszukiwan. Search Monitoring 7 -> 13,
