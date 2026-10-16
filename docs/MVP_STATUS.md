@@ -7,6 +7,16 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-16, 21:10 CEST: wykonano jedno zapytanie Gemini 3.6 Flash z Search,
+  bez retry/fallbacku, z billingowym punktem odniesienia operatora 13 jednostek
+  Search free (wszystkie z 15 pazdziernika). HTTP 200; odpowiedz zawierala
+  2 webSearchQueries, 3 groundingChunks, 5 groundingSupports. Tokeny:
+  input 318, output 302, thinking 1470, total 2090. Lokalny licznik 3 -> 4/100
+  (pierwsze trzy dzisiejsze proby to odrzucone modele 2.5, nie udane aski).
+  Po 181 s Monitoring: Search +1, generation +1; runtime Search bez serii.
+  Billingowego wyniku 15 nie potwierdzono: 13 + 2 to hipoteza do porownania
+  po aktualizacji dashboardu, nie saldo zwrocone przez API. Eksport billingowy
+  nie jest wlaczany, zgodnie z decyzja operatora. Bot ponownie active.
 - 2026-10-16: operator wybral docelowo Gemini 2.5 jako pierwsza pule dobowa
   (reset Pacific), a Gemini 3 jako fallback z wlasnym limitem rolling 30 dni.
   Polityka nie jest wdrozona: pojedynczy test 2.5 z Search zwrocil HTTP 404

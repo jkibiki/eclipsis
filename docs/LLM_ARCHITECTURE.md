@@ -294,6 +294,31 @@ evidence of a depleted Search quota or a universal shutdown for all users.
 The operator's next requested experiment is Gemini 3 counters versus the
 quota dashboard and billing SKU; no Gemini 3 request was sent in these tests.
 
+#### Gemini 3 versus billing baseline, 2026-10-16
+
+The operator declined billing export and reported a billing dashboard baseline
+of 13 units for free Search SKU `7166-DCCD-7D46`, all dated October 15.
+Exactly one `gemini-3.6-flash` request with Search was sent through the
+adapter/limiter at 19:10:29 UTC on October 16, with no retries or fallback.
+It returned HTTP 200 in 10.908 s and reported the same model version.
+
+| Measurement | Observed |
+|---|---|
+| Local Pacific-day attempts | 3 -> 4/100 (the previous three were rejected 2.5 attempts) |
+| Response Search queries | 2: `Japan Nikkei index October 2026`, `Nikkei 225 drop October 2026` |
+| Grounding chunks / supports | 3 / 5 |
+| Input / visible output / thinking / total tokens | 318 / 302 / 1470 / 2090 |
+| Monitoring before, current Pacific day | No Search, generation or runtime Search series |
+| Monitoring at 19:13:41 UTC, 181 s after completion | Search DELTA sum 1 (`gemini-3`), generation DELTA sum 1 (`gemini-3.6-flash`); runtime Search empty |
+
+The response did not include a cumulative billing Search count or a remaining
+allowance. A dashboard total of 15 (13 baseline plus two returned queries) is
+a comparison hypothesis, not a measured billing result. Confirm the updated
+SKU quantity with the same dashboard date range after billing ingestion.
+The financial claims in the model's answer were not independently verified.
+Raw evidence remains private outside the repository; the bot was restored
+and verified active, with production configuration unchanged.
+
 #### Raspberry Pi over SSH: operator verification
 
 These steps are a handoff checklist, not evidence that cloud or live access
