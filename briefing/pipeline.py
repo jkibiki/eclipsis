@@ -68,7 +68,11 @@ class BriefingPipeline:
         self, *, start: datetime, end: datetime,
         scope_type: DigestScope = "portfolio_watchlist",
     ) -> Briefing:
-        """Basic weekly rollup from stored daily digests; no additional research."""
+        """Roll up stored daily digests, treating equal as_of as revisions.
+
+        Callers must reuse stable daily window endpoints on retry; this layer
+        does not infer local calendar days or normalize timestamps to midnight.
+        """
         return self._assemble(
             start=start, end=end, scope_type=scope_type, weekly=True
         )

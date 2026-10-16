@@ -101,6 +101,9 @@ automatycznie schedulera ani nie zmieniają `/ask` i istniejących stubów anali
   Deduplikacja używa `(instrument_id, item_key)`, preferując nowszy stan;
   ranking to proste `high`/`medium`/`low`. `source_briefing_ids` zapisuje lineage.
   `as_of` wyniku to `end`. Brak źródeł lub źródło `partial` daje `partial`.
+  Wywołujący ustala stabilne granice okien (z uwzględnieniem strefy użytkownika)
+  i ponawia zadanie z tym samym `end`, nie z bieżącym zegarem. Różne `as_of`
+  oznaczają różne okresy; pipeline nie zgaduje lokalnego dnia kalendarzowego.
 
 To podstawowy rollup, nie docelowa synteza AI ani pełne wykrywanie zmian.
 Klucze, novelty, confidence i źródła dostarcza adapter; walidacja schematu nie
