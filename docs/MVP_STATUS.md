@@ -15,8 +15,13 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
   Brak odpowiedzi, usageMetadata i dowodu wykonania Search. Monitoring przed
   i 181 s po probie nie zwrocil dzisiejszych serii Search/generation/runtime.
   Bot zostal przywrocony i potwierdzony active; konfiguracja modeli bez zmian.
-  Nastepny krok: ustalic dostepny model dla puli dobowej; samo models.get nie
-  wystarcza do potwierdzenia dostepu do generateContent.
+  Kolejne pojedyncze proby Flash-Lite (18:48 UTC) i Pro (18:52 UTC) takze
+  zwrocily HTTP 404 "no longer available to new users", bez retry/fallbacku.
+  Licznik lokalny wzrosl 1 -> 2 -> 3/100; brak usageMetadata i nowych serii
+  Monitoring po 181 s. Wszystkie trzy sprawdzone warianty 2.5 sa zablokowane.
+  Nastepny krok uzgodniony z operatorem: kontrolowany test Gemini 3,
+  porownanie licznikow z quota dashboard i billing SKU (osobne jednostki
+  oraz opoznienia publikacji). Samo models.get nie potwierdza generateContent.
 - `/ask` korzysta z **Gemini Developer API**; modele z jednej listy
   `GEMINI_API_MODELS=gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite`,
   iterowanej po kolei. Bez jawnie włączonego Google Search — odpowiedzi nie

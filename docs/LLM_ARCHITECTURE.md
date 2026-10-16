@@ -276,6 +276,24 @@ midnight reset), then Gemini 3 with an operator-defined rolling 30-day cap.
 It remains unimplemented pending a usable daily-pool model and allowance
 mapping. A rolling 30-day cap is not a calendar-month billing guarantee.
 
+Follow-up tests checked the other two 2.5 variants, one Search-enabled
+request per model, with the same question, adapter and limiter:
+
+| Model | Request time UTC | HTTP / duration | Local counter |
+|---|---|---|---|
+| `gemini-2.5-flash-lite` | 18:48:13 | 404 / 0.568 s | 1 -> 2/100 |
+| `gemini-2.5-pro` | 18:52:27 | 404 / 0.607 s | 2 -> 3/100 |
+
+Both responses explicitly said the model was "no longer available to new
+users". No retries, fallback, answer or usageMetadata occurred. Monitoring
+reads about 181 seconds after each response still returned no current-day
+Search, generation or runtime Search series. The bot was restored and
+verified active after each test. All three tested 2.5 variants are therefore
+unusable through this key's current `generateContent` access; this is not
+evidence of a depleted Search quota or a universal shutdown for all users.
+The operator's next requested experiment is Gemini 3 counters versus the
+quota dashboard and billing SKU; no Gemini 3 request was sent in these tests.
+
 #### Raspberry Pi over SSH: operator verification
 
 These steps are a handoff checklist, not evidence that cloud or live access
