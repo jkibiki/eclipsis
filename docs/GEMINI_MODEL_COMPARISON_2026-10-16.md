@@ -155,3 +155,108 @@ Lista porownania na 17 pazdziernika:
 
 Eksport BigQuery nie byl wlaczany. Nie wysylano testowych wiadomosci Telegram;
 wywolania szly bezposrednio przez ten sam adapter i licznik co bot.
+
+## Druga seria: 3.8 Flash, Pro Preview i Flash Preview
+
+Na dodatkowe polecenie operatora wykonano kolejne 6 wywolan:
+po dwa na `gemini-3.8-flash`, `gemini-3.1-pro-preview`,
+`gemini-3-flash-preview`. Te same P1/P2, prefiks, adapter, data,
+Google Search i domyslne generowanie; timeout 90 s.
+Wszystkie HTTP 200, wersje odpowiedzi zgodne z zadanymi modelami.
+Bez retry/fallbacku; produkcyjna konfiguracja bez zmian.
+Bot przywrocony i potwierdzony active.
+
+### Pojedyncze wyniki drugiej serii
+
+| Nr | Model | Pytanie | Start UTC (CEST) | Czas s | Input | Odpowiedz | Myslenie | Razem | Search | Chunks | Supports |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| B1 | gemini-3.8-flash | P1 | 19:59:06 (21:59:06) | 9.848 | 281 | 415 | 567 | 1263 | 2 | 9 | 9 |
+| B2 | gemini-3.1-pro-preview | P1 | 19:59:31 (21:59:31) | 25.529 | 317 | 376 | 2487 | 3180 | 2 | 3 | 9 |
+| B3 | gemini-3-flash-preview | P1 | 20:00:11 (22:00:11) | 12.542 | 792 | 277 | 1884 | 2953 | 3 | 4 | 6 |
+| B4 | gemini-3.8-flash | P2 | 20:00:39 (22:00:39) | 10.249 | 284 | 309 | 738 | 1331 | 2 | 6 | 7 |
+| B5 | gemini-3.1-pro-preview | P2 | 20:01:04 (22:01:04) | 22.424 | 376 | 365 | 2389 | 3130 | 3 | 9 | 11 |
+| B6 | gemini-3-flash-preview | P2 | 20:01:41 (22:01:41) | 12.177 | 747 | 267 | 1711 | 2725 | 3 | 10 | 8 |
+
+### Sumy i porownanie wszystkich szesciu modeli
+
+Kazdy wiersz ponizej obejmuje tylko dwa porownawcze pytania danego modelu,
+bez wczesniejszego pojedynczego testu 3.6.
+
+| Model | Input | Odpowiedz | Myslenie | Razem | Search | Sredni czas s |
+|---|---:|---:|---|---:|---:|---:|
+| gemini-3.5-flash-lite | 184 | 542 | brak pola | 726 | 4 | 2.850 |
+| gemini-3.1-flash-lite | 184 | 621 | brak pola | 805 | 5 | 2.757 |
+| gemini-3.8-flash | 565 | 724 | 1305 | 2594 | 4 | 10.049 |
+| gemini-3.6-flash | 632 | 623 | 3202 | 4457 | 4 | 11.193 |
+| gemini-3-flash-preview | 1539 | 544 | 3595 | 5678 | 6 | 12.360 |
+| gemini-3.1-pro-preview | 693 | 741 | 4876 | 6310 | 5 | 23.977 |
+
+Druga seria: input 2797, odpowiedz 2009, myslenie 9776,
+razem **14582 tokeny**, **15 wyszukiwan**.
+W tej probce Lite nadal wygrywaja liczba tokenow i czasem; sposrod pozostalych
+3.8 Flash mial najmniej tokenow. Nie jest to ranking kosztu pienieznego ani
+zweryfikowanej jakosci; nie zmierzono stawek billingowych i poprawnosci faktow.
+Kolejnosc prob byla stala, a nie losowana; po dwa pytania nie wystarczaja
+do wnioskow statystycznych.
+
+### Wyszukiwania drugiej serii
+
+- B1: `Nikkei 225 why falling this week`; `Nikkei 225 news`.
+- B2: `"Nikkei 225" fall October 2026`; `"Nikkei 225" drop October 2026`.
+- B3: `Nikkei 225 index news October 16 2026`;
+  `Nikkei 225 performance last week October 2026 reasons`;
+  `Nikkei 225 fall reasons October 2026`.
+- B4: `decyzja EBC stopy procentowe stopa depozytowa najnowsza`;
+  `ECB interest rate decision latest deposit facility rate`.
+- B5: `European Central Bank deposit rate October 2026`;
+  `EBC stopy procentowe październik 2026`;
+  `"ECB interest rate decision" October 2026`.
+- B6: `ECB interest rate decision October 2026`;
+  `decyzja EBC stopy procentowe październik 2026`;
+  `ECB deposit facility rate October 2026`.
+
+Pelne odpowiedzi i metadane drugiej serii zachowano prywatnie:
+`~/.local/state/eclipsis/gemini3-comparison-20261016T195756Z/`
+oraz kopia w artefaktach sesji. Brak niezaleznej weryfikacji finansowych
+twierdzen modeli; metadane grounding same nie dowodza poprawnosci odpowiedzi.
+
+### Monitoring drugiej serii
+
+Baseline przed pierwszym wywolaniem; odczyt po o 20:04:55 UTC,
+okolo 181 s po ostatniej odpowiedzi. To samo okno dzienne Pacific.
+
+| Licznik | Przed | Po | Przyrost |
+|---|---:|---:|---:|
+| Lokalny licznik prob | 10 | 16 | 6 |
+| Search DELTA, gemini-3 | 7 | 13 | 6 |
+| Generation, gemini-3.8-flash | brak serii | 2 | 2 nowe |
+| Generation, gemini-3.1-pro | brak serii | 2 | 2 nowe |
+| Generation, gemini-3-flash | brak serii | 2 | 2 nowe |
+| Runtime Search project | 7 | 11 | 4 widoczne |
+| Runtime Search project/user | 7 | 11 | 4 widoczne |
+
+Monitoring upraszcza etykiety Preview do `gemini-3.1-pro` i `gemini-3-flash`;
+odpowiedzi generateContent podaly pelne wersje z `-preview`.
+Runtime nadal byl niepelny w chwili odczytu; nie sumujemy jego dwoch widokow.
+
+### Zaktualizowana checklista billingowa po obu seriach
+
+Ponizsze sumy zastepuja wczesniejsza prognoze **28**; tamta dotyczyla
+wylacznie stanu przed druga seria.
+
+- Dzis: **13 udanych wywolan** (1 wczesniejsze + 6 + 6), **30 wyszukiwan**
+  wedlug odpowiedzi, **22660 tokenow** lacznie.
+- Input dzis: **4115**; widoczna odpowiedz **4097**; jawnie raportowane
+  myslenie **14448**. Odrzucone proby 2.5 nie mialy usageMetadata.
+- Hipoteza Search free dla zakresu 15-16 pazdziernika:
+  **13 historycznych + 30 dzisiejszych = 43**.
+  To nie potwierdzony odczyt billingu; sprawdzic tez platny SKU i opoznienie.
+- Dodatkowe pozycje tokenowe do uzgodnienia w billingu (input / odpowiedz +
+  myslenie, jesli billing grupuje je jako output):
+  - 3.8 Flash: **565 / 2029**.
+  - 3.1 Pro Preview: **693 / 5617**.
+  - 3 Flash Preview: **1539 / 4139**.
+- Wczesniejsze liczby dla 3.6 i obu Lite pozostaja bez zmian.
+- Lokalny licznik **16** obejmuje 13 udanych wywolan i 3 odrzucone proby 2.5.
+  Dzisiejszy Search Monitoring **13** to liczba zadan z Search, nie 30
+  wyszukiwan ani prognozowane 43 jednostki lacznego billingu.

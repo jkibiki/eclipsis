@@ -7,6 +7,13 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-16, 21:59-22:01 CEST: druga seria porownawcza, po dwa pytania
+  na 3.8 Flash, 3.1 Pro Preview i 3 Flash Preview. Wszystkie 6 HTTP 200,
+  bez retry/fallbacku; 14582 tokeny, 15 wyszukiwan. Search Monitoring 7 -> 13,
+  lokalny licznik 10 -> 16/100. Raport porownuje teraz 6 modeli; dzisiejsza
+  suma 13 udanych wywolan, 30 wyszukiwan, prognoza do uzgodnienia z billingiem
+  13 historycznych + 30 = 43, nie wczesniejsze 28. Bot active, bez zmiany
+  konfiguracji produkcyjnej. Szczegoly w raporcie porownania z 16 pazdziernika.
 - 2026-10-16, 21:37-21:39 CEST: wykonano porownanie trzech modeli Gemini 3,
   po dwa pytania z Search; wszystkie 6 wywolan HTTP 200, bez retry/fallbacku.
   Razem 5988 tokenow i 13 webSearchQueries, Search Monitoring +6,
