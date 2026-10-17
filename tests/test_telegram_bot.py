@@ -101,13 +101,20 @@ def test_daily_command_runs_once_and_sends_each_instrument_separately(monkeypatc
         send("<b>AAA</b> research")
         send("<b>BBB</b> research")
 
+    def quota(reader):
+        calls.append("quota")
+        return "QUOTA after daily"
+
     monkeypatch.setattr("telegram_bot._run_daily_briefing", daily)
+    monkeypatch.setattr("telegram_bot._quota_status", quota)
     telegram, backend = FakeTelegram(), FakeBackend()
-    handle_message(telegram_message("/daily@eclipsis"), 42, backend, telegram)
-    assert calls == ["daily"]
-    assert len(telegram.messages) == 3
-    assert telegram.messages[1:] == [(100, "<b>AAA</b> research"), (100, "<b>BBB</b> research")]
-    assert telegram.parse_modes == [None, "HTML", "HTML"]
+    handle_message(telegram_message("/daily@eclipsis"), 42, backend, telegram, quota_reader=object())
+    assert calls == ["daily", "quota"]
+    assert len(telegram.messages) == 4
+    assert telegram.messages[1:] == [
+        (100, "<b>AAA</b> research"), (100, "<b>BBB</b> research"), (100, "QUOTA after daily"),
+    ]
+    assert telegram.parse_modes == [None, "HTML", "HTML", None]
     assert backend.calls == []
 
 
@@ -120,6 +127,7 @@ def test_daily_checks_access_and_arguments_before_running(monkeypatch, text, use
         pytest.fail("Daily must not start")
 
     monkeypatch.setattr("telegram_bot._run_daily_briefing", never)
+    monkeypatch.setattr("telegram_bot._quota_status", lambda reader: pytest.fail("Quota must not run"))
     telegram, backend = FakeTelegram(), FakeBackend()
     handle_message(telegram_message(text, user_id=user_id, chat_type=chat_type), 42, backend, telegram)
     assert len(telegram.messages) == 1
@@ -134,12 +142,26 @@ def test_daily_failure_is_reported_without_retry(monkeypatch):
         raise ServiceError("fixture budget failure", "search_budget")
 
     monkeypatch.setattr("telegram_bot._run_daily_briefing", fail)
+    monkeypatch.setattr("telegram_bot._quota_status", lambda reader: "QUOTA after failure")
     telegram = FakeTelegram()
     handle_message(telegram_message("/daily"), 42, FakeBackend(), telegram,
-                   retry=RetryPolicy(max_attempts=3, backoff_seconds=0))
+                   retry=RetryPolicy(max_attempts=3, backoff_seconds=0), quota_reader=object())
     assert calls == ["daily"]
-    assert len(telegram.messages) == 2
-    assert "Search" in telegram.messages[-1][1]
+    assert len(telegram.messages) == 3
+    assert "Search" in telegram.messages[-2][1]
+    assert telegram.messages[-1][1] == "QUOTA after failure"
+
+
+def test_daily_splits_final_quota_without_truncating_or_html(monkeypatch):
+    report = "QUOTA\n" + "x" * 8000 + "\nEND QUOTA"
+    monkeypatch.setattr("telegram_bot._run_daily_briefing", lambda send: send("<b>AAA</b> research"))
+    monkeypatch.setattr("telegram_bot._quota_status", lambda reader: report)
+    telegram = FakeTelegram()
+    handle_message(telegram_message("/daily"), 42, FakeBackend(), telegram, quota_reader=object())
+    chunks = [text for _, text in telegram.messages[2:]]
+    assert "".join(chunks) == report
+    assert all(len(chunk) <= 3900 for chunk in chunks)
+    assert all(mode is None for mode in telegram.parse_modes[2:])
 
 
 def test_daily_is_listed_in_start_help():
@@ -163,6 +185,8 @@ def test_daily_uses_real_runner_with_mocked_gemini_and_no_local_llm(monkeypatch,
     monkeypatch.setattr("models.engine", session_factory.kw["bind"])
     monkeypatch.setenv("GEMINI_API_GOOGLE_SEARCH", "true")
     monkeypatch.setenv("GEMINI_SEARCH_ROUTER_ENABLED", "false")
+    monkeypatch.setenv("GEMINI_SEARCH_30D_LIMIT", "4000")
+    monkeypatch.setenv("GEMINI_SEARCH_RESERVATION", "32")
     requests, configurations = [], []
 
     def respond(request):
@@ -183,12 +207,20 @@ def test_daily_uses_real_runner_with_mocked_gemini_and_no_local_llm(monkeypatch,
 
         monkeypatch.setattr("services.llm.gemini_api_service.GeminiAPIWebSearchEngine", create_adapter)
         telegram = FakeTelegram()
-        handle_message(telegram_message("/daily"), 42, FakeBackend(), telegram)
+
+        class OfflineMonitoring:
+            def read(self):
+                raise TimeoutError("fixture monitoring offline")
+
+        handle_message(telegram_message("/daily"), 42, FakeBackend(), telegram, quota_reader=OfflineMonitoring())
     assert len(requests) == 2
     assert configurations == [{"models": ["gemini-3.1-flash-lite"], "timeout": 90}]
-    assert len(telegram.messages) == 3
+    assert len(telegram.messages) == 4
     assert "AAA" in telegram.messages[1][1] and "brak potwierdzenia" in telegram.messages[1][1]
     assert "BBB" in telegram.messages[2][1] and "brak potwierdzenia" not in telegram.messages[2][1]
+    assert "GEMINI / SEARCH" in telegram.messages[3][1]
+    assert "Zajete jednostki ochronne: 34/4000" in telegram.messages[3][1]
+    assert telegram.parse_modes[-1] is None
     db.expire_all()
     records = db.scalars(select(Briefing)).all()
     assert len(records) == 3

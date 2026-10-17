@@ -17,7 +17,7 @@ Obsługiwane komendy:
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |
 | `/ask PYTANIE` | Web search → lokalne formatowanie, bez zmian portfela; błędy są natychmiast zgłaszane ([ERROR_HANDLING.md](ERROR_HANDLING.md)) |
-| `/daily` | Reczny briefing portfela i watchlisty: osobna wiadomosc na instrument, ostrzezenie przy braku Search; bez harmonogramu i automatycznego retry |
+| `/daily` | Reczny briefing portfela i watchlisty: osobna wiadomosc na instrument, ostrzezenie przy braku Search, na koniec raport `/quota`; bez harmonogramu i automatycznego retry |
 | `/status` | Liczba błędów w ostatniej godzinie, ostatnie błędy i wynik health checku |
 | `/quota` | Lokalny licznik prób, osobny budzet Search rolling 30 dni (4000; metadane + margines i rezerwacje), Cloud Monitoring z zakresami i wymiarami; wolny allowance Google jawnie UNKNOWN |
 
@@ -30,6 +30,11 @@ Oba wejscia wymagaja Search opt-in i korzystaja z tego samego runnera.
 Kazde wywolanie to nowy, potencjalnie platny przebieg, nie odczyt starego raportu.
 Nie ma schedulera ani automatycznych ponowien. Obsluga jest synchroniczna,
 jak `/ask`: podczas generowania pozostale komendy czekaja.
+Po wiadomosciach instrumentow bot automatycznie wysyla ten sam raport co
+`/quota`, zwyklym tekstem i z podzialem przy przekroczeniu limitu dlugosci.
+Raport jest odczytywany dopiero po briefingu, wiec lokalne liczniki obejmuja
+nowe proby. Po zgloszonym bledzie generowania quota rowniez jest wysylane;
+blad transportu Telegrama nie powoduje automatycznych ponowien.
 Od wersji v2 kazdy instrument dostaje osobna wiadomosc, bez laczenia roznych
 instrumentow. Brak potwierdzenia Search daje widoczne ostrzezenie zamiast
 blokady pozostalych notatek. Bardzo dluga notatka moze miec kontynuacje

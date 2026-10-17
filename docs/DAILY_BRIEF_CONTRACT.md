@@ -27,6 +27,15 @@ Obecne ograniczenie jednej pozycji portfolio i jednej watchlisty pozostaje.
 Brakujace metadane katalogu uzupelnia sie jawnie przez CLI, nie automatycznie
 z `/daily`. Bot musi miec dostep do DB, wlaczony Search i strict router false.
 
+Na koniec telegramowego `/daily` bot odczytuje i wysyla raport `/quota`,
+po wszystkich wiadomosciach instrumentow lub po zgloszonym bledzie briefingu.
+Korzysta ze wspolnej sciezki raportowania z reczna komenda, bez HTML,
+z zachowaniem calej tresci przez podzial dlugich raportow. Lokalny budzet
+odczytywany jest po zuzyciu; dane Monitoring nadal moga byc opoznione lub
+niedostepne i pozostaja jawnie oznaczone. Nie jest to kolejne zapytanie LLM.
+Blad transportu Telegrama przerywa wysylke bez automatycznej proby quota/resendu.
+CLI zachowuje swoj dotychczasowy wynik; ta zmiana dotyczy komendy bota.
+
 Podglad nie wywoluje AI i niczego nie zapisuje:
 
 ```bash

@@ -396,9 +396,7 @@ def handle_message(
         elif command == "/status":
             answer = monitor.status_text() if monitor else "Monitoring błędów niedostępny."
         elif command == "/quota":
-            answer = _quota_status(quota_reader or default_monitoring_reader())
-            for start in range(0, len(answer), MAX_MESSAGE_LENGTH):
-                telegram.send_message(chat_id, answer[start:start + MAX_MESSAGE_LENGTH])
+            _send_quota_report(telegram, chat_id, quota_reader)
             logger.info("Telegram response sent", extra={
                 "action": "response", "context": {"command": command},
             })
@@ -422,6 +420,7 @@ def handle_message(
                         lambda reply: telegram.send_message(chat_id, reply[:MAX_MESSAGE_LENGTH]),
                         None, monitor, "daily_briefing",
                     )
+                _send_quota_report(telegram, chat_id, quota_reader)
                 return
         elif command == "/ask":
             parts = text.split(maxsplit=1)
@@ -500,6 +499,12 @@ def _run_daily_briefing(send_message):
 def _component(service: Any, default: str) -> str:
     name = type(service).__name__
     return default if name.startswith("_") else name
+
+
+def _send_quota_report(telegram, chat_id, reader=None):
+    report = _quota_status(reader or default_monitoring_reader())
+    for start in range(0, len(report), MAX_MESSAGE_LENGTH):
+        telegram.send_message(chat_id, report[start:start + MAX_MESSAGE_LENGTH])
 
 
 def _quota_status(reader) -> str:
