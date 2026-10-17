@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Float, Date, Boolean, DateTime, Text, ForeignKey, Numeric, UniqueConstraint, inspect, text
+from sqlalchemy import Column, Integer, String, Float, Date, Boolean, DateTime, Text, ForeignKey, Numeric, UniqueConstraint, CheckConstraint, Index, JSON, inspect, text
 from sqlalchemy.orm import declarative_base  # ← zmiana
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy import create_engine
@@ -144,6 +144,73 @@ class Report(Base):
     performance_pct = Column(Numeric(8, 4), nullable=True)
     summary = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Briefing(Base):
+    """Historical briefing artifacts; timestamps are stored as naive UTC."""
+    __tablename__ = "briefings"
+
+    id = Column(Integer, primary_key=True)
+    report_type = Column(String(30), nullable=False)
+    scope_type = Column(String(30), nullable=False)
+    instrument_id = Column(Integer, ForeignKey("instruments.id"), nullable=True)
+    as_of = Column(DateTime, nullable=False)
+    generated_at = Column(DateTime, nullable=False)
+    status = Column(String(20), nullable=False)
+    title = Column(Text, nullable=False)
+    summary = Column(Text, nullable=False)
+    rendered_markdown = Column(Text, nullable=False)
+    payload = Column(JSON, nullable=False)
+    previous_briefing_id = Column(Integer, ForeignKey("briefings.id"), nullable=True)
+    model_name = Column(String(255), nullable=True)
+    prompt_template_version = Column(String(100), nullable=True)
+    delivery_channel = Column(String(50), nullable=True)
+    delivery_status = Column(String(30), nullable=True)
+    sent_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "(report_type = 'instrument_note' AND scope_type = 'instrument' "
+            "AND instrument_id IS NOT NULL) OR "
+            "(report_type IN ('daily_digest', 'weekly_digest') "
+            "AND scope_type IN ('portfolio', 'watchlist', 'portfolio_watchlist') "
+            "AND instrument_id IS NULL)",
+            name="ck_briefing_report_scope",
+        ),
+        CheckConstraint(
+            "status IN ('ready', 'partial', 'failed')", name="ck_briefing_status",
+        ),
+        Index(
+            "ix_briefing_previous",
+            "report_type", "scope_type", "instrument_id", "as_of",
+        ),
+    )
+
+
+class BriefingInstrument(Base):
+    """Inclusion snapshot; an instrument may have both inclusion reasons."""
+    __tablename__ = "briefing_instruments"
+
+    id = Column(Integer, primary_key=True)
+    briefing_id = Column(Integer, ForeignKey("briefings.id"), nullable=False, index=True)
+    instrument_id = Column(Integer, ForeignKey("instruments.id"), nullable=False, index=True)
+    included_reason = Column(String(20), nullable=False)
+    position_weight = Column(Numeric(12, 10), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "briefing_id", "instrument_id", "included_reason",
+            name="uq_briefing_instrument_reason",
+        ),
+        CheckConstraint(
+            "included_reason IN ('portfolio', 'watchlist')",
+            name="ck_briefing_included_reason",
+        ),
+        CheckConstraint(
+            "position_weight IS NULL OR (position_weight >= 0 AND position_weight <= 1)",
+            name="ck_briefing_position_weight",
+        ),
+    )
 
 
 class Log(Base):

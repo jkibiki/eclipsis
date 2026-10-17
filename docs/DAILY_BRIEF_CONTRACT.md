@@ -2,6 +2,12 @@
 
 > **Status:** proponowany kontrakt MVP, wersja 1. Szkielet Python nie generuje ani nie wysyła jeszcze raportów.
 
+Osobny fundament przechowywania notatek per instrument i składania dziennych/
+tygodniowych digestów jest już dostępny w `briefing/pipeline.py`, z kontraktami
+`briefing/storage_schemas.py`. Nie implementuje jeszcze opisanej niżej ścieżki
+LLM/Telegram; granice i ograniczenia opisano w
+[architekturze](ARCHITECTURE.md#fundament-trwałych-briefingów-zaimplementowany).
+
 ## Cel i wejścia
 
 Jeden poranny briefing Telegram ma wyjaśniać, co było ważne **wczoraj**, co jest zaplanowane **dziś** i jakie może mieć znaczenie dla ETF-ów/portfela użytkownika. Nie jest raportem księgowym ani instrukcją zawierania transakcji.

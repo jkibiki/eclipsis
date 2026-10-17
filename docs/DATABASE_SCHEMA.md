@@ -6,7 +6,35 @@
 
 Model wspiera codzienny briefing Telegram, portfolio-aware Q&A oraz pamięć rozmów i tez. Portfel jest źródłem kontekstu. Istniejące `portfolios`, `transactions`, `watched_instruments`, `price_observations`, `price_history`, `reports` i `logs` pozostają bez zmian w tym PR. Nazwy docelowe poniżej wymagają późniejszego mapowania/migracji, a nie równoległego wdrożenia dwóch źródeł prawdy.
 
-## Zasady modelowania
+## Zaimplementowane artefakty briefingów
+
+Oprócz poniższego docelowego szkicu `models.py` definiuje już `briefings` i
+`briefing_instruments`. Istniejący `Report` (snapshot wartości portfela)
+pozostaje bez zmian. `init_db()` tworzy nowe tabele przez `Base.metadata.create_all`;
+nie ma osobnego frameworka migracji. Dotychczasowe tabele nie są przepisywane.
+
+`briefings` zawiera typ/zakres, opcjonalny instrument zakresu, `as_of`,
+`generated_at`, status, tytuł, summary, `rendered_markdown`, JSON `payload`,
+FK do wcześniejszego briefingu, nazwę modelu, wersję promptu oraz nullable
+`delivery_channel`, `delivery_status`, `sent_at`. Czasy w DB to UTC bez strefy;
+kontrakty Pydantic wymagają świadomych strefy czasów, zapis jest normalizowany do UTC.
+Indeks wspiera wyszukiwanie poprzedniego raportu po typie/zakresie/instrumencie
+i dacie. Historia jest dopisywana przez repozytorium, bez automatycznej retencji.
+
+`briefing_instruments` zapisuje FK do raportu/instrumentu, `included_reason`
+(`portfolio`/`watchlist`) i opcjonalną wagę Decimal w przedziale 0–1.
+Unikalna jest trójka `(briefing_id, instrument_id, included_reason)`; oba
+powody mogą współistnieć. Snapshot nie zmienia obecnego portfela/watchlisty.
+
+Źródłem prawdy o treści jest wersjonowany `BriefingPayload` (`schema_version=1`)
+w `briefing/storage_schemas.py`: punkty podsumowania, `source_briefing_ids`
+i `items`. Elementy zawierają stabilny `item_key`, opcjonalny `instrument_id`,
+typ, headline, fact_summary, importance, novelty (`new`/`updated`/`unchanged`),
+opcjonalne confidence i event_at, source_refs oraz is_active. Klucz jest
+unikalny w obrębie instrumentu/artefaktu. Referencje do źródeł są danymi
+audytowymi, nie gwarancją weryfikacji faktów.
+
+## Zasady modelowania (docelowe)
 
 - PostgreSQL jest trwałym źródłem prawdy; cache można odtworzyć.
 - Kwoty, ceny, kursy i ilości przechowujemy jako `NUMERIC`, nie `FLOAT`.

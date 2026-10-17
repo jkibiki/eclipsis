@@ -7,6 +7,12 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-16: dodano fundament trwałych briefingów: notatki per instrument,
+  dzienne/tygodniowe digesty, snapshoty portfolio/watchlisty, wersjonowany JSON
+  i ograniczony jawny kontekst poprzedniego raportu. Pipeline wywołuje
+  dostarczony adapter per instrument i składa zapisane źródła bez AI.
+  Bez wdrożenia na Pi, harmonogramu, integracji dostawcy ani wysyłki.
+  Szczegóły i ograniczenia: [ARCHITECTURE.md](ARCHITECTURE.md).
 - 2026-10-16: `/ask` otrzymal renderer bez lokalnego LLM: bezpieczny Telegram
   HTML, naglowki, pogrubienia, kursywa, listy, linki i kod; akapity oraz podzial
   dlugich wiadomosci z uwzglednieniem UTF-16. Prompt Gemini zawiera wskazowki
@@ -86,12 +92,15 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
   router pozostaje wyłączony, a jego tryb strict nadal blokuje UNKNOWN.
 - Pierwszy interfejs: `/ask <pytanie>` w istniejącym bocie Telegram.
 - Przykład: „Dlaczego kurs PKO BP spadał ostatni tydzień, co mówią rynki?”.
-- Nie implementujemy teraz schedulera, pamięci rozmów ani zapisu raportów.
+- Scheduler i pamięć rozmów pozostają poza zakresem; zapis artefaktów
+  briefingów ma osobny fundament, bez integracji z `/ask`.
 - Instalacja na Pi i testy live należą do operatora; agent nie może oznaczać
   ich jako ukończonych na podstawie samej dokumentacji lub mocków.
 
 ## Ukończone
 
+- [x] Fundament `briefings`/`briefing_instruments`, DTO, repozytorium i pipeline
+  notatki → daily → weekly; bez automatycznej generacji/wysyłki.
 - [x] Istnieją API portfela/watchlisty, PostgreSQL i obsługa backupu OneDrive.
 - [x] Istnieje bot: portfolio, watchlista, healthcheck, autoryzacja i potwierdzenia.
 - [x] Istnieją DTO analityczne i stuby w `briefing/` — to nie działający LLM.
@@ -209,6 +218,8 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 
 | Obszar | Wynik / dowód |
 |---|---|
+| Fundament briefingów | 2026-10-16, Python 3.12: `python -m pytest -q tests/test_briefing_storage.py tests/test_briefing_contracts.py` — 47 passed na SQLite i PostgreSQL 16; pełne `python -m pytest -q` — po 628 passed na SQLite i PostgreSQL 16 (dedykowana lokalna baza testowa). Zapis/odczyt historii, zakresy, kontekst, rollback i inicjalizacja istniejącej bazy; bez live AI/Telegram/Pi. |
+| Smoke test briefingów | 2026-10-16, lokalny CLI / plik SQLite w `/tmp`: syntetyczny adapter per instrument → notatki → daily → weekly; commit i odczyt czterech rekordów w nowej sesji, jawny kompaktowy kontekst. CodeQL: 0 alertów; skan sekretów czysty. Automatyczny Code Review niedostępny (brak skonfigurowanego modelu); osobny read-only przegląd potwierdził zakresy/chronologię, doprecyzowano kontrakt stałych granic okien przy retry. Bez połączeń AI/Telegram. |
 | Stan kodu | 2026-10-12: przegląd `telegram_bot.py`, `briefing/`, zależności i dokumentacji |
 | Dokumentacja MVP | 2026-10-12: `git diff --check`, 27 lokalnych linków/kotwic, składnia 11 bloków Bash i skan sekretów — poprawne; testów live nie wykonywano |
 | Ollama / model / API | Nie sprawdzono na Pi |
