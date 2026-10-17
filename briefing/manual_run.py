@@ -1,0 +1,155 @@
+"""Explicit, small portfolio/watchlist run; never scheduled or retried."""
+
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+
+from briefing.manual_research import DISCLAIMER, MODEL, ManualInstrumentResearch
+from briefing.pipeline import BriefingPipeline
+from briefing.repository import BriefingRepository, utc_naive
+from briefing.storage_schemas import IncludedInstrument
+from models import Briefing, GeminiUsageEvent, Instrument, Portfolio, WatchedInstrument
+from services.llm.usage_ledger import GeminiUsageLedger
+from services.logging_config import get_logger, request_id
+
+
+def inspect_targets(session):
+    portfolios = list(session.scalars(select(Portfolio.symbol).order_by(Portfolio.symbol)))
+    watchlist = list(session.scalars(select(WatchedInstrument.symbol).order_by(WatchedInstrument.symbol)))
+    if len(portfolios) != 1 or len(watchlist) != 1:
+        raise ValueError("Manual test requires exactly one portfolio entry and one watchlist entry")
+    targets = {}
+    for reason, symbols in (("portfolio", portfolios), ("watchlist", watchlist)):
+        for symbol in symbols:
+            targets.setdefault(symbol, []).append(reason)
+    instruments = {row.symbol: row for row in session.scalars(
+        select(Instrument).where(Instrument.symbol.in_(targets)),
+    )}
+    return [{
+        "symbol": symbol, "reasons": reasons,
+        "instrument_id": instruments[symbol].id if symbol in instruments else None,
+    } for symbol, reasons in targets.items()]
+
+
+def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations=None,
+                        answer_sink=None):
+    utc_naive(as_of)
+    registrations = registrations or {}
+    run_id = "manual-" + uuid.uuid4().hex
+    with session_factory() as session:
+        targets = inspect_targets(session)
+        if set(registrations) - {target["symbol"] for target in targets}:
+            raise ValueError("Cannot register instruments outside the selected portfolio/watchlist")
+        missing = [target["symbol"] for target in targets if target["instrument_id"] is None]
+        if set(missing) - set(registrations):
+            raise ValueError("Missing catalog instruments; provide explicit registration metadata")
+        if session.scalar(select(Briefing.id).where(
+            Briefing.report_type == "instrument_note", Briefing.as_of == utc_naive(as_of),
+        ).limit(1)):
+            raise ValueError("Notes already exist at this as_of; refusing another generation")
+    store = GeminiUsageLedger.from_env()
+    budget_before = store.snapshot()
+    if budget_before["remaining"] < len(targets) * budget_before["reservation"]:
+        raise ValueError("Insufficient Search budget for the entire manual test")
+    engine = engine_factory()
+    with session_factory() as session:
+        for target in targets:
+            if target["instrument_id"] is None:
+                asset_type, currency = registrations[target["symbol"]]
+                if asset_type not in {"STOCK", "ETF"} or currency not in {"PLN", "EUR", "USD"}:
+                    raise ValueError("Unsupported explicit catalog metadata")
+                instrument = Instrument(symbol=target["symbol"], name=target["symbol"],
+                                        asset_type=asset_type, currency=currency,
+                                        data_source="manual_briefing_registration")
+                session.add(instrument)
+                session.flush()
+                target["instrument_id"] = instrument.id
+        session.commit()
+    with session_factory() as session:
+        instruments = {row.id: row for row in session.scalars(select(Instrument).where(
+            Instrument.id.in_([target["instrument_id"] for target in targets]),
+        ))}
+        research = ManualInstrumentResearch(engine, instruments, answer_sink=answer_sink)
+        repository = BriefingRepository(session)
+        pipeline = BriefingPipeline(repository)
+        token = request_id.set(run_id)
+        component_logger = get_logger("web_search")
+        was_disabled = component_logger.disabled
+        component_logger.disabled = True
+        notes = []
+        try:
+            for target in targets:
+                inclusions = tuple(IncludedInstrument(
+                    instrument_id=target["instrument_id"], included_reason=reason,
+                ) for reason in target["reasons"])
+                note = pipeline.process_instruments(
+                    inclusions, as_of=as_of, generate=research.generate,
+                )[0]
+                session.commit()
+                notes.append(note)
+        finally:
+            component_logger.disabled = was_disabled
+            request_id.reset(token)
+        digest = pipeline.assemble_daily(start=as_of, end=as_of + timedelta(microseconds=1))
+        if set(digest.payload["source_briefing_ids"]) != {note.id for note in notes}:
+            raise ValueError("Manual digest must contain exactly this run's notes")
+        digest.title = "Reczny briefing testowy: portfolio i watchlista"
+        digest.model_name = MODEL
+        digest.prompt_template_version = "manual-digest-v1"
+        digest.rendered_markdown = "\n\n".join([
+            "# Reczny briefing TESTOWY", DISCLAIMER,
+            f"Dane do: {as_of.astimezone(timezone.utc).isoformat()} (UTC)",
+            "Bez wag portfela, pelnego skladu ETF i niezaleznej weryfikacji faktow.",
+            *(note.rendered_markdown for note in notes),
+        ])
+        session.commit()
+        digest_id = digest.id
+        note_ids = [note.id for note in notes]
+        preview = digest.rendered_markdown
+    with session_factory() as session:
+        current_targets = inspect_targets(session)
+        if [(row["symbol"], row["reasons"]) for row in current_targets] != [
+            (row["symbol"], row["reasons"]) for row in targets
+        ]:
+            raise ValueError("Portfolio/watchlist membership changed during the run; review stored notes")
+        events = session.scalars(select(GeminiUsageEvent).where(
+            GeminiUsageEvent.request_id == run_id,
+        ).order_by(GeminiUsageEvent.started_at)).all()
+        usage = [{field: getattr(event, field) for field in (
+            "id", "model", "model_version", "status", "http_status", "latency_ms",
+            "input_tokens", "output_tokens", "thinking_tokens", "total_tokens",
+            "search_queries", "search_units",
+        )} for event in events]
+    return {
+        "run_id": run_id, "as_of": as_of.isoformat(), "targets": targets,
+        "note_ids": note_ids, "daily_digest_id": digest_id, "status": "partial",
+        "usage": usage, "budget_before": budget_before, "budget_after": store.snapshot(),
+        "preview": preview,
+    }
+
+
+def deliver_manual_digest(session_factory, digest_id, send_message):
+    from services.telegram_formatting import format_ask_messages
+
+    with session_factory() as session:
+        digest = session.get(Briefing, digest_id)
+        if (digest is None or digest.report_type != "daily_digest"
+                or digest.prompt_template_version != "manual-digest-v1"):
+            raise ValueError("Not a manual daily digest")
+        if digest.delivery_status is not None:
+            raise ValueError("Delivery already attempted; inspect before any explicit resend")
+        messages = format_ask_messages(digest.rendered_markdown)
+        digest.delivery_channel, digest.delivery_status = "telegram", "sending"
+        session.commit()
+        try:
+            for message in messages:
+                send_message(message)
+        except Exception:
+            digest.delivery_status = "unknown"
+            session.commit()
+            raise
+        digest.delivery_status = "sent"
+        digest.sent_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        session.commit()
+        return len(messages)

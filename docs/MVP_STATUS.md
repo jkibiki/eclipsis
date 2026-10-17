@@ -1,12 +1,34 @@
 # MVP Status
 
 Ostatnia aktualizacja: 2026-10-17.
-**Następne zadanie: uzgodniony kontrolowany test daily briefingu na Pi, z ograniczonym zakresem danych i budzetem; bez automatycznego harmonogramu. Darmowy Search allowance Google nadal UNKNOWN.**
+**Następne zadanie: uzgodnic kolejny ograniczony test researchu z potwierdzonym grounding. Pierwszy reczny daily na Pi NIEZALICZONY jakosciowo: brak metadanych Search i blad sesji weekendowej. Nie wlaczac schedulera. Darmowy Search allowance Google nadal UNKNOWN.**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-17: dodano jawny runner recznego briefingu dla jednej pozycji portfela
+  i jednej watchlisty, deduplikowanych po instrumencie. Model tylko 3.1 Lite,
+  maks. 2 wywolania bez retry/fallbacku. Podglad bez AI, jawna rejestracja
+  brakujacych metadanych katalogu, zapis notatek i digestu, opcjonalne prywatne
+  dostarczenie Telegram. Bez zmian ilosci/cen portfela ani watchlisty.
+- 2026-10-17, 15:24:33 UTC: wykonano dokladnie 2 HTTP 200 z Lite. Input
+  1304 + 1308 = 2612; output 602 + 919 = 1521; razem 4133 tokeny;
+  thinking brak pola. Search queries brak metadanych, nie mierzone zero.
+  Zachowano 2 rezerwacje po 32: budzet 59 -> 123/4000, pozostalo 3877.
+  Nie wlaczano dodatkowych platnych uslug ani nie zmieniano billing/IAM.
+- 2026-10-17: mechanika testu dziala (2 notatki, digest, 1 czesc Telegram),
+  ale jakosc NIEZALICZONA: model nie zwrocil grounding i opisal sobote jako
+  dzien sesji ETF. Wyslano sprostowanie; artefakty 1, 2, 3 oznaczono `failed`,
+  bez kasowania oryginalnej tresci ani historycznego statusu dostarczenia.
+  Nie sa kontekstem kolejnych syntez. Fingerprinty calego portfela i watchlisty
+  przed/po identyczne. Bot po tescie active. Bez kolejnych wywolan Gemini.
+- 2026-10-17: poprawka po live tescie wymaga dodatnich queries/chunks z
+  `last_response_metadata` adaptera; wynik bez tego jest blokowany przed
+  zapisem i wysylka. Offline replay obu zachowanych odpowiedzi potwierdzil
+  odrzucenie, 0 nowych wywolan AI. Prywatne checkpointy i ocena w
+  `~/.local/state/eclipsis/manual-briefing/20261017T152433849534Z/`.
+  Pelny generator narracji i context builder nadal sa stubami.
 - 2026-10-17: operator wybral tylko `gemini-3.1-flash-lite` (primary) i
   `gemini-3.8-flash` (fallback na bledy); 3.5 Lite odrzucony ze wzgledu na
   jakosc. Billing 16 pazdziernika potwierdzil wszystkie tokeny, z mysleniem
@@ -122,6 +144,9 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Ukończone
 
+- [x] Reczny runner research -> notatki -> daily -> opcjonalny Telegram;
+  walidacja i offline blokada niepotwierdzonego grounding. Pierwszy live test
+  wykonany, ale NIE zaliczony jakosciowo; brak zgody na automatyzacje.
 - [x] Trwaly rejestr tokenow i Search per proba/model/UTC, raport CLI i lokalny
   budzet Search 4000 w rolling 30 dni; wdrozony na Pi, bez gwarancji billingu.
 - [x] Fundament `briefings`/`briefing_instruments`, DTO, repozytorium i pipeline
@@ -243,6 +268,8 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 
 | Obszar | Wynik / dowód |
 |---|---|
+| Reczny briefing - testy po poprawce | 2026-10-17, Raspberry Pi / Python 3.13: pelne `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 677 passed (SQLite); testy `test_briefing_manual.py`, `test_briefing_storage.py`, `test_briefing_contracts.py` na osobnym PostgreSQL `eclipsis_briefing_test` - 71 passed. Zakres, deduplikacja, prywatnosc promptu, walidacja JSON/URL/ID, DST, brak retry, bezpieczny status dostarczenia i odrzucanie braku grounding. Nie sa to testy poprawnosci rynkowych faktow. |
+| Reczny briefing - live | 2026-10-17 15:24:33-15:24:40 UTC: 2 HTTP 200, tokeny 2612 input / 1521 output / 4133 total, myslenie niezwrocone. 2 notatki i digest, 1 czesc Telegram, nastepnie 1 sprostowanie. Brak metadanych Search i blad sesji w sobote: jakosc failed; wszystkie 3 artefakty wykluczone z dalszych syntez. Dwa checkpointy odrzucone offline przez nowa bramke bez dodatkowego Gemini. Dane portfela/watchlisty bez zmian; polling przywrocony, bot active. |
 | Telemetria i budzet Search | 2026-10-17, Raspberry Pi / Python 3.13: `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 653 passed na izolowanym SQLite. Osobna baza PostgreSQL `eclipsis_usage_test`: testy `test_gemini_usage.py`, `test_llm_services.py`, `test_gemini_quota.py`, `test_telegram_bot.py` - 181 passed. Weryfikacja 8 rownoczesnych rezerwacji, granicy 30 dni, NULL, timeout/fallback, braku wysylki po blokadzie i baseline bez duplikacji. Pierwsza pelna regresja miala niezalezny blad modelu Ollamy odziedziczonego z prywatnego .env; jawna konfiguracja testowa usuwa ten wplyw bez zmiany produkcyjnego modelu. |
 | Wdrozenie telemetrii Pi | 2026-10-17: addytywne utworzenie tabeli i idempotentny import 49 historycznych Search, 59/4000 jednostek ochronnych. Restart hostowej uslugi systemd; odczyt dozwolonych kluczy `/proc/<pid>/environ` potwierdzil dwa modele, Search true i limity 4000/32. Bot active, 0 prob Gemini dzis; brak wywolan Gemini i wysylki Telegram przez smoke. Brak zmian billing/IAM, portfela i harmonogramow. |
 | Fundament briefingów | 2026-10-16, Python 3.12: `python -m pytest -q tests/test_briefing_storage.py tests/test_briefing_contracts.py` — 47 passed na SQLite i PostgreSQL 16; pełne `python -m pytest -q` — po 628 passed na SQLite i PostgreSQL 16 (dedykowana lokalna baza testowa). Zapis/odczyt historii, zakresy, kontekst, rollback i inicjalizacja istniejącej bazy; bez live AI/Telegram/Pi. |
@@ -267,9 +294,11 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 
 ## Następne kroki
 
-1. Nastepny krok uzgodniony z operatorem: kontrolowany test daily briefingu
-  na Pi. Najpierw okreslic instrumenty, okno danych, model i maksymalna
-  liczbe wywolan; nie uruchamiac teraz schedulera ani automatycznej wysylki.
+1. Reczny test daily wykonano; jakosc niezaliczona mimo HTTP 200. Nastepny
+  eksperyment wymaga uzgodnienia limitu wywolan: sprawdzic research z Search
+  i dodatnimi metadanymi grounding, ewentualnie oddzielic research od JSON.
+  Nie zakladac, ze brak metadanych dowodzi niewykonania Search lub darmowego
+  wywolania. Nie ponawiac automatycznie ani nie wlaczac schedulera.
 2. ADC/project/read permissions i `/quota` zweryfikowano live na Pi. Monitorować
    freshness próbek; brak/stare dane nie oznaczają zera ani pozostałego limitu.
 3. Przed dalszym live Search operator sam weryfikuje aktualne ceny, pulę,

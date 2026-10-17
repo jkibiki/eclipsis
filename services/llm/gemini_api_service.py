@@ -75,6 +75,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         self.client = client
         self.limiter = limiter or DailyUsageLimiter.from_env("gemini", "GEMINI_API_DAILY_LIMIT")
         self.usage_ledger = usage_ledger or GeminiUsageLedger.from_env()
+        self.last_response_metadata = None
 
     @property
     def strict_search_router(self):
@@ -172,6 +173,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
 
     def _ask_model(self, question: str, model: str, tier: str | None = None) -> str:
         started = time.monotonic()
+        self.last_response_metadata = None
         context = {"engine": self.engine, "model": model, "question": question}
         event_id, sent, http_status, model_version = None, False, None, None
         usage, grounding = {}, {}
@@ -238,6 +240,10 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
                     error_kind=error_kind, latency_ms=(time.monotonic() - started) * 1000,
                     usage=usage, grounding=grounding, model_version=model_version,
                 )
+        self.last_response_metadata = {
+            "usage_event_id": event_id, "model": model, "model_version": model_version,
+            "usage": dict(usage), "grounding": dict(grounding),
+        }
         logger.info("Search response", extra={
             "action": "response", "latency_ms": (time.monotonic() - started) * 1000,
             "context": {

@@ -1,12 +1,70 @@
 # Kontrakt dziennego briefingu
 
-> **Status:** proponowany kontrakt MVP, wersja 1. Szkielet Python nie generuje ani nie wysyła jeszcze raportów.
+> **Status:** proponowany kontrakt MVP, wersja 1. Pelny generator narracji pozostaje szkieletem. Od 2026-10-17 istnieje osobny, ograniczony runner recznego testu; nie jest automatycznym daily briefingiem.
 
 Osobny fundament przechowywania notatek per instrument i składania dziennych/
 tygodniowych digestów jest już dostępny w `briefing/pipeline.py`, z kontraktami
 `briefing/storage_schemas.py`. Nie implementuje jeszcze opisanej niżej ścieżki
 LLM/Telegram; granice i ograniczenia opisano w
 [architekturze](ARCHITECTURE.md#fundament-trwałych-briefingów-zaimplementowany).
+
+## Reczny test na Pi (2026-10-17)
+
+`briefing/manual_research.py`, `briefing/manual_run.py` i
+`scripts/run_manual_briefing.py` lacza istniejacy pipeline z metered Gemini API.
+Zakres jest celowo maly: dokladnie jedna pozycja portfolio i jedna watchlisty,
+deduplikowane po symbolu, tylko `gemini-3.1-flash-lite`, jedno wywolanie na
+instrument, bez retry/fallbacku i schedulera. Nie wysylamy ilosci, cen zakupu,
+wartosci ani wag. Do poprzedniego kontekstu trafia ograniczone DTO, nie caly raport.
+
+Podglad nie wywoluje AI i niczego nie zapisuje:
+
+```bash
+.venv/bin/python -m scripts.run_manual_briefing
+```
+
+Generowanie wymaga jawnego `--execute`, Search opt-in true i strict router false.
+`--send-telegram` dodatkowo wlacza pojedyncza probe dostarczenia do prywatnego
+`TELEGRAM_ALLOWED_USER_ID`; nie do dowolnego chat_id. Brakujace wpisy katalogu
+trzeba zarejestrowac jawnie przez `--register-instrument SYMBOL:STOCK:PLN`
+(lub ETF i odpowiednia walute). Istniejacych metadanych, portfela i watchlisty
+runner nie nadpisuje. Nie dodaje instrumentow spoza wybranego zakresu.
+
+Research zwraca `BriefingPayload` jako JSON, do 3 elementow na instrument.
+Walidujemy schemat, identyfikator, brak fikcyjnego lineage i HTTP(S) URL zrodel.
+Po tescie live dodano wymog dodatnich `queries` i `chunks` z metadanych API:
+samo wlaczenie narzedzia, JSON i linki napisane przez model nie potwierdzaja
+Search. Bez grounding wynik zostaje odrzucony przed zapisem notatki i wysylka,
+bez kolejnego wywolania AI. Nawet potwierdzone grounding nie weryfikuje faktow.
+
+Udane strukturalnie notatki sa zapisywane z `partial`, kazda osobnym commitem DB.
+Digest sklada tylko notatki danego przebiegu: zakres wyboru
+`[as_of, as_of + 1 mikrosekunda)`, nie caly historyczny dzien. Okna researchu
+wczoraj/dzis sa liczone oddzielnie w Europe/Warsaw, rowniez przy zmianie czasu.
+Renderowanie zachowuje pelne notatki i zrodla oraz oznaczenie TESTOWY; uzywa
+istniejacego bezpiecznego HTML Telegrama. Nie wdraza jeszcze docelowego limitu
+1-2 wiadomosci po 3500 UTF-16 ani pelnego kontraktu `BriefOutput` ponizej.
+
+Raport jest zapisany przed dostarczeniem. `delivery_status` przechodzi przez
+`sending` do `sent`, a przy niepewnym bledzie do `unknown`; automatycznego
+resendu nie ma. Ponowne uzycie zajetego `as_of` jest odrzucane. Nowe `--execute`
+z nowym `as_of` to nowy, potencjalnie platny przebieg, nie wznowienie.
+
+Prywatne odpowiedzi, wynik i status dostarczenia sa w
+`~/.local/state/eclipsis/manual-briefing/<UTC-run>/`, katalog 0700, pliki 0600.
+Surowa odpowiedz jest zapisywana przed walidacja. Nie trafia do commita ani
+logow komponentowych. Nieudana walidacja pozostawia checkpoint do analizy
+bez regeneracji. Rejestr tokenow i Search dziala niezaleznie od tych plikow.
+
+Pierwszy live przebieg wykonal dokladnie 2 HTTP 200: input 1304/1308,
+output 602/919, thinking brak pola. Nie zwrocono metadanych Search;
+model dodatkowo opisal sobote jako dzien sesji ETF. Pierwotny raport testowy
+zostal wyslany jako 1 czesc, potem wyslano sprostowanie. Dwie notatki i digest
+oznaczono `failed`, zachowujac oryginalna tresc i historyczny `sent` dla audytu;
+repozytorium wyklucza je z kolejnych syntez. Nowa bramka odrzucila obie
+zachowane odpowiedzi offline. Nie wykonywano dodatkowych wywolan Gemini.
+Zachowane rezerwacje Search: 32 + 32, stan budzetu 59 -> 123/4000.
+Wynik: mechanika dziala, jakosc/research NIEZALICZONE; nie uruchamiac schedulera.
 
 ## Cel i wejścia
 

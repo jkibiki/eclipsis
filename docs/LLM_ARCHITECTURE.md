@@ -78,6 +78,14 @@ NULL, not an invented zero. Usage is retained even if the answer is malformed.
 thinking for all thinking models. Never add input to a billing output SKU.
 The ledger does not estimate PLN or assume permanent token prices.
 
+The synchronous Gemini adapter also exposes `last_response_metadata` after a
+successful attempt: event ID, requested/returned model, usage and grounding
+counts only, never query strings or question/answer content. It is cleared
+before each model attempt. The manual briefing consumes it to require positive
+Search queries/chunks; enabling the tool and printing URLs is not grounding
+evidence. Missing metadata blocks that research result, without retrying or
+refunding already consumed token usage/Search reservations.
+
 The closest available per-response Search proxy is the number of
 `groundingMetadata.webSearchQueries`. October 16 billing was 36 versus 30
 queries in recorded tests, with no established explanation for the extra 6.

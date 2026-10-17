@@ -116,6 +116,21 @@ musi użyć bezpiecznego renderera, nie wykonywać poleceń z tekstu.
 
 ## Widok systemu
 
+### Ograniczony runner reczny (2026-10-17)
+
+`briefing/manual_research.py` i `briefing/manual_run.py` udostepniaja osobne
+wejscie testowe przez `python -m scripts.run_manual_briefing`. Dla jednej pozycji
+portfolio i jednej watchlisty wywoluja Lite raz na unikalny instrument, zapisuja
+notatki i skladaja digest bez kolejnego AI. Wysylka wymaga osobnej flagi.
+Nie implementuja klas `DailyBriefGenerator`, `LLMAnalystService` ani
+`PortfolioContextBuilder`; nie ma schedulera ani pelnej personalizacji.
+
+Pierwszy live test wykryl brak potwierdzenia Search i bledna informacje o sesji
+w sobote. Artefakty oznaczono `failed`, odbiorca dostal sprostowanie; po poprawce
+runner odrzuca wyniki bez dodatnich queries/chunks z metadanych API. To warunek
+konieczny, nie dowod poprawnosci faktow. Test jakości nadal niezaliczony.
+Przebieg, prywatne checkpointy i ograniczenia: [DAILY_BRIEF_CONTRACT.md](DAILY_BRIEF_CONTRACT.md).
+
 ```text
 ┌──────────────────┐       Telegram Bot API
 │ Użytkownik       │◄──────────────────────────────┐
