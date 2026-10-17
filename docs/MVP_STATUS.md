@@ -1,12 +1,30 @@
 # MVP Status
 
 Ostatnia aktualizacja: 2026-10-17.
-**Następne zadanie: uzgodnic rozdzielenie researchu od wymogu JSON. Test 17 pazdziernika: zwykly tekst zwrocil 3 Search queries, aktualny JSON briefingu nie mial grounding, przy tych samych ustawieniach API. Runner nadal blokuje niepotwierdzony research; nie wlaczac schedulera.**
+**Następne zadanie: ocenic tresc recznego briefingu v2. Research zwraca zwykly tekst, kazdy instrument jest osobna wiadomoscia, brak potwierdzenia Search daje ostrzezenie zamiast blokady. Test live v2 wyslal 2 wiadomosci z Search; brak schedulera i pelnej weryfikacji faktow.**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-17: wdrozono uzgodnione v2: jedno zapytanie Lite per unikalny
+  instrument, odpowiedz tekstowa bez narzucania JSON/schematu. Python zapisuje
+  tresc i przygotowuje Telegram, bez drugiego AI, Ollamy ani Bielika. Kazdy
+  instrument ma osobna wiadomosc oraz wlasny status dostarczenia.
+- 2026-10-17: brak dodatnich queries/chunks oznacza ostrzezenie przy
+  instrumencie, NIE przerwanie calego briefingu. Tekst pozostaje `partial`;
+  skrot i summary_bullets zachowuja ostrzezenie, nie historyczne twierdzenia.
+  Brak metadanych nadal zachowuje rezerwacje Search. Bledy bazy/budzetu/API
+  nie sa obchodzone. Dluga wiadomosc jest dzielona tylko dla danego instrumentu,
+  z powtorzonym symbolem i ostrzezeniem. Brak automatycznego retry/resendu.
+- 2026-10-17, 16:27:19-16:27:28 UTC: live v2, 2 HTTP 200, model 3.1 Lite.
+  Input 529 + 533 = 1062, output 599 + 982 = 1581, total 2643; thinking
+  brak pola. Search po 2 queries, budzet ochronny 223 -> 229/4000. Dwie
+  osobne wiadomosci przyjete przez Telegram. Notatki 4/5 i digest 6 maja
+  delivery_status `sent`, status tresci `partial`; stare failed bez zmian.
+  Fingerprinty portfela i watchlisty niezmienione; bot przywrocony active.
+  Brak niezaleznej weryfikacji wszystkich twierdzen finansowych. Prywatny wynik:
+  `~/.local/state/eclipsis/manual-briefing/20261017T162719859319Z/`.
 - 2026-10-17, 16:03:57-16:04:04 UTC: kontrola 2 wywolan Lite bez retry,
   fallbacku i Telegrama. Ten sam instrument, kontekst, daty, zasady researchu
   i ustawienia API; zmiana zadania formatowania: zwykly tekst vs obecny JSON
@@ -154,6 +172,8 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Ukończone
 
+- [x] Reczny briefing v2: zwykly tekst, osobny Telegram/status dla instrumentu,
+  ostrzezenie zamiast blokady przy braku Search; test live wyslal 2 wiadomosci.
 - [x] Reczny runner research -> notatki -> daily -> opcjonalny Telegram;
   walidacja i offline blokada niepotwierdzonego grounding. Pierwszy live test
   wykonany, ale NIE zaliczony jakosciowo; brak zgody na automatyzacje.
@@ -278,6 +298,8 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 
 | Obszar | Wynik / dowód |
 |---|---|
+| Briefing v2 - testy | 2026-10-17, Pi / Python 3.13: pelne `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 679 passed na SQLite (zmienna Ollamy tylko dla starych testow na mockach). Testy manual/storage/contracts/telegram_formatting na osobnej bazie `eclipsis_delivery_test` PostgreSQL - 76 passed. Pokryto mieszany Search, brak blokowania drugiego instrumentu, oddzielne wiadomosci i statusy, blad drugiej wysylki, dlugie notatki z ostrzezeniem oraz brak zmian pozycji. |
+| Briefing v2 - live | 2026-10-17 16:27 UTC: 2 wywolania Lite, po 2 queries; 2 osobne wiadomosci Telegram, sent dla obu notatek i digestu, 2643 tokeny lacznie. Budzet ochronny 229/4000. Fingerprinty portfela/watchlisty bez zmian, bot active. Sprawdzono mechanike i metadane Search, nie niezalezna prawdziwosc faktow. |
 | Tekst vs JSON - live | 2026-10-17, Pi: 2 HTTP 200, wspolny kontekst i parametry HTTP poza contents. Tekst 3 queries/12 chunks/10 supports; JSON grounding nieobecne w surowym payloadzie. 1866 input + 1362 output = 3228 tokenow, myslenie brak pola. Narzedzie Search wlaczone w obu requestach. Prywatne requesty/odpowiedzi/summary w `~/.local/state/eclipsis/search-comparison/20261017T160357Z/`. Bez zmian aplikacji i bez Telegrama; to diagnostyka formatu, nie zaliczony daily. |
 | Reczny briefing - testy po poprawce | 2026-10-17, Raspberry Pi / Python 3.13: pelne `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 677 passed (SQLite); testy `test_briefing_manual.py`, `test_briefing_storage.py`, `test_briefing_contracts.py` na osobnym PostgreSQL `eclipsis_briefing_test` - 71 passed. Zakres, deduplikacja, prywatnosc promptu, walidacja JSON/URL/ID, DST, brak retry, bezpieczny status dostarczenia i odrzucanie braku grounding. Nie sa to testy poprawnosci rynkowych faktow. |
 | Reczny briefing - live | 2026-10-17 15:24:33-15:24:40 UTC: 2 HTTP 200, tokeny 2612 input / 1521 output / 4133 total, myslenie niezwrocone. 2 notatki i digest, 1 czesc Telegram, nastepnie 1 sprostowanie. Brak metadanych Search i blad sesji w sobote: jakosc failed; wszystkie 3 artefakty wykluczone z dalszych syntez. Dwa checkpointy odrzucone offline przez nowa bramke bez dodatkowego Gemini. Dane portfela/watchlisty bez zmian; polling przywrocony, bot active. |
@@ -305,11 +327,11 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 
 ## Następne kroki
 
-1. Reczny test daily wykonano; jakosc niezaliczona mimo HTTP 200. Nastepny
-  eksperyment wymaga uzgodnienia limitu wywolan: sprawdzic research z Search
-  i dodatnimi metadanymi grounding, ewentualnie oddzielic research od JSON.
-  Nie zakladac, ze brak metadanych dowodzi niewykonania Search lub darmowego
-  wywolania. Nie ponawiac automatycznie ani nie wlaczac schedulera.
+1. Reczny v2 wyslal osobne wiadomosci z potwierdzonym Search; ocenic tresc,
+   zrodla i uzytecznosc raportow. Pozostaje ograniczenie jednej pozycji portfolio
+   i jednej watchlisty. Brak schedulera/komendy `/daily`. Brak Search ma byc
+   ostrzezeniem, nie blokada. Nie wnioskowac o zerowym koszcie z braku metadanych
+   i nie uruchamiac automatycznych ponowien ani harmonogramu bez uzgodnienia.
 2. ADC/project/read permissions i `/quota` zweryfikowano live na Pi. Monitorować
    freshness próbek; brak/stare dane nie oznaczają zera ani pozostałego limitu.
 3. Przed dalszym live Search operator sam weryfikuje aktualne ceny, pulę,

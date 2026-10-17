@@ -122,13 +122,21 @@ musi użyć bezpiecznego renderera, nie wykonywać poleceń z tekstu.
 wejscie testowe przez `python -m scripts.run_manual_briefing`. Dla jednej pozycji
 portfolio i jednej watchlisty wywoluja Lite raz na unikalny instrument, zapisuja
 notatki i skladaja digest bez kolejnego AI. Wysylka wymaga osobnej flagi.
+Adapter v2 prosi o zwykly tekst; Python tworzy koperty zapisu, nie analizuje
+semantycznie odpowiedzi i nie korzysta z Ollamy/Bielika. Kazdy instrument ma
+osobna wiadomosc Telegram oraz wlasny status dostarczenia. Dluga notatka
+moze zostac podzielona na kontynuacje tego samego instrumentu.
 Nie implementuja klas `DailyBriefGenerator`, `LLMAnalystService` ani
 `PortfolioContextBuilder`; nie ma schedulera ani pelnej personalizacji.
 
-Pierwszy live test wykryl brak potwierdzenia Search i bledna informacje o sesji
-w sobote. Artefakty oznaczono `failed`, odbiorca dostal sprostowanie; po poprawce
-runner odrzuca wyniki bez dodatnich queries/chunks z metadanych API. To warunek
-konieczny, nie dowod poprawnosci faktow. Test jakości nadal niezaliczony.
+Pierwszy live test v1 wykryl brak potwierdzenia Search i bledna informacje
+o sesji w sobote; stare artefakty pozostaja `failed`. Po uzgodnieniu z operatorem
+v2 nie blokuje calego raportu przy braku potwierdzenia Search: dodaje wyrazne
+ostrzezenie przy danym instrumencie, takze w przechowywanym skrocie. Search
+jest potwierdzone tylko przy dodatnich queries/chunks z metadanych, nie przez
+linki w tekscie. Nie jest to weryfikacja faktow; notatki pozostaja `partial`.
+Test live v2 potwierdzil Search dla obu odpowiedzi i osobna wysylke dwoch
+instrumentow, bez dodatkowego AI do formatowania i bez zmian portfela/watchlisty.
 Przebieg, prywatne checkpointy i ograniczenia: [DAILY_BRIEF_CONTRACT.md](DAILY_BRIEF_CONTRACT.md).
 
 ```text

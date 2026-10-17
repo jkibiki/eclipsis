@@ -81,10 +81,14 @@ The ledger does not estimate PLN or assume permanent token prices.
 The synchronous Gemini adapter also exposes `last_response_metadata` after a
 successful attempt: event ID, requested/returned model, usage and grounding
 counts only, never query strings or question/answer content. It is cleared
-before each model attempt. The manual briefing consumes it to require positive
-Search queries/chunks; enabling the tool and printing URLs is not grounding
-evidence. Missing metadata blocks that research result, without retrying or
-refunding already consumed token usage/Search reservations.
+before each model attempt. The manual briefing v2 labels Search confirmed only
+with positive queries/chunks; enabling the tool and printing URLs is not
+grounding evidence. Missing metadata now produces an explicit warning for
+that instrument, not a block on other instruments or Telegram delivery.
+Unknown metadata still retains the Search reservation; no retry or refund
+of consumed tokens occurs. The model returns prose, and Python wraps it for
+storage and sends each instrument separately, without another LLM/Ollama call.
+Neither grounding nor formatting verifies the market claims themselves.
 
 The closest available per-response Search proxy is the number of
 `groundingMetadata.webSearchQueries`. October 16 billing was 36 versus 30

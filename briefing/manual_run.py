@@ -2,13 +2,14 @@
 
 import uuid
 from datetime import datetime, timedelta, timezone
+from html import escape
 
 from sqlalchemy import select
 
-from briefing.manual_research import DISCLAIMER, MODEL, ManualInstrumentResearch
+from briefing.manual_research import DISCLAIMER, MODEL, PROMPT_VERSION, SEARCH_WARNING, ManualInstrumentResearch
 from briefing.pipeline import BriefingPipeline
 from briefing.repository import BriefingRepository, utc_naive
-from briefing.storage_schemas import IncludedInstrument
+from briefing.storage_schemas import BriefingPayload, IncludedInstrument
 from models import Briefing, GeminiUsageEvent, Instrument, Portfolio, WatchedInstrument
 from services.llm.usage_ledger import GeminiUsageLedger
 from services.logging_config import get_logger, request_id
@@ -96,7 +97,8 @@ def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations
             raise ValueError("Manual digest must contain exactly this run's notes")
         digest.title = "Reczny briefing testowy: portfolio i watchlista"
         digest.model_name = MODEL
-        digest.prompt_template_version = "manual-digest-v1"
+        digest.prompt_template_version = "manual-digest-v2-per-instrument"
+        digest.payload = {**digest.payload, "source_briefing_ids": [note.id for note in notes]}
         digest.rendered_markdown = "\n\n".join([
             "# Reczny briefing TESTOWY", DISCLAIMER,
             f"Dane do: {as_of.astimezone(timezone.utc).isoformat()} (UTC)",
@@ -135,21 +137,49 @@ def deliver_manual_digest(session_factory, digest_id, send_message):
     with session_factory() as session:
         digest = session.get(Briefing, digest_id)
         if (digest is None or digest.report_type != "daily_digest"
-                or digest.prompt_template_version != "manual-digest-v1"):
+                or digest.prompt_template_version != "manual-digest-v2-per-instrument"
+                or digest.status == "failed"):
             raise ValueError("Not a manual daily digest")
         if digest.delivery_status is not None:
             raise ValueError("Delivery already attempted; inspect before any explicit resend")
-        messages = format_ask_messages(digest.rendered_markdown)
+        source_ids = BriefingPayload.model_validate(digest.payload).source_briefing_ids
+        notes = [session.get(Briefing, note_id) for note_id in source_ids]
+        if not notes or any(
+            note is None or note.report_type != "instrument_note" or note.status == "failed"
+            or note.prompt_template_version != PROMPT_VERSION
+            or note.as_of + timedelta(microseconds=1) != digest.as_of
+            for note in notes
+        ):
+            raise ValueError("Digest requires this run's valid instrument notes")
+        if any(note.delivery_status is not None for note in notes):
+            raise ValueError("Instrument delivery already attempted; inspect before any explicit resend")
         digest.delivery_channel, digest.delivery_status = "telegram", "sending"
         session.commit()
-        try:
-            for message in messages:
-                send_message(message)
-        except Exception:
-            digest.delivery_status = "unknown"
+        message_count = 0
+        for note in notes:
+            messages = format_ask_messages(note.rendered_markdown, limit=3500)
+            unconfirmed = any(
+                item.item_type == "research_unconfirmed"
+                for item in BriefingPayload.model_validate(note.payload).items
+            )
+            continuation = f"<b>{escape(note.title)}</b>\n"
+            if unconfirmed:
+                continuation += escape(SEARCH_WARNING) + "\n"
+            note.delivery_channel, note.delivery_status = "telegram", "sending"
             session.commit()
-            raise
+            try:
+                for index, message in enumerate(messages):
+                    send_message((continuation if index else "") + message)
+                    message_count += 1
+            except Exception:
+                note.delivery_status = "unknown"
+                digest.delivery_status = "unknown"
+                session.commit()
+                raise
+            note.delivery_status = "sent"
+            note.sent_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            session.commit()
         digest.delivery_status = "sent"
         digest.sent_at = datetime.now(timezone.utc).replace(tzinfo=None)
         session.commit()
-        return len(messages)
+        return message_count

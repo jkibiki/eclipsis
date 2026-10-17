@@ -22,6 +22,15 @@ Obsługiwane komendy:
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 
+Reczny briefing uruchamia sie na Pi przez
+`python -m scripts.run_manual_briefing --execute --send-telegram`, z jawnym
+Search opt-in. To nie jest jeszcze komenda `/daily` ani scheduler.
+Od wersji v2 kazdy instrument dostaje osobna wiadomosc, bez laczenia roznych
+instrumentow. Brak potwierdzenia Search daje widoczne ostrzezenie zamiast
+blokady pozostalych notatek. Bardzo dluga notatka moze miec kontynuacje
+z symbolem instrumentu i powtorzonym ostrzezeniem. Generowanie i formatowanie
+nie korzysta z Ollamy/Bielika. [Szczegoly](DAILY_BRIEF_CONTRACT.md).
+
 ### Konfiguracja i uruchomienie na Raspberry Pi
 
 1. Skopiuj `.env.example` do `.env`.

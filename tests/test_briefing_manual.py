@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import httpx
 
-from briefing.manual_research import MODEL, ManualInstrumentResearch, research_window
+from briefing.manual_research import MODEL, SEARCH_WARNING, ManualInstrumentResearch, research_window
 from briefing.manual_run import deliver_manual_digest, inspect_targets, run_manual_briefing
 from briefing.storage_schemas import IncludedInstrument, InstrumentGenerationInput
 from services.llm.base import ServiceError
@@ -17,13 +17,8 @@ from sqlalchemy import select
 AS_OF = datetime(2026, 10, 17, 15, tzinfo=timezone.utc)
 
 
-def content(**overrides):
-    return {"schema_version": 1, "summary_bullets": ["Test summary"], "items": [{
-        "item_key": "issuer:results", "instrument_id": 1, "item_type": "yesterday",
-        "headline": "Test headline", "fact_summary": "Test fact, not verified",
-        "importance": "high", "novelty": "new", "event_at": None,
-        "source_refs": ["https://example.com/report"], **overrides,
-    }]}
+def content():
+    return "Test fact, not verified. Source: https://example.com/report"
 
 
 class Engine:
@@ -33,7 +28,7 @@ class Engine:
     last_response_metadata = {"grounding": {"queries": 1, "chunks": 1}}
 
     def __init__(self, payload):
-        self.answer = json.dumps(payload)
+        self.answer = payload
         self.questions = []
 
     def ask(self, question):
@@ -62,38 +57,32 @@ def test_manual_research_is_one_call_partial_and_retains_sources():
     assert "avg_purchase_price" not in engine.questions[0]
 
 
-@pytest.mark.parametrize("changes", [
-    {"instrument_id": 2}, {"source_refs": []},
-    {"source_refs": ["javascript:alert(1)"]},
-    {"source_refs": ["https://user:secret@example.com"]},
-])
-def test_manual_research_rejects_invalid_result_without_retry(changes):
-    engine = Engine(content(**changes))
-    with pytest.raises(ServiceError, match="no retry"):
-        generate(engine)
+def test_manual_research_accepts_plain_text_without_json_schema_or_extra_ai():
+    engine = Engine("Ordinary prose, not JSON")
+    result = generate(engine)
+    assert "Ordinary prose, not JSON" in result.rendered_markdown
+    data = json.loads(engine.questions[0].rsplit("\n", 1)[1])
+    assert set(data) == {"context"}
+    assert "model_json_schema" not in engine.questions[0]
+    assert result.payload.items[0].instrument_id == 1
     assert len(engine.questions) == 1
 
 
-def test_manual_research_does_not_repair_or_regenerate_invalid_json():
-    engine = Engine({})
-    engine.answer = "not JSON"
-    with pytest.raises(ServiceError):
-        generate(engine)
-    assert len(engine.questions) == 1
-
-
-def test_manual_research_captures_raw_answer_before_validation():
-    engine = Engine({})
+def test_manual_research_preserves_raw_answer_and_labels_unconfirmed_search():
+    engine = Engine("Unverified answer")
+    engine.last_response_metadata = None
     captured = []
     research = ManualInstrumentResearch(engine, {
         1: SimpleNamespace(id=1, symbol="AAA", name="Test", asset_type="STOCK", currency="PLN"),
     }, answer_sink=lambda instrument_id, answer: captured.append((instrument_id, answer)))
-    with pytest.raises(ServiceError):
-        research.generate(InstrumentGenerationInput(
-            instrument_id=1, as_of=AS_OF,
-            inclusions=(IncludedInstrument(instrument_id=1, included_reason="portfolio"),),
-        ))
-    assert captured == [(1, "{}")]
+    result = research.generate(InstrumentGenerationInput(
+        instrument_id=1, as_of=AS_OF,
+        inclusions=(IncludedInstrument(instrument_id=1, included_reason="portfolio"),),
+    ))
+    assert captured == [(1, "Unverified answer")]
+    assert result.summary == SEARCH_WARNING
+    assert result.payload.items[0].item_type == "research_unconfirmed"
+    assert SEARCH_WARNING in result.payload.items[0].fact_summary
     assert len(engine.questions) == 1
 
 
@@ -102,11 +91,12 @@ def test_manual_research_captures_raw_answer_before_validation():
     {"grounding": {"queries": 1, "chunks": 0}},
     {"grounding": {"queries": True, "chunks": 1}},
 ])
-def test_manual_research_rejects_ungrounded_json_without_retry(metadata):
+def test_manual_research_warns_about_unconfirmed_search_without_retry(metadata):
     engine = Engine(content())
     engine.last_response_metadata = metadata
-    with pytest.raises(ServiceError, match="no confirmed Search"):
-        generate(engine)
+    result = generate(engine)
+    assert SEARCH_WARNING in result.rendered_markdown
+    assert result.status == "partial"
     assert len(engine.questions) == 1
 
 
@@ -157,7 +147,7 @@ class ResearchEngine(Engine):
     def ask(self, question):
         self.questions.append(question)
         context = json.loads(question.rsplit("\n", 1)[1])["context"]
-        return json.dumps(content(instrument_id=context["instrument_id"]))
+        return f"Research for {context['symbol']}. Source: https://example.com/report"
 
 
 def test_manual_preview_is_read_only_and_reports_missing_catalog(db):
@@ -235,10 +225,87 @@ def test_manual_delivery_is_stored_before_send_and_never_retried(db, session_fac
         with pytest.raises(TimeoutError):
             deliver_manual_digest(session_factory, result["daily_digest_id"], send)
     else:
-        assert deliver_manual_digest(session_factory, result["daily_digest_id"], send) >= 1
+        assert deliver_manual_digest(session_factory, result["daily_digest_id"], send) == 2
     db.expire_all()
     assert db.get(Briefing, result["daily_digest_id"]).delivery_status == ("unknown" if fail else "sent")
     previous_calls = len(calls)
     with pytest.raises(ValueError, match="already attempted"):
         deliver_manual_digest(session_factory, result["daily_digest_id"], send)
     assert len(calls) == previous_calls
+    if not fail:
+        assert "AAA" in calls[0] and "BBB" not in calls[0]
+        assert "BBB" in calls[1] and "AAA" not in calls[1]
+        assert all(db.get(Briefing, note_id).delivery_status == "sent" for note_id in result["note_ids"])
+
+
+def test_missing_search_for_first_instrument_does_not_block_second_or_delivery(db, session_factory):
+    seed_targets(db)
+
+    class MixedSearch(ResearchEngine):
+        def ask(self, question):
+            answer = super().ask(question)
+            self.last_response_metadata = {"grounding": (
+                {} if len(self.questions) == 1 else {"queries": 1, "chunks": 2}
+            )}
+            return answer
+
+    fake = MixedSearch(content())
+    result = run_manual_briefing(session_factory, lambda: fake, as_of=AS_OF,
+                                 registrations={"AAA": ("STOCK", "PLN"), "BBB": ("ETF", "EUR")})
+    messages = []
+    assert deliver_manual_digest(session_factory, result["daily_digest_id"], messages.append) == 2
+    assert len(fake.questions) == 2
+    assert "AAA" in messages[0] and SEARCH_WARNING in messages[0]
+    assert "BBB" in messages[1] and SEARCH_WARNING not in messages[1]
+    db.expire_all()
+    first = db.get(Briefing, result["note_ids"][0])
+    assert first.summary == SEARCH_WARNING
+    assert first.payload["summary_bullets"] == [SEARCH_WARNING]
+
+
+def test_failed_second_telegram_send_does_not_erase_first_delivery(db, session_factory):
+    seed_targets(db)
+    result = run_manual_briefing(session_factory, lambda: ResearchEngine(content()), as_of=AS_OF,
+                                 registrations={"AAA": ("STOCK", "PLN"), "BBB": ("ETF", "EUR")})
+    messages = []
+
+    def send(message):
+        messages.append(message)
+        if len(messages) == 2:
+            raise TimeoutError("fixture")
+
+    with pytest.raises(TimeoutError):
+        deliver_manual_digest(session_factory, result["daily_digest_id"], send)
+    db.expire_all()
+    assert db.get(Briefing, result["note_ids"][0]).delivery_status == "sent"
+    assert db.get(Briefing, result["note_ids"][1]).delivery_status == "unknown"
+    assert db.get(Briefing, result["daily_digest_id"]).delivery_status == "unknown"
+
+
+@pytest.mark.parametrize("answer", [None, "", "   "])
+def test_empty_research_is_not_presented_as_a_report(answer):
+    engine = Engine(answer)
+    with pytest.raises(ServiceError, match="no text"):
+        generate(engine)
+    assert len(engine.questions) == 1
+
+
+def test_long_unconfirmed_research_preserves_full_text_and_warns_on_all_parts(db, session_factory):
+    seed_targets(db, same_symbol=True)
+
+    class LongResearch(Engine):
+        last_response_metadata = None
+
+    answer = "Preserved untrusted text " * 500
+    fake = LongResearch(answer)
+    result = run_manual_briefing(session_factory, lambda: fake, as_of=AS_OF,
+                                 registrations={"AAA": ("STOCK", "PLN")})
+    messages = []
+    assert deliver_manual_digest(session_factory, result["daily_digest_id"], messages.append) > 1
+    assert all(SEARCH_WARNING in message for message in messages)
+    assert all("AAA" in message for message in messages)
+    assert all(len(message.encode("utf-16-le")) // 2 <= 3900 for message in messages)
+    assert answer.strip() in result["preview"]
+    db.expire_all()
+    note = db.get(Briefing, result["note_ids"][0])
+    assert len(note.payload["items"][0]["fact_summary"]) <= 2000
