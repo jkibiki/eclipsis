@@ -1,12 +1,24 @@
 # MVP Status
 
 Ostatnia aktualizacja: 2026-10-17.
-**Następne zadanie: ocenic tresc recznego briefingu v2. Research zwraca zwykly tekst, kazdy instrument jest osobna wiadomoscia, brak potwierdzenia Search daje ostrzezenie zamiast blokady. Test live v2 wyslal 2 wiadomosci z Search; brak schedulera i pelnej weryfikacji faktow.**
+**Następne zadanie: wywolac recznie `/daily` i ocenic tresc briefingu v2. Komenda prywatnego Telegrama uruchamia ten sam runner, osobne wiadomosci i ostrzezenia Search. Bez schedulera i automatycznego retry; pelna weryfikacja faktow nadal poza zakresem.**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-17: dodano `/daily` bez argumentow do prywatnego Telegrama i pomocy
+  `/start`. Po sprawdzeniu uzytkownika/czatu komenda uruchamia istniejacy runner:
+  tylko 3.1 Lite, timeout 90 s, jeden research na unikalny instrument, osobna
+  wysylka, ostrzezenia Search, bez Ollamy/Bielika i automatycznego retry.
+  Bledy sa raportowane w Telegramie. Nie dodano schedulera, rejestracji
+  katalogu z komendy ani rozszerzenia obecnego limitu 1 portfolio + 1 watchlist.
+  Obsluga synchroniczna, podobnie jak `/ask`; inne komendy czekaja na koniec.
+- 2026-10-17: walidacja `/daily` na mockach, bez nowych live wywolan Gemini
+  i bez wysylania testowego briefingu. Pelna regresja Pi: 686 passed (SQLite).
+  Siedem testow `/daily` na wydzielonym PostgreSQL: 7 passed. Prawdziwy runner
+  z mockowanym API zapisuje i dostarcza dwie osobne notatki, takze przy braku
+  Search pierwszej; uprawnienia, argumenty, pomoc i brak retry sprawdzone.
 - 2026-10-17: wdrozono uzgodnione v2: jedno zapytanie Lite per unikalny
   instrument, odpowiedz tekstowa bez narzucania JSON/schematu. Python zapisuje
   tresc i przygotowuje Telegram, bez drugiego AI, Ollamy ani Bielika. Kazdy
@@ -172,6 +184,8 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Ukończone
 
+- [x] Reczna komenda Telegram `/daily`, bez harmonogramu; uprawnienia,
+  osobne wiadomosci i raportowanie bledow przetestowane bez live AI.
 - [x] Reczny briefing v2: zwykly tekst, osobny Telegram/status dla instrumentu,
   ostrzezenie zamiast blokady przy braku Search; test live wyslal 2 wiadomosci.
 - [x] Reczny runner research -> notatki -> daily -> opcjonalny Telegram;
@@ -298,6 +312,7 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 
 | Obszar | Wynik / dowód |
 |---|---|
+| Komenda `/daily` | 2026-10-17, Pi / Python 3.13: pelne `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 686 passed na SQLite (nazwa Ollamy tylko dla starych mockowanych testow). `tests/test_telegram_bot.py -k daily` na dedykowanym PostgreSQL `eclipsis_daily_command_test` - 7 passed. Sprawdzono dostep, argumenty, jedna probe bez retry, liste `/start` i realny runner z mockowanymi Gemini/Telegramem, 2 notatki + digest `sent` oraz ostrzezenie Search. Bez nowych live wywolan Gemini/Telegrama. |
 | Briefing v2 - testy | 2026-10-17, Pi / Python 3.13: pelne `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 679 passed na SQLite (zmienna Ollamy tylko dla starych testow na mockach). Testy manual/storage/contracts/telegram_formatting na osobnej bazie `eclipsis_delivery_test` PostgreSQL - 76 passed. Pokryto mieszany Search, brak blokowania drugiego instrumentu, oddzielne wiadomosci i statusy, blad drugiej wysylki, dlugie notatki z ostrzezeniem oraz brak zmian pozycji. |
 | Briefing v2 - live | 2026-10-17 16:27 UTC: 2 wywolania Lite, po 2 queries; 2 osobne wiadomosci Telegram, sent dla obu notatek i digestu, 2643 tokeny lacznie. Budzet ochronny 229/4000. Fingerprinty portfela/watchlisty bez zmian, bot active. Sprawdzono mechanike i metadane Search, nie niezalezna prawdziwosc faktow. |
 | Tekst vs JSON - live | 2026-10-17, Pi: 2 HTTP 200, wspolny kontekst i parametry HTTP poza contents. Tekst 3 queries/12 chunks/10 supports; JSON grounding nieobecne w surowym payloadzie. 1866 input + 1362 output = 3228 tokenow, myslenie brak pola. Narzedzie Search wlaczone w obu requestach. Prywatne requesty/odpowiedzi/summary w `~/.local/state/eclipsis/search-comparison/20261017T160357Z/`. Bez zmian aplikacji i bez Telegrama; to diagnostyka formatu, nie zaliczony daily. |
@@ -329,7 +344,7 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 
 1. Reczny v2 wyslal osobne wiadomosci z potwierdzonym Search; ocenic tresc,
    zrodla i uzytecznosc raportow. Pozostaje ograniczenie jednej pozycji portfolio
-   i jednej watchlisty. Brak schedulera/komendy `/daily`. Brak Search ma byc
+  i jednej watchlisty. Dostepna komenda `/daily`, brak schedulera. Brak Search ma byc
    ostrzezeniem, nie blokada. Nie wnioskowac o zerowym koszcie z braku metadanych
    i nie uruchamiac automatycznych ponowien ani harmonogramu bez uzgodnienia.
 2. ADC/project/read permissions i `/quota` zweryfikowano live na Pi. Monitorować

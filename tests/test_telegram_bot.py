@@ -93,6 +93,108 @@ def test_unauthorized_user_is_rejected_without_backend_call():
     assert backend.calls == []
 
 
+def test_daily_command_runs_once_and_sends_each_instrument_separately(monkeypatch):
+    calls = []
+
+    def daily(send):
+        calls.append("daily")
+        send("<b>AAA</b> research")
+        send("<b>BBB</b> research")
+
+    monkeypatch.setattr("telegram_bot._run_daily_briefing", daily)
+    telegram, backend = FakeTelegram(), FakeBackend()
+    handle_message(telegram_message("/daily@eclipsis"), 42, backend, telegram)
+    assert calls == ["daily"]
+    assert len(telegram.messages) == 3
+    assert telegram.messages[1:] == [(100, "<b>AAA</b> research"), (100, "<b>BBB</b> research")]
+    assert telegram.parse_modes == [None, "HTML", "HTML"]
+    assert backend.calls == []
+
+
+@pytest.mark.parametrize("text,user_id,chat_type", [
+    ("/daily", 7, "private"), ("/daily", 42, "group"),
+    ("/daily extra", 42, "private"),
+])
+def test_daily_checks_access_and_arguments_before_running(monkeypatch, text, user_id, chat_type):
+    def never(send):
+        pytest.fail("Daily must not start")
+
+    monkeypatch.setattr("telegram_bot._run_daily_briefing", never)
+    telegram, backend = FakeTelegram(), FakeBackend()
+    handle_message(telegram_message(text, user_id=user_id, chat_type=chat_type), 42, backend, telegram)
+    assert len(telegram.messages) == 1
+    assert backend.calls == []
+
+
+def test_daily_failure_is_reported_without_retry(monkeypatch):
+    calls = []
+
+    def fail(send):
+        calls.append("daily")
+        raise ServiceError("fixture budget failure", "search_budget")
+
+    monkeypatch.setattr("telegram_bot._run_daily_briefing", fail)
+    telegram = FakeTelegram()
+    handle_message(telegram_message("/daily"), 42, FakeBackend(), telegram,
+                   retry=RetryPolicy(max_attempts=3, backoff_seconds=0))
+    assert calls == ["daily"]
+    assert len(telegram.messages) == 2
+    assert "Search" in telegram.messages[-1][1]
+
+
+def test_daily_is_listed_in_start_help():
+    telegram = FakeTelegram()
+    handle_message(telegram_message("/start"), 42, FakeBackend(), telegram)
+    assert "/daily" in telegram.messages[0][1]
+
+
+def test_daily_uses_real_runner_with_mocked_gemini_and_no_local_llm(monkeypatch, db, session_factory):
+    from models import Briefing, Instrument, Portfolio, WatchedInstrument
+    from sqlalchemy import select
+
+    db.add_all([
+        Instrument(symbol="AAA", name="First", asset_type="STOCK", currency="PLN"),
+        Instrument(symbol="BBB", name="Second", asset_type="ETF", currency="EUR"),
+        Portfolio(symbol="AAA", quantity=1, avg_purchase_price=1),
+        WatchedInstrument(symbol="BBB"),
+    ])
+    db.commit()
+    monkeypatch.setattr("models.SessionLocal", session_factory)
+    monkeypatch.setattr("models.engine", session_factory.kw["bind"])
+    monkeypatch.setenv("GEMINI_API_GOOGLE_SEARCH", "true")
+    monkeypatch.setenv("GEMINI_SEARCH_ROUTER_ENABLED", "false")
+    requests, configurations = [], []
+
+    def respond(request):
+        requests.append(request)
+        candidate = {"content": {"parts": [{"text": "Research " + ("AAA" if len(requests) == 1 else "BBB")}]}}
+        if len(requests) == 2:
+            candidate["groundingMetadata"] = {"webSearchQueries": ["query"], "groundingChunks": [{}]}
+        return httpx.Response(200, json={"candidates": [candidate]})
+
+    def no_local_model():
+        pytest.fail("Daily must not use a local LLM")
+
+    monkeypatch.setattr("telegram_bot.llm_factory", no_local_model)
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        def create_adapter(**configuration):
+            configurations.append(configuration)
+            return GeminiAPIWebSearchEngine(api_key="fixture", client=client, **configuration)
+
+        monkeypatch.setattr("services.llm.gemini_api_service.GeminiAPIWebSearchEngine", create_adapter)
+        telegram = FakeTelegram()
+        handle_message(telegram_message("/daily"), 42, FakeBackend(), telegram)
+    assert len(requests) == 2
+    assert configurations == [{"models": ["gemini-3.1-flash-lite"], "timeout": 90}]
+    assert len(telegram.messages) == 3
+    assert "AAA" in telegram.messages[1][1] and "brak potwierdzenia" in telegram.messages[1][1]
+    assert "BBB" in telegram.messages[2][1] and "brak potwierdzenia" not in telegram.messages[2][1]
+    db.expire_all()
+    records = db.scalars(select(Briefing)).all()
+    assert len(records) == 3
+    assert all(record.delivery_status == "sent" for record in records)
+
+
 def test_ask_runs_gemini_then_ollama_end_to_end(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
     calls = []

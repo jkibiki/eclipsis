@@ -32,7 +32,7 @@ MAX_MESSAGE_LENGTH = 3900
 CONFIRMATION_TTL = 300
 COMMANDS = (
     "/health, /status, /quota, /portfolio, /watchlist, /watch SYMBOL, "
-    "/unwatch SYMBOL, /ask QUESTION"
+    "/unwatch SYMBOL, /ask QUESTION, /daily"
 )
 FORMAT_PROMPT = (
     "Podsumuj materiał dla inwestora po polsku, krótko i czytelnie. "
@@ -407,6 +407,22 @@ def handle_message(
             answer = _format_list(backend.portfolio(), portfolio=True, backend=backend)
         elif command == "/watchlist":
             answer = _format_list(backend.watchlist(), portfolio=False, backend=backend)
+        elif command == "/daily":
+            if len(text.split()) != 1:
+                answer = "Uzycie: /daily (bez argumentow)."
+            else:
+                telegram.send_message(chat_id, "Przygotowuje briefing. Kazdy instrument otrzyma osobna wiadomosc.")
+                try:
+                    _run_daily_briefing(lambda reply: telegram.send_message(chat_id, reply, parse_mode="HTML"))
+                except TelegramApiError:
+                    raise
+                except Exception as exc:
+                    _report_error(
+                        exc, "DailyBriefing", "/daily", allowed_user_id,
+                        lambda reply: telegram.send_message(chat_id, reply[:MAX_MESSAGE_LENGTH]),
+                        None, monitor, "daily_briefing",
+                    )
+                return
         elif command == "/ask":
             parts = text.split(maxsplit=1)
             if len(parts) != 2 or len(parts[1]) > 4000:
@@ -457,6 +473,28 @@ def handle_message(
         answer = f"Błąd backendu: {exc}"
     telegram.send_message(chat_id, answer[:MAX_MESSAGE_LENGTH])
     logger.info("Telegram response sent", extra={"action": "response", "context": {"command": command}})
+
+
+def _run_daily_briefing(send_message):
+    from briefing.manual_research import MODEL
+    from briefing.manual_run import deliver_manual_digest, run_manual_briefing
+    from models import Briefing, BriefingInstrument, SessionLocal, engine
+    from services.llm.gemini_api_service import GeminiAPIWebSearchEngine
+
+    def create_engine():
+        adapter = GeminiAPIWebSearchEngine(models=[MODEL], timeout=90)
+        if adapter.search_router is not None or not adapter.google_search:
+            raise ServiceError(
+                "Daily briefing requires Google Search opt-in and disabled strict router",
+                "configuration", component="DailyBriefing",
+                cause="Sprawdz GEMINI_API_GOOGLE_SEARCH i GEMINI_SEARCH_ROUTER_ENABLED",
+            )
+        return adapter
+
+    Briefing.__table__.create(engine, checkfirst=True)
+    BriefingInstrument.__table__.create(engine, checkfirst=True)
+    result = run_manual_briefing(SessionLocal, create_engine, as_of=datetime.now(timezone.utc))
+    deliver_manual_digest(SessionLocal, result["daily_digest_id"], send_message)
 
 
 def _component(service: Any, default: str) -> str:

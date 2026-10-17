@@ -17,6 +17,16 @@ deduplikowane po symbolu, tylko `gemini-3.1-flash-lite`, jedno wywolanie na
 instrument, bez retry/fallbacku i schedulera. Nie wysylamy ilosci, cen zakupu,
 wartosci ani wag. Do poprzedniego kontekstu trafia ograniczone DTO, nie caly raport.
 
+Na zadanie operatora dostepne jest `/daily` w prywatnym Telegramie, bez
+argumentow i bez harmonogramu. Po autoryzacji bot potwierdza start, uruchamia
+ten sam runner i wysyla notatki per instrument. Komenda wymusza tylko Lite
+i timeout 90 s, bez retry, fallbacku ani lokalnego LLM. Bledy sa zglaszane
+w Telegramie, a nie automatycznie ponawiane. Kazde wywolanie tworzy nowy
+research i moze naliczyc tokeny; nie jest ponowna wysylka starego digestu.
+Obecne ograniczenie jednej pozycji portfolio i jednej watchlisty pozostaje.
+Brakujace metadane katalogu uzupelnia sie jawnie przez CLI, nie automatycznie
+z `/daily`. Bot musi miec dostep do DB, wlaczony Search i strict router false.
+
 Podglad nie wywoluje AI i niczego nie zapisuje:
 
 ```bash

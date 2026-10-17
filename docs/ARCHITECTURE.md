@@ -122,6 +122,10 @@ musi użyć bezpiecznego renderera, nie wykonywać poleceń z tekstu.
 wejscie testowe przez `python -m scripts.run_manual_briefing`. Dla jednej pozycji
 portfolio i jednej watchlisty wywoluja Lite raz na unikalny instrument, zapisuja
 notatki i skladaja digest bez kolejnego AI. Wysylka wymaga osobnej flagi.
+Komenda Telegram `/daily` uruchamia ten sam przebieg z wysylka po sprawdzeniu
+uzytkownika i prywatnego czatu. Jest synchroniczna jak `/ask`, bez wywolywania
+powłoki, CLI, schedulera ani automatycznego retry. Brakujace metadane katalogu
+nie sa rejestrowane automatycznie. Dotychczasowe limity i walidacja pozostaja.
 Adapter v2 prosi o zwykly tekst; Python tworzy koperty zapisu, nie analizuje
 semantycznie odpowiedzi i nie korzysta z Ollamy/Bielika. Kazdy instrument ma
 osobna wiadomosc Telegram oraz wlasny status dostarczenia. Dluga notatka
