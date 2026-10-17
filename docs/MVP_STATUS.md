@@ -7,6 +7,11 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-17: `/daily [portfolio|watchlist|SYMBOL]` wybiera obie listy, jedna
+  liste lub jeden sledzony symbol. Usunieto ograniczenie 1+1; pozostaja
+  deduplikacja, jawny katalog, Search opt-in, budzet i brak retry. Symbol tylko
+  w katalogu wymaga dodania do portfolio/watchlisty. Quota jest probowane
+  w `finally`, takze po blednych argumentach i bledzie transportu.
 - 2026-10-17: po `/daily` bot automatycznie wysyla raport `/quota` po
   notatkach instrumentow, takze po zgloszonym bledzie generowania. Odczyt
   lokalnych licznikow nastepuje po przebiegu; Monitoring zachowuje swoje
@@ -331,6 +336,7 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 
 | Obszar | Wynik / dowód |
 |---|---|
+| Warianty daily | 2026-10-17, sandbox / Python 3.12: `python -m pytest -q` — 740 passed na SQLite; testy manual/telegram/storage/contracts — 191 passed. Mocki sprawdzaja wybrane zakresy, deduplikacje wielu pozycji, budzet tylko dla wyboru, blad brakujacego katalogu, brak retry oraz quota po sukcesie, bledzie generowania, argumentach i bledzie transportu. CLI preview na syntetycznej bazie w `/tmp` wybral 3 unikalne symbole z 2+2 wpisow, bez AI. Bez live Gemini/Telegrama; PostgreSQL i Pi nie testowano w tym przebiegu. |
 | Quota po daily | 2026-10-17, Pi / Python 3.13: `tests/test_telegram_bot.py` - 74 passed; pelna regresja - 697 passed na SQLite. Mocki sprawdzaja kolejnosc instrumenty -> quota, raport po bledzie, brak quota przy odmowie dostepu/argumentach, dlugi raport bez obcinania i realny runner z odczytem nowego budzetu 34/4000 po dwoch mockowanych odpowiedziach. Bez live Gemini/Telegrama. |
 | Plik promptow | 2026-10-17, Pi / Python 3.13: `tests/test_llm_services.py tests/test_briefing_manual.py tests/test_gemini_usage.py` - 125 passed; pelne `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 696 passed na SQLite. Edycja i reload na tym samym obiekcie bez restartu, domyslna sciezka niezalezna od cwd, BOM, brak pliku/blad TOML/znacznikow nie wysylaja HTTP i nie zwiekszaja Search budget. Bez live Gemini, Ollamy i Telegrama. |
 | Komenda `/daily` | 2026-10-17, Pi / Python 3.13: pelne `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 686 passed na SQLite (nazwa Ollamy tylko dla starych mockowanych testow). `tests/test_telegram_bot.py -k daily` na dedykowanym PostgreSQL `eclipsis_daily_command_test` - 7 passed. Sprawdzono dostep, argumenty, jedna probe bez retry, liste `/start` i realny runner z mockowanymi Gemini/Telegramem, 2 notatki + digest `sent` oraz ostrzezenie Search. Bez nowych live wywolan Gemini/Telegrama. |

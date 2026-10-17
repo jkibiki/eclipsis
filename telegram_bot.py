@@ -32,7 +32,7 @@ MAX_MESSAGE_LENGTH = 3900
 CONFIRMATION_TTL = 300
 COMMANDS = (
     "/health, /status, /quota, /portfolio, /watchlist, /watch SYMBOL, "
-    "/unwatch SYMBOL, /ask QUESTION, /daily"
+    "/unwatch SYMBOL, /ask QUESTION, /daily [portfolio|watchlist|SYMBOL]"
 )
 FORMAT_PROMPT = (
     "Podsumuj materiał dla inwestora po polsku, krótko i czytelnie. "
@@ -406,12 +406,17 @@ def handle_message(
         elif command == "/watchlist":
             answer = _format_list(backend.watchlist(), portfolio=False, backend=backend)
         elif command == "/daily":
-            if len(text.split()) != 1:
-                answer = "Uzycie: /daily (bez argumentow)."
-            else:
+            try:
+                parts = text.split()
+                if len(parts) > 2:
+                    telegram.send_message(chat_id, "Uzycie: /daily [portfolio|watchlist|SYMBOL].")
+                    return
                 telegram.send_message(chat_id, "Przygotowuje briefing. Kazdy instrument otrzyma osobna wiadomosc.")
                 try:
-                    _run_daily_briefing(lambda reply: telegram.send_message(chat_id, reply, parse_mode="HTML"))
+                    _run_daily_briefing(
+                        lambda reply: telegram.send_message(chat_id, reply, parse_mode="HTML"),
+                        selection=parts[1] if len(parts) == 2 else None,
+                    )
                 except TelegramApiError:
                     raise
                 except Exception as exc:
@@ -420,8 +425,9 @@ def handle_message(
                         lambda reply: telegram.send_message(chat_id, reply[:MAX_MESSAGE_LENGTH]),
                         None, monitor, "daily_briefing",
                     )
+            finally:
                 _send_quota_report(telegram, chat_id, quota_reader)
-                return
+            return
         elif command == "/ask":
             parts = text.split(maxsplit=1)
             if len(parts) != 2 or len(parts[1]) > 4000:
@@ -474,7 +480,7 @@ def handle_message(
     logger.info("Telegram response sent", extra={"action": "response", "context": {"command": command}})
 
 
-def _run_daily_briefing(send_message):
+def _run_daily_briefing(send_message, *, selection=None):
     from briefing.manual_research import MODEL
     from briefing.manual_run import deliver_manual_digest, run_manual_briefing
     from models import Briefing, BriefingInstrument, SessionLocal, engine
@@ -492,7 +498,9 @@ def _run_daily_briefing(send_message):
 
     Briefing.__table__.create(engine, checkfirst=True)
     BriefingInstrument.__table__.create(engine, checkfirst=True)
-    result = run_manual_briefing(SessionLocal, create_engine, as_of=datetime.now(timezone.utc))
+    result = run_manual_briefing(
+        SessionLocal, create_engine, as_of=datetime.now(timezone.utc), selection=selection,
+    )
     deliver_manual_digest(SessionLocal, result["daily_digest_id"], send_message)
 
 

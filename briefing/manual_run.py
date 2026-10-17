@@ -1,5 +1,6 @@
 """Explicit, small portfolio/watchlist run; never scheduled or retried."""
 
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from html import escape
@@ -11,19 +12,33 @@ from briefing.pipeline import BriefingPipeline
 from briefing.repository import BriefingRepository, utc_naive
 from briefing.storage_schemas import BriefingPayload, IncludedInstrument
 from models import Briefing, GeminiUsageEvent, Instrument, Portfolio, WatchedInstrument
+from schemas import SYMBOL_PATTERN
 from services.llm.usage_ledger import GeminiUsageLedger
 from services.logging_config import get_logger, request_id
 
 
-def inspect_targets(session):
-    portfolios = list(session.scalars(select(Portfolio.symbol).order_by(Portfolio.symbol)))
-    watchlist = list(session.scalars(select(WatchedInstrument.symbol).order_by(WatchedInstrument.symbol)))
-    if len(portfolios) != 1 or len(watchlist) != 1:
-        raise ValueError("Manual test requires exactly one portfolio entry and one watchlist entry")
+def inspect_targets(session, *, selection=None):
+    scope = selection.strip().lower() if selection is not None else "portfolio_watchlist"
+    symbol = None
+    if selection is not None and scope not in {"portfolio", "watchlist"}:
+        symbol = selection.strip().upper()
+        if len(symbol) > 20 or not re.fullmatch(SYMBOL_PATTERN, symbol):
+            raise ValueError("Invalid daily symbol; use e.g. VWCE.DE or EUR/PLN")
     targets = {}
-    for reason, symbols in (("portfolio", portfolios), ("watchlist", watchlist)):
-        for symbol in symbols:
-            targets.setdefault(symbol, []).append(reason)
+    for reason, model in (("portfolio", Portfolio), ("watchlist", WatchedInstrument)):
+        if symbol is None and scope not in {reason, "portfolio_watchlist"}:
+            continue
+        query = select(model.symbol).order_by(model.symbol)
+        if symbol is not None:
+            query = query.where(model.symbol == symbol)
+        for target_symbol in session.scalars(query):
+            targets.setdefault(target_symbol, []).append(reason)
+    if not targets:
+        if symbol is not None:
+            if session.scalar(select(Instrument.id).where(Instrument.symbol == symbol)) is None:
+                raise ValueError(f"Missing catalog: {symbol}. Register via POST /instruments first")
+            raise ValueError(f"{symbol}: add to /portfolio or /watchlist first; catalog-only daily is not supported")
+        raise ValueError(f"No instruments selected for {scope}; add entries before running /daily")
     instruments = {row.symbol: row for row in session.scalars(
         select(Instrument).where(Instrument.symbol.in_(targets)),
     )}
@@ -34,17 +49,20 @@ def inspect_targets(session):
 
 
 def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations=None,
-                        answer_sink=None):
+                        answer_sink=None, selection=None):
     utc_naive(as_of)
     registrations = registrations or {}
     run_id = "manual-" + uuid.uuid4().hex
     with session_factory() as session:
-        targets = inspect_targets(session)
+        targets = inspect_targets(session, selection=selection)
         if set(registrations) - {target["symbol"] for target in targets}:
             raise ValueError("Cannot register instruments outside the selected portfolio/watchlist")
         missing = [target["symbol"] for target in targets if target["instrument_id"] is None]
         if set(missing) - set(registrations):
-            raise ValueError("Missing catalog instruments; provide explicit registration metadata")
+            raise ValueError(
+                "Missing catalog instruments; use POST /instruments or CLI --register-instrument: "
+                + ", ".join(symbol for symbol in missing if symbol not in registrations)
+            )
         if session.scalar(select(Briefing.id).where(
             Briefing.report_type == "instrument_note", Briefing.as_of == utc_naive(as_of),
         ).limit(1)):
@@ -92,10 +110,15 @@ def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations
         finally:
             component_logger.disabled = was_disabled
             request_id.reset(token)
-        digest = pipeline.assemble_daily(start=as_of, end=as_of + timedelta(microseconds=1))
+        scope_type = selection.strip().lower() if selection is not None else "portfolio_watchlist"
+        if scope_type not in {"portfolio", "watchlist"}:
+            scope_type = "portfolio_watchlist"
+        digest = pipeline.assemble_daily(
+            start=as_of, end=as_of + timedelta(microseconds=1), scope_type=scope_type,
+        )
         if set(digest.payload["source_briefing_ids"]) != {note.id for note in notes}:
             raise ValueError("Manual digest must contain exactly this run's notes")
-        digest.title = "Reczny briefing testowy: portfolio i watchlista"
+        digest.title = f"Reczny briefing testowy: {selection.strip() if selection is not None else 'portfolio i watchlista'}"
         digest.model_name = MODEL
         digest.prompt_template_version = "manual-digest-v2-per-instrument"
         digest.payload = {**digest.payload, "source_briefing_ids": [note.id for note in notes]}
@@ -110,7 +133,7 @@ def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations
         note_ids = [note.id for note in notes]
         preview = digest.rendered_markdown
     with session_factory() as session:
-        current_targets = inspect_targets(session)
+        current_targets = inspect_targets(session, selection=selection)
         if [(row["symbol"], row["reasons"]) for row in current_targets] != [
             (row["symbol"], row["reasons"]) for row in targets
         ]:

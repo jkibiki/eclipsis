@@ -17,14 +17,21 @@ Obsługiwane komendy:
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |
 | `/ask PYTANIE` | Web search → lokalne formatowanie, bez zmian portfela; błędy są natychmiast zgłaszane ([ERROR_HANDLING.md](ERROR_HANDLING.md)) |
-| `/daily` | Reczny briefing portfela i watchlisty: osobna wiadomosc na instrument, ostrzezenie przy braku Search, na koniec raport `/quota`; bez harmonogramu i automatycznego retry |
+| `/daily [portfolio\|watchlist\|SYMBOL]` | Reczny briefing obu list, wybranej listy lub jednego symbolu z tych list: osobna wiadomosc na instrument, ostrzezenie przy braku Search, na koniec raport `/quota`; bez harmonogramu i automatycznego retry |
 | `/status` | Liczba błędów w ostatniej godzinie, ostatnie błędy i wynik health checku |
 | `/quota` | Lokalny licznik prób, osobny budzet Search rolling 30 dni (4000; metadane + margines i rezerwacje), Cloud Monitoring z zakresami i wymiarami; wolny allowance Google jawnie UNKNOWN |
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 
-Reczny briefing uruchamia sie komenda `/daily` (bez argumentow) w prywatnej
-rozmowie uprawnionego uzytkownika. Nadal dostepny jest CLI na Pi:
+Reczny briefing uruchamia sie komenda `/daily` w prywatnej rozmowie uprawnionego
+uzytkownika. Bez argumentu obejmuje portfolio i watchliste; `/daily portfolio`
+i `/daily watchlist` ograniczaja zakres do jednej listy, a `/daily SYMBOL`
+wybiera dokladnie jeden symbol z tych list (wielkosc liter nie ma znaczenia).
+Nie ma limitu jednej pozycji na liste. Wspolne symbole sa deduplikowane.
+Pusty wybrany zakres, nieznany symbol lub brak metadanych katalogu daje jawny
+blad przed research. Symbol tylko w katalogu trzeba najpierw dodac do portfolio
+lub watchlisty; bot nie dopisuje go automatycznie ani nie zgaduje metadanych.
+Nadal dostepny jest CLI na Pi:
 `python -m scripts.run_manual_briefing --execute --send-telegram`.
 Oba wejscia wymagaja Search opt-in i korzystaja z tego samego runnera.
 Kazde wywolanie to nowy, potencjalnie platny przebieg, nie odczyt starego raportu.
@@ -34,7 +41,9 @@ Po wiadomosciach instrumentow bot automatycznie wysyla ten sam raport co
 `/quota`, zwyklym tekstem i z podzialem przy przekroczeniu limitu dlugosci.
 Raport jest odczytywany dopiero po briefingu, wiec lokalne liczniki obejmuja
 nowe proby. Po zgloszonym bledzie generowania quota rowniez jest wysylane;
-blad transportu Telegrama nie powoduje automatycznych ponowien.
+po blednych argumentach i bledzie transportu rowniez probujemy wyslac quota,
+bez ponawiania researchu ani dostarczenia briefingu. Awaria Telegrama moze
+uniemozliwic dostarczenie quota. Odmowa dostepu nie uruchamia briefingu ani quota.
 Od wersji v2 kazdy instrument dostaje osobna wiadomosc, bez laczenia roznych
 instrumentow. Brak potwierdzenia Search daje widoczne ostrzezenie zamiast
 blokady pozostalych notatek. Bardzo dluga notatka moze miec kontynuacje
