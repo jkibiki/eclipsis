@@ -1,12 +1,22 @@
 # MVP Status
 
 Ostatnia aktualizacja: 2026-10-17.
-**Następne zadanie: uzgodnic kolejny ograniczony test researchu z potwierdzonym grounding. Pierwszy reczny daily na Pi NIEZALICZONY jakosciowo: brak metadanych Search i blad sesji weekendowej. Nie wlaczac schedulera. Darmowy Search allowance Google nadal UNKNOWN.**
+**Następne zadanie: uzgodnic rozdzielenie researchu od wymogu JSON. Test 17 pazdziernika: zwykly tekst zwrocil 3 Search queries, aktualny JSON briefingu nie mial grounding, przy tych samych ustawieniach API. Runner nadal blokuje niepotwierdzony research; nie wlaczac schedulera.**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-17, 16:03:57-16:04:04 UTC: kontrola 2 wywolan Lite bez retry,
+  fallbacku i Telegrama. Ten sam instrument, kontekst, daty, zasady researchu
+  i ustawienia API; zmiana zadania formatowania: zwykly tekst vs obecny JSON
+  ze schematem. Tekst: input/output 529/626, Search queries/chunks/supports
+  3/12/10. JSON: 1337/736, grounding brak rowniez w surowej odpowiedzi HTTP.
+  Parser nie gubi metadanych. Search dziala dla tekstu; glowny trop to
+  instrukcja formatu/schemat/dlugosc, nie awaria deployu. Jedna para nie
+  dowodzi uniwersalnej przyczyny ani poprawnosci faktow. Brak zmian runnera.
+  Budzet ochronny 187 -> 223/4000, bot active. Szczegoly:
+  [GEMINI_MODEL_COMPARISON_2026-10-16.md](GEMINI_MODEL_COMPARISON_2026-10-16.md).
 - 2026-10-17: dodano jawny runner recznego briefingu dla jednej pozycji portfela
   i jednej watchlisty, deduplikowanych po instrumencie. Model tylko 3.1 Lite,
   maks. 2 wywolania bez retry/fallbacku. Podglad bez AI, jawna rejestracja
@@ -268,6 +278,7 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 
 | Obszar | Wynik / dowód |
 |---|---|
+| Tekst vs JSON - live | 2026-10-17, Pi: 2 HTTP 200, wspolny kontekst i parametry HTTP poza contents. Tekst 3 queries/12 chunks/10 supports; JSON grounding nieobecne w surowym payloadzie. 1866 input + 1362 output = 3228 tokenow, myslenie brak pola. Narzedzie Search wlaczone w obu requestach. Prywatne requesty/odpowiedzi/summary w `~/.local/state/eclipsis/search-comparison/20261017T160357Z/`. Bez zmian aplikacji i bez Telegrama; to diagnostyka formatu, nie zaliczony daily. |
 | Reczny briefing - testy po poprawce | 2026-10-17, Raspberry Pi / Python 3.13: pelne `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 677 passed (SQLite); testy `test_briefing_manual.py`, `test_briefing_storage.py`, `test_briefing_contracts.py` na osobnym PostgreSQL `eclipsis_briefing_test` - 71 passed. Zakres, deduplikacja, prywatnosc promptu, walidacja JSON/URL/ID, DST, brak retry, bezpieczny status dostarczenia i odrzucanie braku grounding. Nie sa to testy poprawnosci rynkowych faktow. |
 | Reczny briefing - live | 2026-10-17 15:24:33-15:24:40 UTC: 2 HTTP 200, tokeny 2612 input / 1521 output / 4133 total, myslenie niezwrocone. 2 notatki i digest, 1 czesc Telegram, nastepnie 1 sprostowanie. Brak metadanych Search i blad sesji w sobote: jakosc failed; wszystkie 3 artefakty wykluczone z dalszych syntez. Dwa checkpointy odrzucone offline przez nowa bramke bez dodatkowego Gemini. Dane portfela/watchlisty bez zmian; polling przywrocony, bot active. |
 | Telemetria i budzet Search | 2026-10-17, Raspberry Pi / Python 3.13: `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 653 passed na izolowanym SQLite. Osobna baza PostgreSQL `eclipsis_usage_test`: testy `test_gemini_usage.py`, `test_llm_services.py`, `test_gemini_quota.py`, `test_telegram_bot.py` - 181 passed. Weryfikacja 8 rownoczesnych rezerwacji, granicy 30 dni, NULL, timeout/fallback, braku wysylki po blokadzie i baseline bez duplikacji. Pierwsza pelna regresja miala niezalezny blad modelu Ollamy odziedziczonego z prywatnego .env; jawna konfiguracja testowa usuwa ten wplyw bez zmiany produkcyjnego modelu. |

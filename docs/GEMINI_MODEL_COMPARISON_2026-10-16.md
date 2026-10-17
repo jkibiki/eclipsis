@@ -300,3 +300,47 @@ Wybieramy tylko **3.1 Flash-Lite jako primary** i **3.8 Flash jako fallback**.
 Dla dwoch porownawczych pytan 3.8 kosztowal ok. 8.22 razy wiecej niz 3.1 Lite.
 To mala probka i ocena operatora, nie niezalezny benchmark poprawnosci.
 Wdrozenie telemetrii i ochronnego budzetu: [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md).
+
+## Kontrola tekst vs JSON briefingu, 2026-10-17
+
+Na polecenie operatora wykonano dokladnie dwa wywolania tego samego
+`gemini-3.1-flash-lite`, 16:03:57-16:04:04 UTC. Wspolny instrument, punkt
+odciecia, kontekst wczoraj/dzis i zasady researchu. Wariant tekstowy zachowal
+instrukcje researchu obecnego briefingu, ale zamiast wymogu JSON i schematu
+prosil o zwykly tekst do 220 slow z datami i zrodlami. Drugi wariant byl
+dokladnym aktualnym promptem JSON briefingu. Dlugosc pytan: 1153 / 3675 znakow.
+To kontrola roznicy format/schemat, nie literalne powtorzenie historycznego
+pytania o Nikkei ani izolacja jednego zdania instrukcji.
+
+Zarejestrowane request body poza `contents` byly identyczne: ten sam endpoint,
+model, narzedzie `google_search`, timeout 90 s i adapter dodajacy date/styl.
+Bez response_mime_type/generationConfig, retry, fallbacku, historii, raportow
+DB i wiadomosci Telegram. Zapisywalismy surowe odpowiedzi HTTP i osobno
+metadane adaptera, zeby wykluczyc utrate grounding przez parser.
+
+| Wariant | HTTP | Input | Output | Myslenie | Search queries | Chunks | Supports |
+|---|---:|---:|---:|---|---|---|---|
+| Zwykly tekst | 200 | 529 | 626 | brak pola | 3 | 12 | 10 |
+| JSON briefingu + schemat | 200 | 1337 | 736 | brak pola | brak pola | brak pola | brak pola |
+
+Tekst: surowe `groundingMetadata` zawieralo `webSearchQueries`, chunks,
+supports i searchEntryPoint. JSON: surowe `groundingMetadata` nieobecne.
+Metadane adaptera zgadzaly sie z surowymi, wiec nie jest to blad parsera.
+
+Wniosek: Search dziala w tym modelu i konfiguracji, a kontrolowany wariant
+bez narzuconego JSON zwrocil jego potwierdzenie. Glowny trop to laczny wplyw
+instrukcji formatu, schematu i dlugosci promptu. Jedna para w stalej kolejnosci
+nie dowodzi przyczyny wewnatrz Google, wylaczenia Search przez kazdy JSON,
+ani tego, ze brak metadata oznacza niewykonanie lub zerowy koszt Search.
+Nie oceniono niezaleznie poprawnosci faktow zwyklej odpowiedzi.
+
+Razem 1866 input + 1362 output = 3228 tokenow. Ochronne jednostki Search
+4 za trzy queries (+20% w gore) oraz 32 zachowane za brak metadanych:
+budzet 187 -> 223/4000, pozostalo 3777. Nie jest to ilosc billingowa.
+Bot przez caly test aktywny; konfiguracja produkcyjna i runner bez zmian.
+Kolejny krok do uzgodnienia: research bez narzuconego JSON, potem osobne
+pakowanie wyniku, z zachowaniem walidacji grounding i zrodel.
+
+Surowe requesty/odpowiedzi, skrypt i summary zachowano prywatnie na Pi:
+`~/.local/state/eclipsis/search-comparison/20261017T160357Z/`.
+Nie sa czescia repozytorium. Nie wysylano danych o wielkosci pozycji.
