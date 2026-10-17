@@ -153,6 +153,68 @@ def test_gemini_api_sends_key_and_returns_generated_text(monkeypatch, caplog):
     assert json.loads(requests[-1].content)["tools"] == [{"google_search": {}}]
 
 
+def test_gemini_prompt_config_reloads_without_restart(monkeypatch, tmp_path):
+    path = tmp_path / "prompts.toml"
+    monkeypatch.setenv("ECLIPSIS_PROMPTS_FILE", str(path))
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "Answer"}]}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        engine = GeminiAPIWebSearchEngine(api_key="fixture", models=["fixture"], client=client)
+        for label in ("First", "Second"):
+            path.write_text('[prompts]\ngemini_request = "' + label + ' $current_date $question"\n', encoding="utf-8")
+            assert engine.ask("Question with $literal and {braces}") == "Answer"
+    assert requests[0]["contents"][0]["parts"][0]["text"].startswith("First " + date.today().isoformat())
+    assert requests[1]["contents"][0]["parts"][0]["text"].startswith("Second " + date.today().isoformat())
+    assert requests[1]["contents"][0]["parts"][0]["text"].endswith("Question with $literal and {braces}")
+
+
+@pytest.mark.parametrize("configuration", [
+    None, "broken = [", "[prompts]\n", '[prompts]\ngemini_request = ""',
+    '[prompts]\ngemini_request = "Missing question $current_date"',
+    '[prompts]\ngemini_request = "$current_date $question $unknown"',
+])
+def test_invalid_prompt_configuration_never_sends_http(monkeypatch, tmp_path, configuration, session_factory):
+    from services.llm.usage_ledger import GeminiUsageLedger
+
+    path = tmp_path / "prompts.toml"
+    if configuration is not None:
+        path.write_text(configuration, encoding="utf-8")
+    monkeypatch.setenv("ECLIPSIS_PROMPTS_FILE", str(path))
+    monkeypatch.setenv("GEMINI_API_GOOGLE_SEARCH", "true")
+    ledger = GeminiUsageLedger(session_factory=session_factory)
+    requests = []
+    with httpx.Client(transport=httpx.MockTransport(lambda request: requests.append(request))) as client:
+        engine = GeminiAPIWebSearchEngine(api_key="fixture", models=["fixture"], client=client, usage_ledger=ledger)
+        with pytest.raises(ServiceError) as error:
+            engine.ask("Question")
+    assert error.value.kind == "configuration"
+    assert requests == []
+    assert ledger.snapshot()["used"] == 0
+
+
+def test_default_prompt_path_does_not_depend_on_working_directory(monkeypatch, tmp_path):
+    from services.llm.prompts import render_prompt
+
+    monkeypatch.delenv("ECLIPSIS_PROMPTS_FILE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    result = render_prompt("gemini_request", current_date="2026-10-17", question="Question")
+    assert "2026-10-17" in result
+    assert result.endswith("\n\nQuestion")
+
+
+def test_prompt_config_accepts_utf8_bom_and_literal_dollar(monkeypatch, tmp_path):
+    from services.llm.prompts import render_prompt
+
+    path = tmp_path / "prompts.toml"
+    path.write_text('[prompts]\ngemini_request = "$$5 $current_date $question"', encoding="utf-8-sig")
+    monkeypatch.setenv("ECLIPSIS_PROMPTS_FILE", str(path))
+    assert render_prompt("gemini_request", current_date="today", question="Question") == "$5 today Question"
+
+
 @pytest.mark.parametrize(("metadata", "expected_usage", "expected_grounding"), [
     ({}, {}, {}),
     ({"usageMetadata": None, "groundingMetadata": None}, {}, {}),

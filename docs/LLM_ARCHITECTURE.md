@@ -29,6 +29,7 @@ imports from environment values.
 |---|---|
 | `WEB_SEARCH_ENGINE` | `gemini` (API, default), `gemini_browser` (legacy Selenium), or `copilot` |
 | `GEMINI_API_KEY` | Required Gemini API key, read from the environment |
+| `ECLIPSIS_PROMPTS_FILE` | Optional prompt TOML path; empty uses `config/prompts.toml`. Relative paths resolve from the project root. Content reloads on each query; changing the environment path requires a service restart |
 | `GEMINI_API_MODELS`, `GEMINI_API_TIMEOUT` | Ordered list: `gemini-3.1-flash-lite,gemini-3.8-flash`, selected by the operator on 2026-10-17. First is primary; second is tried on timeout, 5xx, 404 or 429. No quality-based automatic escalation. Router mode uses explicit tier overrides; timeout per model is 30 seconds |
 | `GEMINI_API_GOOGLE_SEARCH` | Google Search grounding (`false` by default); explicitly enabling Search may incur charges, and token generation may also be billable |
 | `GEMINI_SEARCH_30D_LIMIT` | Local rolling 30-day protection budget: default/max 4000, 20% below the operator's reference 5000; not a verified provider allowance. Cannot be disabled with 0 |
@@ -62,6 +63,29 @@ question to another provider. No adapter blindly retries an already submitted
 question. Local
 failures try the configured local fallback, then return the original web answer,
 with warnings in `llm.log`. Unsupported names follow the same fallback rules.
+
+### Operator-editable prompts
+
+All static input instructions for the active Gemini API/daily path live in
+[config/prompts.toml](../config/prompts.toml), under `[prompts]`.
+`daily_research` is the per-instrument research instruction with required
+`$context_json`; `gemini_request` is the shared date/Telegram-style wrapper
+with required `$current_date` and `$question`. `/ask` uses that wrapper with
+the user's own question. The operator can edit either text without changing
+Python or restarting the bot; templates reload on every generation attempt.
+There is no extra LLM call for templating and no hidden hardcoded fallback.
+
+Templates use `string.Template`, not Python evaluation. Use `$$` for a literal
+dollar sign. Replacement values are not expanded recursively. TOML is UTF-8,
+including BOM. Missing/empty templates, invalid TOML or wrong placeholders
+fail closed before HTTP and before reserving token/Search attempt counters.
+Dynamic dates and instrument context are still supplied by code; output
+warnings/disclaimers are not model input and remain application logic.
+For overrides independent of repository updates, set `ECLIPSIS_PROMPTS_FILE`
+to a separate file with the same structure. Restart only after changing the
+environment path, not after editing the chosen file. Do not store secrets
+in prompt templates. Detailed editing instructions:
+[DAILY_BRIEF_CONTRACT.md](DAILY_BRIEF_CONTRACT.md#edycja-promptu).
 
 ### Persistent usage and rolling Search protection (2026-10-17)
 

@@ -40,7 +40,37 @@ trzeba zarejestrowac jawnie przez `--register-instrument SYMBOL:STOCK:PLN`
 (lub ETF i odpowiednia walute). Istniejacych metadanych, portfela i watchlisty
 runner nie nadpisuje. Nie dodaje instrumentow spoza wybranego zakresu.
 
-Aktualny adapter `manual-instrument-v2-text` prosi Gemini o zwykly tekst
+### Edycja promptu
+
+Cala stala tresc wejscia Gemini jest w jednym pliku
+[config/prompts.toml](../config/prompts.toml), w sekcji `[prompts]`:
+
+- `daily_research`: instrukcja researchu pojedynczego instrumentu dla `/daily` i CLI.
+- `gemini_request`: instrukcja wspolna, dodawana przed pytaniem zarowno dla `/daily`, jak i `/ask`.
+
+Edytuj tekst miedzy potrojnymi cudzyslowami. Zachowaj `$context_json` w
+`daily_research` oraz `$current_date` i `$question` w `gemini_request`.
+Program podstawia tam date, pytanie i dane instrumentu; tych danych nie wpisuje
+sie recznie do konfiguracji. Zwykly znak dolara w szablonie zapisuj jako `$$`.
+Nie dodawaj tam hasel ani kluczy API. Zachowano dotychczasowa tresc instrukcji;
+edytowanie polecen moze zmienic zachowanie Search i jakosc odpowiedzi.
+
+Nowa tresc pliku dziala od kolejnego zapytania, bez restartu bota. Brak pliku,
+blad TOML, pusty szablon lub usuniety/nieznany znacznik daje blad konfiguracji
+przed HTTP i rezerwacja budzetu. Nie wracamy po cichu do zaszytego promptu.
+Domyslna sciezka dziala niezaleznie od katalogu uruchomienia.
+
+Opcjonalne `ECLIPSIS_PROMPTS_FILE` wskazuje inny plik TOML o tym samym ukladzie.
+Sciezki wzgledne liczone sa od katalogu projektu, obslugiwane jest tez `~`.
+Prywatna kopia poza repo pozwala oddzielic wlasne instrukcje od aktualizacji
+kodu. Zmiana samej sciezki w konfiguracji uslugi wymaga restartu; zmiana tresci
+juz wskazanego pliku nie wymaga restartu. Plik jest UTF-8 (obslugiwany BOM).
+Ostrzezenia Search i formatowanie wyjscia to logika aplikacji, nie instrukcje
+wysylane do modelu; nie znajduja sie w tym pliku.
+
+### Przetwarzanie odpowiedzi
+
+Aktualny adapter `manual-instrument-v2-text` domyslnie prosi Gemini o zwykly tekst
 do 220 slow, bez schematu i bez zadania JSON. To instrukcja, nie twardy limit.
 Program zachowuje odpowiedz, a `BriefingPayload` tworzy sam, bez drugiego LLM,
 Ollamy lub Bielika. Nie rozpoznaje automatycznie zdarzen, istotnosci ani tez.

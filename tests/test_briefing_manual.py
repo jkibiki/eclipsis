@@ -68,6 +68,18 @@ def test_manual_research_accepts_plain_text_without_json_schema_or_extra_ai():
     assert len(engine.questions) == 1
 
 
+def test_daily_prompt_config_is_editable_and_reloaded(monkeypatch, tmp_path):
+    path = tmp_path / "prompts.toml"
+    monkeypatch.setenv("ECLIPSIS_PROMPTS_FILE", str(path))
+    engine = Engine("Answer")
+    for label in ("First research", "Changed research"):
+        path.write_text('[prompts]\ndaily_research = "' + label + '\\n$context_json"\n', encoding="utf-8")
+        generate(engine)
+    assert engine.questions[0].startswith("First research\n")
+    assert engine.questions[1].startswith("Changed research\n")
+    assert json.loads(engine.questions[1].rsplit("\n", 1)[1])["context"]["symbol"] == "AAA"
+
+
 def test_manual_research_preserves_raw_answer_and_labels_unconfirmed_search():
     engine = Engine("Unverified answer")
     engine.last_response_metadata = None

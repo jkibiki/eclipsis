@@ -15,6 +15,7 @@ from .base import (
 )
 from .usage_limit import DailyUsageLimiter
 from .usage_ledger import GeminiUsageLedger, response_metadata
+from .prompts import render_prompt
 from .cloud_monitoring import default_monitoring_reader
 from .search_allowance import GeminiSearchTierRouter, SearchAllowanceUnavailable
 
@@ -83,15 +84,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
 
     def _request(self, question, model):
         url = self.endpoint.format(model=quote(model, safe=""))
-        # The model has no clock; without the date it guesses from its training data.
-        prompt = (f"Aktualna data: {date.today().isoformat()}. To prawdziwa bieżąca data, "
-                  "nie hipotetyczna.\n"
-                  "Odpowiadaj czytelnie dla Telegrama: najpierw krótka odpowiedź, "
-                  "potem krótkie akapity i proste listy. Bez tabel i wielopoziomowych "
-                  "nagłówków. Dostosuj szczegółowość do pytania. "
-                  "Źródła z linkami umieść w osobnej sekcji.\n\n"
-                  f"{question}")
-        payload = {"contents": [{"parts": [{"text": prompt}]}]}
+        payload = {"contents": [{"parts": [{"text": question}]}]}
         if self.google_search:
             payload["tools"] = [{"google_search": {}}]
         request_options = {
@@ -181,6 +174,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         if tier:
             context["search_tier"] = tier
         try:
+            prompt = render_prompt("gemini_request", current_date=date.today().isoformat(), question=question)
             event_id = self.usage_ledger.reserve(model, self.google_search)
             context["usage_event_id"] = event_id
             daily_count = self.limiter.reserve(type(self).__name__)
@@ -188,7 +182,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
                 context["daily_count"] = f"{daily_count}/{self.limiter.limit}"
             logger.info("Search request", extra={"action": "request", "context": context})
             sent = True
-            response = self._request(question, model)
+            response = self._request(prompt, model)
             http_status = context["http_status"] = response.status_code
             try:
                 payload = response.json()

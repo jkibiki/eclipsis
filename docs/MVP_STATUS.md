@@ -7,6 +7,17 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-17: stale instrukcje aktywnej sciezki Gemini przeniesiono do
+  `config/prompts.toml`: `daily_research` dla briefingu i `gemini_request`
+  dla wspolnej daty/stylu `/ask` i `/daily`. Dane instrumentu i daty sa
+  podstawiane przez kod; ostrzezenia wyjsciowe pozostaja w aplikacji.
+  Plik odczytywany przy kazdym zapytaniu, bez restartu po zmianie tresci.
+  Opcjonalny `ECLIPSIS_PROMPTS_FILE` pozwala uzyc prywatnego pliku poza repo.
+  Wymagane znaczniki sa walidowane przed HTTP i rezerwacja budzetu.
+- 2026-10-17: testy plikowych promptow na Pi: pelna regresja 696 passed na
+  SQLite. Pokryto zmiane tresci bez restartu, wspolny/daily prompt, brak lub
+  niepoprawny TOML, znaczniki, UTF-8 BOM, doslowne dolary i inny katalog pracy.
+  Bez nowych wywolan live Gemini/Telegrama; dotychczasowy workflow bez zmian.
 - 2026-10-17: dodano `/daily` bez argumentow do prywatnego Telegrama i pomocy
   `/start`. Po sprawdzeniu uzytkownika/czatu komenda uruchamia istniejacy runner:
   tylko 3.1 Lite, timeout 90 s, jeden research na unikalny instrument, osobna
@@ -184,6 +195,8 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Ukończone
 
+- [x] Edytowalny plik promptow `config/prompts.toml`, odczyt bez restartu
+  i walidacja bledow przed HTTP/budzetem; bez dodatkowego AI.
 - [x] Reczna komenda Telegram `/daily`, bez harmonogramu; uprawnienia,
   osobne wiadomosci i raportowanie bledow przetestowane bez live AI.
 - [x] Reczny briefing v2: zwykly tekst, osobny Telegram/status dla instrumentu,
@@ -312,6 +325,7 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 
 | Obszar | Wynik / dowód |
 |---|---|
+| Plik promptow | 2026-10-17, Pi / Python 3.13: `tests/test_llm_services.py tests/test_briefing_manual.py tests/test_gemini_usage.py` - 125 passed; pelne `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 696 passed na SQLite. Edycja i reload na tym samym obiekcie bez restartu, domyslna sciezka niezalezna od cwd, BOM, brak pliku/blad TOML/znacznikow nie wysylaja HTTP i nie zwiekszaja Search budget. Bez live Gemini, Ollamy i Telegrama. |
 | Komenda `/daily` | 2026-10-17, Pi / Python 3.13: pelne `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 686 passed na SQLite (nazwa Ollamy tylko dla starych mockowanych testow). `tests/test_telegram_bot.py -k daily` na dedykowanym PostgreSQL `eclipsis_daily_command_test` - 7 passed. Sprawdzono dostep, argumenty, jedna probe bez retry, liste `/start` i realny runner z mockowanymi Gemini/Telegramem, 2 notatki + digest `sent` oraz ostrzezenie Search. Bez nowych live wywolan Gemini/Telegrama. |
 | Briefing v2 - testy | 2026-10-17, Pi / Python 3.13: pelne `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 679 passed na SQLite (zmienna Ollamy tylko dla starych testow na mockach). Testy manual/storage/contracts/telegram_formatting na osobnej bazie `eclipsis_delivery_test` PostgreSQL - 76 passed. Pokryto mieszany Search, brak blokowania drugiego instrumentu, oddzielne wiadomosci i statusy, blad drugiej wysylki, dlugie notatki z ostrzezeniem oraz brak zmian pozycji. |
 | Briefing v2 - live | 2026-10-17 16:27 UTC: 2 wywolania Lite, po 2 queries; 2 osobne wiadomosci Telegram, sent dla obu notatek i digestu, 2643 tokeny lacznie. Budzet ochronny 229/4000. Fingerprinty portfela/watchlisty bez zmian, bot active. Sprawdzono mechanike i metadane Search, nie niezalezna prawdziwosc faktow. |
