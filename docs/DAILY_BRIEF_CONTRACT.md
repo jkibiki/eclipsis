@@ -12,18 +12,32 @@ LLM/Telegram; granice i ograniczenia opisano w
 
 `briefing/manual_research.py`, `briefing/manual_run.py` i
 `scripts/run_manual_briefing.py` lacza istniejacy pipeline z metered Gemini API.
-Zakres jest celowo maly: dokladnie jedna pozycja portfolio i jedna watchlisty,
-deduplikowane po symbolu, tylko `gemini-3.1-flash-lite`, jedno wywolanie na
+Zakres wybiera operator: portfolio i watchlista, samo portfolio, sama watchlista
+lub jeden symbol z tych list. Nie ma limitu jednej pozycji na liste; symbole sa
+deduplikowane. Tylko `gemini-3.1-flash-lite`, jedno wywolanie na
 instrument, bez retry/fallbacku i schedulera. Nie wysylamy ilosci, cen zakupu,
 wartosci ani wag. Do poprzedniego kontekstu trafia ograniczone DTO, nie caly raport.
 
-Na zadanie operatora dostepne jest `/daily` w prywatnym Telegramie, bez
-argumentow i bez harmonogramu. Po autoryzacji bot potwierdza start, uruchamia
+Na zadanie operatora dostepne sa w prywatnym Telegramie:
+
+- `/daily` — wszystkie instrumenty portfolio i watchlisty;
+- `/daily portfolio` — tylko portfolio;
+- `/daily watchlist` — tylko watchlista;
+- `/daily SYMBOL` — jeden instrument z portfolio lub watchlisty, np. `/daily VWCE.DE`.
+
+Nazwy zakresow i symbole nie rozrozniaja wielkosci liter; symbole sa dopasowywane
+dokladnie, bez zgadywania sufiksow, gield ani metadanych. Jeden symbol w obu
+listach oznacza jedno wywolanie. Pusta wybrana lista daje jawny blad; pelny
+`/daily` moze korzystac z jednej niepustej listy, jesli druga jest pusta.
+Symbol tylko w katalogu wymaga najpierw dodania do portfolio lub watchlisty:
+obecny kontrakt zapisu wymaga rzeczywistego powodu wlaczenia do briefingu.
+Nieznany symbol lub brak katalogu daje instrukcje rejestracji przed wywolaniem AI.
+
+Nie ma harmonogramu. Po autoryzacji bot potwierdza start, uruchamia
 ten sam runner i wysyla notatki per instrument. Komenda wymusza tylko Lite
 i timeout 90 s, bez retry, fallbacku ani lokalnego LLM. Bledy sa zglaszane
 w Telegramie, a nie automatycznie ponawiane. Kazde wywolanie tworzy nowy
 research i moze naliczyc tokeny; nie jest ponowna wysylka starego digestu.
-Obecne ograniczenie jednej pozycji portfolio i jednej watchlisty pozostaje.
 Brakujace metadane katalogu uzupelnia sie jawnie przez CLI, nie automatycznie
 z `/daily`. Bot musi miec dostep do DB, wlaczony Search i strict router false.
 
@@ -33,7 +47,9 @@ Korzysta ze wspolnej sciezki raportowania z reczna komenda, bez HTML,
 z zachowaniem calej tresci przez podzial dlugich raportow. Lokalny budzet
 odczytywany jest po zuzyciu; dane Monitoring nadal moga byc opoznione lub
 niedostepne i pozostaja jawnie oznaczone. Nie jest to kolejne zapytanie LLM.
-Blad transportu Telegrama przerywa wysylke bez automatycznej proby quota/resendu.
+Raport jest probowany takze po bledzie transportu Telegrama lub blednych
+argumentach; nie ponawiamy wysylki briefingu. Awaria transportu moze oczywiscie
+uniemozliwic dostarczenie samego raportu. Odmowa autoryzacji nie ujawnia quota.
 CLI zachowuje swoj dotychczasowy wynik; ta zmiana dotyczy komendy bota.
 
 Podglad nie wywoluje AI i niczego nie zapisuje:

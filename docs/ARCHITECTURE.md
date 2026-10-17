@@ -119,13 +119,17 @@ musi użyć bezpiecznego renderera, nie wykonywać poleceń z tekstu.
 ### Ograniczony runner reczny (2026-10-17)
 
 `briefing/manual_research.py` i `briefing/manual_run.py` udostepniaja osobne
-wejscie testowe przez `python -m scripts.run_manual_briefing`. Dla jednej pozycji
-portfolio i jednej watchlisty wywoluja Lite raz na unikalny instrument, zapisuja
+wejscie testowe przez `python -m scripts.run_manual_briefing`. Dla wybranych
+pozycji portfolio/watchlisty wywoluja Lite raz na unikalny instrument, zapisuja
 notatki i skladaja digest bez kolejnego AI. Wysylka wymaga osobnej flagi.
-Komenda Telegram `/daily` uruchamia ten sam przebieg z wysylka po sprawdzeniu
+Komenda Telegram `/daily [portfolio|watchlist|SYMBOL]` wybiera obie listy,
+jedna liste lub jeden symbol z tych list, bez limitu jednej pozycji.
+Uruchamia ten sam przebieg z wysylka po sprawdzeniu
 uzytkownika i prywatnego czatu. Jest synchroniczna jak `/ask`, bez wywolywania
 powłoki, CLI, schedulera ani automatycznego retry. Brakujace metadane katalogu
-nie sa rejestrowane automatycznie. Dotychczasowe limity i walidacja pozostaja.
+nie sa rejestrowane automatycznie. Budzet Search jest sprawdzany dla calego
+wybranego zakresu przed generowaniem. Raport `/quota` jest probowany na koncu,
+takze po bledzie, bez ponawiania researchu ani wysylki briefingu.
 Adapter v2 prosi o zwykly tekst; Python tworzy koperty zapisu, nie analizuje
 semantycznie odpowiedzi i nie korzysta z Ollamy/Bielika. Kazdy instrument ma
 osobna wiadomosc Telegram oraz wlasny status dostarczenia. Dluga notatka

@@ -212,11 +212,168 @@ def test_manual_run_missing_catalog_blocks_before_engine_creation(db, session_fa
         run_manual_briefing(session_factory, unexpected, as_of=AS_OF)
 
 
-def test_manual_run_empty_watchlist_blocks_before_generation(db, session_factory):
+def test_manual_run_full_selection_allows_empty_watchlist(db, session_factory):
     db.add(Portfolio(symbol="AAA", quantity=1, avg_purchase_price=1))
     db.commit()
-    with pytest.raises(ValueError, match="exactly one"):
-        run_manual_briefing(session_factory, lambda: None, as_of=AS_OF)
+    fake = ResearchEngine(content())
+    result = run_manual_briefing(session_factory, lambda: fake, as_of=AS_OF,
+                                 registrations={"AAA": ("STOCK", "PLN")})
+    assert len(result["note_ids"]) == len(fake.questions) == 1
+
+
+@pytest.mark.parametrize("selection,expected", [
+    (None, [("AAA", ["portfolio"]), ("CCC", ["portfolio", "watchlist"]), ("BBB", ["watchlist"])]),
+    ("PORTFOLIO", [("AAA", ["portfolio"]), ("CCC", ["portfolio"])]),
+    ("watchlist", [("BBB", ["watchlist"]), ("CCC", ["watchlist"])]),
+    ("ccc", [("CCC", ["portfolio", "watchlist"])]),
+])
+def test_manual_selection_supports_multiple_entries_and_exact_scopes(db, selection, expected):
+    seed_targets(db)
+    db.add_all([
+        Portfolio(symbol="CCC", quantity=1, avg_purchase_price=1),
+        WatchedInstrument(symbol="CCC"),
+    ])
+    db.commit()
+    targets = inspect_targets(db, selection=selection)
+    assert [(target["symbol"], target["reasons"]) for target in targets] == expected
+    assert not db.scalars(select(Instrument)).all()
+
+
+@pytest.mark.parametrize("selection,expected,scope", [
+    ("portfolio", ["AAA"], "portfolio"),
+    ("watchlist", ["BBB"], "watchlist"),
+    ("aaa", ["AAA"], "portfolio_watchlist"),
+])
+def test_manual_scoped_run_only_researches_and_delivers_selected_instruments(
+    db, session_factory, selection, expected, scope,
+):
+    seed_targets(db)
+    fake = ResearchEngine(content())
+    result = run_manual_briefing(
+        session_factory, lambda: fake, as_of=AS_OF, selection=selection,
+        registrations={symbol: ("STOCK", "PLN") for symbol in expected},
+    )
+    contexts = [json.loads(question.rsplit("\n", 1)[1])["context"] for question in fake.questions]
+    assert [context["symbol"] for context in contexts] == expected
+    assert [target["symbol"] for target in result["targets"]] == expected
+    assert len(result["note_ids"]) == len(expected)
+    messages = []
+    assert deliver_manual_digest(session_factory, result["daily_digest_id"], messages.append) == len(expected)
+    assert all(symbol in message for symbol, message in zip(expected, messages))
+    db.expire_all()
+    assert db.get(Briefing, result["daily_digest_id"]).scope_type == scope
+    assert {row.symbol for row in db.scalars(select(Instrument))} == set(expected)
+    assert db.scalar(select(Portfolio.quantity)) == 136
+    assert db.scalar(select(WatchedInstrument.symbol)) == "BBB"
+
+
+def test_manual_full_run_researches_every_unique_symbol_once(db, session_factory):
+    seed_targets(db)
+    db.add_all([
+        Portfolio(symbol="CCC", quantity=1, avg_purchase_price=1),
+        WatchedInstrument(symbol="CCC"),
+    ])
+    db.commit()
+    fake = ResearchEngine(content())
+    result = run_manual_briefing(
+        session_factory, lambda: fake, as_of=AS_OF,
+        registrations={symbol: ("STOCK", "PLN") for symbol in ("AAA", "BBB", "CCC")},
+    )
+    assert [target["symbol"] for target in result["targets"]] == ["AAA", "CCC", "BBB"]
+    assert result["targets"][1]["reasons"] == ["portfolio", "watchlist"]
+    assert len(fake.questions) == len(result["note_ids"]) == 3
+
+
+def test_manual_ticker_deduplicates_both_memberships(db, session_factory):
+    seed_targets(db, same_symbol=True)
+    fake = ResearchEngine(content())
+    result = run_manual_briefing(
+        session_factory, lambda: fake, as_of=AS_OF, selection="aaa",
+        registrations={"AAA": ("STOCK", "PLN")},
+    )
+    assert len(fake.questions) == len(result["note_ids"]) == 1
+    assert result["targets"][0]["reasons"] == ["portfolio", "watchlist"]
+
+
+@pytest.mark.parametrize("selection", ["portfolio", "watchlist", "AAA"])
+def test_manual_budget_preflight_counts_only_selected_targets(
+    monkeypatch, db, session_factory, selection,
+):
+    seed_targets(db)
+    monkeypatch.setenv("GEMINI_SEARCH_30D_LIMIT", "32")
+    monkeypatch.setenv("GEMINI_SEARCH_RESERVATION", "32")
+    fake = ResearchEngine(content())
+    result = run_manual_briefing(
+        session_factory, lambda: fake, as_of=AS_OF, selection=selection,
+        registrations={"BBB" if selection == "watchlist" else "AAA": ("STOCK", "PLN")},
+    )
+    assert len(fake.questions) == len(result["note_ids"]) == 1
+
+
+@pytest.mark.parametrize("selected_scope_changed", [False, True])
+def test_manual_membership_recheck_uses_the_same_selection(
+    db, session_factory, selected_scope_changed,
+):
+    seed_targets(db)
+
+    class MutatingResearch(ResearchEngine):
+        def ask(self, question):
+            with session_factory() as session:
+                session.add(Portfolio(symbol="CCC", quantity=1, avg_purchase_price=1)
+                            if selected_scope_changed else WatchedInstrument(symbol="CCC"))
+                session.commit()
+            return super().ask(question)
+
+    def run():
+        return run_manual_briefing(
+            session_factory, lambda: MutatingResearch(content()), as_of=AS_OF,
+            selection="portfolio", registrations={"AAA": ("STOCK", "PLN")},
+        )
+
+    if selected_scope_changed:
+        with pytest.raises(ValueError, match="membership changed"):
+            run()
+    else:
+        assert len(run()["note_ids"]) == 1
+
+
+@pytest.mark.parametrize("selection", [None, "portfolio", "watchlist"])
+def test_manual_empty_selection_blocks_before_engine_creation(db, session_factory, selection):
+    def unexpected():
+        pytest.fail("Engine must not be constructed")
+
+    with pytest.raises(ValueError, match="No instruments selected"):
+        run_manual_briefing(session_factory, unexpected, as_of=AS_OF, selection=selection)
+    assert not db.scalars(select(Briefing)).all()
+
+
+@pytest.mark.parametrize("selection", ["AAA", "watchlist"])
+def test_manual_empty_requested_scope_is_not_replaced_by_other_scope(db, session_factory, selection):
+    db.add(Portfolio(symbol="BBB", quantity=1, avg_purchase_price=1))
+    db.commit()
+    with pytest.raises(ValueError, match="Missing catalog|No instruments selected"):
+        run_manual_briefing(session_factory, lambda: pytest.fail("No generation"),
+                            as_of=AS_OF, selection=selection)
+
+
+@pytest.mark.parametrize("symbol,catalog,message", [
+    ("UNKNOWN", False, "Missing catalog"),
+    ("AAA", True, "add to /portfolio or /watchlist first"),
+    ("AAA!", False, "Invalid daily symbol"),
+    ("A" * 21, False, "Invalid daily symbol"),
+])
+def test_manual_ticker_errors_are_explicit_and_block_before_generation(
+    db, session_factory, symbol, catalog, message,
+):
+    if catalog:
+        db.add(Instrument(symbol=symbol, name="Known", asset_type="STOCK", currency="PLN"))
+        db.commit()
+    with pytest.raises(ValueError, match=message):
+        run_manual_briefing(session_factory, lambda: pytest.fail("No generation"),
+                            as_of=AS_OF, selection=symbol)
+    assert not db.scalars(select(Briefing)).all()
+    assert not db.scalars(select(Portfolio)).all()
+    assert not db.scalars(select(WatchedInstrument)).all()
 
 
 @pytest.mark.parametrize("fail", [False, True])
