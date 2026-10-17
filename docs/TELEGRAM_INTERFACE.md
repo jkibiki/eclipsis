@@ -18,7 +18,7 @@ Obsługiwane komendy:
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |
 | `/ask PYTANIE` | Web search → lokalne formatowanie, bez zmian portfela; błędy są natychmiast zgłaszane ([ERROR_HANDLING.md](ERROR_HANDLING.md)) |
 | `/status` | Liczba błędów w ostatniej godzinie, ostatnie błędy i wynik health checku |
-| `/quota` | Lokalny licznik prób i limit osobno; Cloud Monitoring project, zakres/czas próbek i wymiary metryk; wolny Search allowance jawnie UNKNOWN, jeśli nie jest udowodniony |
+| `/quota` | Lokalny licznik prób, osobny budzet Search rolling 30 dni (4000; metadane + margines i rezerwacje), Cloud Monitoring z zakresami i wymiarami; wolny allowance Google jawnie UNKNOWN |
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 

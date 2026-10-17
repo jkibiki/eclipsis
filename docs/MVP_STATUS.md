@@ -1,12 +1,35 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-10-16.
-**Następne zadanie: ustalić wiarygodne źródło pozostałego darmowego Search allowance i jego okna rozliczeniowego; read-only Monitoring na Pi działa.**
+Ostatnia aktualizacja: 2026-10-17.
+**Następne zadanie: uzgodniony kontrolowany test daily briefingu na Pi, z ograniczonym zakresem danych i budzetem; bez automatycznego harmonogramu. Darmowy Search allowance Google nadal UNKNOWN.**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-17: operator wybral tylko `gemini-3.1-flash-lite` (primary) i
+  `gemini-3.8-flash` (fallback na bledy); 3.5 Lite odrzucony ze wzgledu na
+  jakosc. Billing 16 pazdziernika potwierdzil wszystkie tokeny, z mysleniem
+  rozliczonym jako output. Search: 36 billing vs 30 w metadanych testow,
+  niewyjasnione +6; lacznie z 15 pazdziernika 49 jednostek, Search koszt 0 PLN.
+- 2026-10-17: wdrozono na Pi `gemini_usage_events`: metadane kazdej proby,
+  daty UTC, model/version, status/HTTP/latency/request_id i nullable
+  input/output/thinking/total/cached; bez tresci pytan/odpowiedzi/zapytan Search.
+  Raport: `.venv/bin/python -m scripts.llm_usage_report --days 30`.
+- 2026-10-17: lokalny budzet Search to rolling 30 dni, max 4000 (20% ponizej
+  referencji 5000), wspolny dla modeli/procesow. Rezerwacja 32 przed wyslaniem;
+  po sukcesie max(1, ceil(webSearchQueries * 1.2)); przy braku danych/bledzie
+  zachowujemy rezerwe. To heurystyka, nie twardy limit billingu Google:
+  fan-out pojedynczego wywolania moze przekroczyc rezerwe. Baza/budzet
+  niedostepne blokuja wysylke bez fallbacku. `/quota` rozdziela ten budzet
+  od Monitoring i UNKNOWN. Szczegoly: [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md).
+- 2026-10-17: systemd uzytkownika Pi ma drop-in `92-gemini-usage.conf`
+  z dwoma modelami, bez cross-provider fallbacku, strict router false,
+  budzet 4000/32. Istniejacy Search opt-in pozostaje true. Import baseline
+  49 jednostek z CSV, key `billing-20261015-16`, snapshot 17 pazdziernika
+  00:00 UTC: 59 ochronnych, pozostalo 3941. Brak dzisiejszych prob przed
+  wdrozeniem. Smoke po restarcie potwierdzil ustawienia procesu, bot active,
+  lokalny licznik nadal 0; bez nowych wywolan Gemini/wiadomosci testowych.
 - 2026-10-16: dodano fundament trwałych briefingów: notatki per instrument,
   dzienne/tygodniowe digesty, snapshoty portfolio/watchlisty, wersjonowany JSON
   i ograniczony jawny kontekst poprzedniego raportu. Pipeline wywołuje
@@ -70,7 +93,7 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
   porownanie licznikow z quota dashboard i billing SKU (osobne jednostki
   oraz opoznienia publikacji). Samo models.get nie potwierdza generateContent.
 - `/ask` korzysta z **Gemini Developer API**; modele z jednej listy
-  `GEMINI_API_MODELS=gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite`,
+  `GEMINI_API_MODELS=gemini-3.1-flash-lite,gemini-3.8-flash`,
   iterowanej po kolei. Bez jawnie włączonego Google Search — odpowiedzi nie
   zawierają bieżących wiadomości. Selenium/Chromium pozostaje tylko jawnym,
   nieużywanym silnikiem `gemini_browser`.
@@ -99,6 +122,8 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Ukończone
 
+- [x] Trwaly rejestr tokenow i Search per proba/model/UTC, raport CLI i lokalny
+  budzet Search 4000 w rolling 30 dni; wdrozony na Pi, bez gwarancji billingu.
 - [x] Fundament `briefings`/`briefing_instruments`, DTO, repozytorium i pipeline
   notatki → daily → weekly; bez automatycznej generacji/wysyłki.
 - [x] Istnieją API portfela/watchlisty, PostgreSQL i obsługa backupu OneDrive.
@@ -218,6 +243,8 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 
 | Obszar | Wynik / dowód |
 |---|---|
+| Telemetria i budzet Search | 2026-10-17, Raspberry Pi / Python 3.13: `env OLLAMA_MODEL=llama3.1:8b .venv/bin/python -m pytest -q` - 653 passed na izolowanym SQLite. Osobna baza PostgreSQL `eclipsis_usage_test`: testy `test_gemini_usage.py`, `test_llm_services.py`, `test_gemini_quota.py`, `test_telegram_bot.py` - 181 passed. Weryfikacja 8 rownoczesnych rezerwacji, granicy 30 dni, NULL, timeout/fallback, braku wysylki po blokadzie i baseline bez duplikacji. Pierwsza pelna regresja miala niezalezny blad modelu Ollamy odziedziczonego z prywatnego .env; jawna konfiguracja testowa usuwa ten wplyw bez zmiany produkcyjnego modelu. |
+| Wdrozenie telemetrii Pi | 2026-10-17: addytywne utworzenie tabeli i idempotentny import 49 historycznych Search, 59/4000 jednostek ochronnych. Restart hostowej uslugi systemd; odczyt dozwolonych kluczy `/proc/<pid>/environ` potwierdzil dwa modele, Search true i limity 4000/32. Bot active, 0 prob Gemini dzis; brak wywolan Gemini i wysylki Telegram przez smoke. Brak zmian billing/IAM, portfela i harmonogramow. |
 | Fundament briefingów | 2026-10-16, Python 3.12: `python -m pytest -q tests/test_briefing_storage.py tests/test_briefing_contracts.py` — 47 passed na SQLite i PostgreSQL 16; pełne `python -m pytest -q` — po 628 passed na SQLite i PostgreSQL 16 (dedykowana lokalna baza testowa). Zapis/odczyt historii, zakresy, kontekst, rollback i inicjalizacja istniejącej bazy; bez live AI/Telegram/Pi. |
 | Smoke test briefingów | 2026-10-16, lokalny CLI / plik SQLite w `/tmp`: syntetyczny adapter per instrument → notatki → daily → weekly; commit i odczyt czterech rekordów w nowej sesji, jawny kompaktowy kontekst. CodeQL: 0 alertów; skan sekretów czysty. Automatyczny Code Review niedostępny (brak skonfigurowanego modelu); osobny read-only przegląd potwierdził zakresy/chronologię, doprecyzowano kontrakt stałych granic okien przy retry. Bez połączeń AI/Telegram. |
 | Stan kodu | 2026-10-12: przegląd `telegram_bot.py`, `briefing/`, zależności i dokumentacji |
@@ -240,23 +267,26 @@ Estymaty to orientacyjny czas pracy, bez pobierania modelu i diagnozy sprzętu.
 
 ## Następne kroki
 
-1. ADC/project/read permissions i `/quota` zweryfikowano live na Pi. Monitorować
+1. Nastepny krok uzgodniony z operatorem: kontrolowany test daily briefingu
+  na Pi. Najpierw okreslic instrumenty, okno danych, model i maksymalna
+  liczbe wywolan; nie uruchamiac teraz schedulera ani automatycznej wysylki.
+2. ADC/project/read permissions i `/quota` zweryfikowano live na Pi. Monitorować
    freshness próbek; brak/stare dane nie oznaczają zera ani pozostałego limitu.
-2. Przed dalszym live Search operator sam weryfikuje aktualne ceny, pulę,
+3. Przed dalszym live Search operator sam weryfikuje aktualne ceny, pulę,
    jednostkę, modele i możliwość naliczenia kosztów. Agent nie włącza billing.
-3. Router pozostaje strict/UNKNOWN i blokuje `/ask` z routerem włączonym, dopóki
+4. Router pozostaje strict/UNKNOWN i blokuje `/ask` z routerem włączonym, dopóki
    wiarygodny pomiar wolnego allowance nie będzie dostępny.
-4. Bezpieczny rollback: wyłączyć router i Google Search; na Pi usunąć override
+5. Bezpieczny rollback: wyłączyć router i Google Search; na Pi usunąć override
    `90-google-search.conf`, wykonać `systemctl --user daemon-reload` oraz
    `systemctl --user restart eclipsis-telegram`. Samo `.env=false` nie nadpisuje
    zmiennej ustawionej przez systemd.
-5. Live Search i `/quota` przez handler potwierdzono powyżej. Pełny test odebrania
+6. Live Search i `/quota` przez handler potwierdzono powyżej. Pełny test odebrania
    komendy Telegram przez polling oraz pozostałe darmowe saldo Search nadal
    wymagają weryfikacji. Nie wyliczać `5000 - SearchRequestUsage`: jednostka
    metryki nie jest dowiedziona jako billing queries, a rolling 30d nie jest
    miesiącem rozliczeniowym.
-   Tymczasowy probe nie jest częścią kodu aplikacji; trwałe metadane odpowiedzi
-   są zapisywane w `logs/web_search.log` (opis w [LOGGING.md](LOGGING.md)).
+  Od 17 pazdziernika trwale metadane sa w `gemini_usage_events`, niezaleznie
+  od rotowanych logow komponentowych (opis w [LOGGING.md](LOGGING.md)).
 
 ## Przekazanie następnej sesji
 

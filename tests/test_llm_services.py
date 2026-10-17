@@ -117,6 +117,12 @@ def test_local_configuration_and_lm_studio_invalid_content(monkeypatch):
             LMStudioLLMService(client=client).format_response("Source", "Instructions")
 
 
+def test_gemini_default_models_are_cost_ordered(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_MODELS", raising=False)
+    engine = GeminiAPIWebSearchEngine(api_key="test-api-key")
+    assert engine.models == ["gemini-3.1-flash-lite", "gemini-3.8-flash"]
+
+
 def test_gemini_api_sends_key_and_returns_generated_text(monkeypatch, caplog):
     requests = []
 

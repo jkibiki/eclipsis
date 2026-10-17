@@ -62,7 +62,10 @@ TestingSessionLocal = sessionmaker(
 
 
 @pytest.fixture(autouse=True)
-def reset_database() -> Generator[None, None, None]:
+def reset_database(monkeypatch) -> Generator[None, None, None]:
+    monkeypatch.setattr(
+        "services.llm.usage_ledger._default_session_factory", lambda: TestingSessionLocal,
+    )
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     yield

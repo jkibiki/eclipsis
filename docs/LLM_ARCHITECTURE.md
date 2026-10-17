@@ -29,8 +29,10 @@ imports from environment values.
 |---|---|
 | `WEB_SEARCH_ENGINE` | `gemini` (API, default), `gemini_browser` (legacy Selenium), or `copilot` |
 | `GEMINI_API_KEY` | Required Gemini API key, read from the environment |
-| `GEMINI_API_MODELS`, `GEMINI_API_TIMEOUT` | Legacy comma-separated ordered model list; the first is primary, the rest are tried on timeout, 5xx, 404 or 429 (`gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite`, historical account-tested IDs); router mode uses only explicit tier overrides; timeout per model (30 seconds) |
+| `GEMINI_API_MODELS`, `GEMINI_API_TIMEOUT` | Ordered list: `gemini-3.1-flash-lite,gemini-3.8-flash`, selected by the operator on 2026-10-17. First is primary; second is tried on timeout, 5xx, 404 or 429. No quality-based automatic escalation. Router mode uses explicit tier overrides; timeout per model is 30 seconds |
 | `GEMINI_API_GOOGLE_SEARCH` | Google Search grounding (`false` by default); explicitly enabling Search may incur charges, and token generation may also be billable |
+| `GEMINI_SEARCH_30D_LIMIT` | Local rolling 30-day protection budget: default/max 4000, 20% below the operator's reference 5000; not a verified provider allowance. Cannot be disabled with 0 |
+| `GEMINI_SEARCH_RESERVATION` | Units reserved atomically before each Search-enabled attempt: default 32, between 1 and the local limit |
 | `GEMINI_API_DAILY_LIMIT` | Max Gemini HTTP requests per Pacific day, resetting at midnight `America/Los_Angeles` (PST/PDT, DST-aware), matching [Google RPD limits](https://ai.google.dev/gemini-api/docs/rate-limits). Default `100`, `0` = no limit. Every model attempt and retry counts. Counted atomically in the `api_usage` table (needs `DATABASE_URL` reachable from the bot); if the database is unavailable, requests are rejected |
 | `GEMINI_SEARCH_ROUTER_ENABLED` | Strict search-allowance router (`false` by default). Requires explicit Search opt-in; current Monitoring quota metrics do not prove remaining free Search allowance, so routed `/ask` requests are blocked as UNKNOWN |
 | `GEMINI_MONITORING_PROJECT_ID` | Optional GCP project for read-only `/quota` telemetry; ADC is used, never the Gemini API key |
@@ -60,6 +62,82 @@ question to another provider. No adapter blindly retries an already submitted
 question. Local
 failures try the configured local fallback, then return the original web answer,
 with warnings in `llm.log`. Unsupported names follow the same fallback rules.
+
+### Persistent usage and rolling Search protection (2026-10-17)
+
+`services/llm/usage_ledger.py` writes one `gemini_usage_events` row per
+reserved attempt, regardless of ordinary logging settings. It records UTC
+start/completion, requested model and returned version, correlation ID,
+status, HTTP status, error kind, latency and nullable input/output/thinking/
+total/cached token counts. Fallbacks have separate rows. No question, answer,
+query string or credential is stored in this ledger. Missing counts remain
+NULL, not an invented zero. Usage is retained even if the answer is malformed.
+
+`output_tokens` is the visible `candidatesTokenCount`, separate from
+`thinking_tokens`. The October 16 billing matched visible output plus reported
+thinking for all thinking models. Never add input to a billing output SKU.
+The ledger does not estimate PLN or assume permanent token prices.
+
+The closest available per-response Search proxy is the number of
+`groundingMetadata.webSearchQueries`. October 16 billing was 36 versus 30
+queries in recorded tests, with no established explanation for the extra 6.
+The local budget therefore charges `max(1, ceil(queries * 1.20))` for a
+successful Search-enabled response with valid query metadata. This is an
+operator-side safety heuristic, not a proven billing conversion.
+
+Before sending, it reserves 32 units by default. Unknown metadata, timeouts,
+HTTP failures and process crashes retain that reservation; errors with more
+observed queries can increase it. A definitely unsent attempt releases it.
+Admission requires used + reservation <= 4000. Settlement records actual
+proxy usage even if it exceeds the reservation, and subsequent calls block.
+There is no provider-enforced query fan-out bound: one call can overshoot the
+local limit, and external clients or different billing semantics can also
+cause overage. This is not a hard provider spending cap or a zero-charge guarantee.
+
+All models/processes using this database share the same budget. An upsert on
+the `api_usage` guard row (`gemini_search_ledger_lock`, day 1970-01-01)
+serializes reservation/settlement on PostgreSQL and SQLite. The window is
+`(now - 30 days, now]`, not a calendar month; future-dated rows are also
+counted conservatively after a clock rollback. History is not deleted.
+Database failures and budget errors block sending and cannot trigger model
+or provider fallback. The existing Pacific-day HTTP limit remains separate.
+This local protection works with the strict allowance router disabled;
+enabling that router still blocks UNKNOWN independently.
+
+Read metadata without generating an answer:
+
+```bash
+.venv/bin/python -m scripts.llm_usage_report --days 30
+```
+
+JSON contains the rolling budget and daily UTC aggregates by model, source
+and status. Token sums cover known values only; `*_known_events` exposes
+metadata coverage. `billing_baseline` rows must not be interpreted as API
+requests. `/quota` shows the protective budget separately from Monitoring
+and continues to label the provider's free remaining allowance UNKNOWN.
+
+On Pi, `deploy/92-gemini-usage.conf` is installed as a user-systemd drop-in
+with mode 0600. It selects the two models, disables cross-provider fallback,
+keeps the strict router disabled and sets limit/reservation to 4000/32.
+The existing Search opt-in drop-in remains separate. systemd settings override
+the private `.env`; standalone CLI generation must explicitly use the chosen
+models rather than assuming it inherits the service environment.
+
+An explicit, idempotent historical import was applied once on October 17:
+
+```bash
+.venv/bin/python -m scripts.llm_usage_report \
+   --baseline-key billing-20261015-16 --baseline-units 49 \
+   --baseline-observed-at 2026-10-17T00:00:00+00:00
+```
+
+Those 49 billed units (13 + 36) consume 59 protective units after rounding.
+The import timestamp is a conservative snapshot date, not the date of the
+original searches: all 49 remain in the local window until November 16 UTC.
+It has no fabricated historical token counts. Do not import overlapping
+billing periods or add billing totals on top of already recorded API usage.
+Existing earlier HTTP attempts are not proof of Search use; unknown older
+activity and billing ingestion delays remain outside this confirmed baseline.
 
 ### Read-only Cloud Monitoring and search allowance routing
 

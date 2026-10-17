@@ -62,6 +62,16 @@ CATEGORIES = {
         "🛑 Osiągnięto dzienny limit zapytań do Gemini — pytanie nie zostało wysłane.",
         "Wykorzystano dzienny limit GEMINI_API_DAILY_LIMIT",
     ),
+    "search_budget": (
+        "SearchBudgetExceededError",
+        "Brak rezerwy w lokalnym budzecie Search na 30 dni. Sprawdz /quota.",
+        "Lokalny limit ochronny Search blokuje kolejne wyslanie",
+    ),
+    "usage_storage": (
+        "UsageLedgerUnavailableError",
+        "Rejestr zuzycia Gemini niedostepny. Wysylka zostala zablokowana.",
+        "Sprawdz baze i /quota; nie ponawiaj zapytania automatycznie",
+    ),
     "configuration": (
         None,
         "⚙️ Błąd konfiguracji usługi. Sprawdź silnik, model i adresy w .env.",
@@ -84,7 +94,7 @@ def classify(exc: BaseException) -> str:
     """Map any exception onto one of the CATEGORIES keys."""
     if isinstance(exc, ServiceError):
         if exc.kind in {"timeout", "auth", "connection", "oom", "input", "quota", "overloaded",
-                        "daily_limit"}:
+                        "daily_limit", "search_budget", "usage_storage"}:
             return exc.kind
         return "configuration" if exc.kind in {"configuration", "model"} else "service"
     if isinstance(exc, (TimeoutError, SeleniumTimeout, httpx.TimeoutException)):

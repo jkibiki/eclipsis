@@ -481,6 +481,23 @@ def _quota_status(reader) -> str:
     except Exception as exc:
         lines.append(f"Lokalny licznik: niedostępny ({type(exc).__name__}).")
 
+    try:
+        from services.llm.usage_ledger import GeminiUsageLedger
+
+        budget = GeminiUsageLedger.from_env().snapshot()
+        queries = budget["observed_queries"]
+        lines.extend(["", "LOKALNY BUDZET SEARCH (30 DNI)"])
+        lines.append(
+            f"• Zajete jednostki ochronne: {budget['used']}/{budget['limit']}\n"
+            f"• Pozostalo: {budget['remaining']}; rezerwacja na probe: {budget['reservation']}\n"
+            f"• Zapytania z metadanych API: {queries if queries is not None else 'brak danych'}\n"
+            f"• UTC: {budget['window_start']} - {budget['window_end']}\n"
+            "  Metadane + 20%, zaokraglone w gore; bledy zachowuja rezerwe.\n"
+            "  Lokalna ochrona, nie saldo billingu ani darmowy allowance."
+        )
+    except Exception as exc:
+        lines.append(f"Budzet Search: niedostepny ({type(exc).__name__}); Gemini blokuje wysylke.")
+
     router_enabled = os.getenv("GEMINI_SEARCH_ROUTER_ENABLED", "false").lower() in {
         "1", "true", "yes",
     }

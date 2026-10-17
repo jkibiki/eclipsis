@@ -103,6 +103,25 @@ not changed.
 
 ## Reading logs
 
+### Persistent Gemini usage ledger
+
+Since 2026-10-17, `gemini_usage_events` independently stores per-attempt UTC
+timestamps, model/version, request ID, status/HTTP/error, latency and nullable
+input, visible output, thinking, total and cached token counts. It stores
+Search query counts and protective budget units, never query strings or
+question/answer text. It is not subject to log-file rotation or `LOG_TO_DB`.
+Budget and ledger failures block Gemini sends rather than silently dropping
+accounting. Unknown outcomes retain their prior Search reservation.
+
+Run `python -m scripts.llm_usage_report --days 30` from the project directory
+to read daily UTC sums by model/source/status and the rolling Search budget.
+`*_known_events` reports metadata coverage; NULL is not zero. Output and
+thinking remain separate even though the compared billing charged both as
+output. A historical Search baseline is labelled `billing_baseline`; it does
+not represent an API call or measured historical token usage.
+See [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md) for the budget heuristic,
+deployment, baseline and limits of billing accuracy.
+
 ### Gemini / Telegram component logs
 
 The bot writes structured events to `logs/web_search.log` separately from

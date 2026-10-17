@@ -260,3 +260,43 @@ wylacznie stanu przed druga seria.
 - Lokalny licznik **16** obejmuje 13 udanych wywolan i 3 odrzucone proby 2.5.
   Dzisiejszy Search Monitoring **13** to liczba zadan z Search, nie 30
   wyszukiwan ani prognozowane 43 jednostki lacznego billingu.
+
+## Uzgodnienie z billingiem operatora, 2026-10-17
+
+CSV obejmuje 15 i 16 pazdziernika, nie listopada. Wszystkie pozycje tokenowe
+16 pazdziernika odpowiadaja zapisanym wywolaniom, lacznie z wczesniejszym
+pojedynczym testem 3.6. Koszty ponizej to suma input i output przed zaokragleniem.
+
+| Model | Input repo / billing | Odpowiedz | Myslenie | Output billing | Koszt PLN |
+|---|---:|---:|---:|---:|---:|
+| 3.1 Flash-Lite | 184 / 184 | 621 | brak pola | 621 | 0.003755 |
+| 3.5 Flash-Lite | 184 / 184 | 542 | brak pola | 542 | 0.005418 |
+| 3.8 Flash | 565 / 565 | 724 | 1305 | 2029 | 0.030863 |
+| 3 Flash Preview | 1539 / 1539 | 544 | 3595 | 4139 | 0.050668 |
+| 3.6 Flash (3 wywolania) | 950 / 950 | 925 | 4672 | 5597 | 0.083386 |
+| 3.1 Pro Preview | 693 / 693 | 741 | 4876 | 5617 | 0.264327 |
+| Suma | 4115 / 4115 | 4097 | 14448 jawnie | 18545 | 0.438417 |
+
+W tej probce output billing = widoczna odpowiedz + raportowane myslenie.
+Dla Lite sama odpowiedz odpowiada billingowi; brak pola nie jest osobnym
+pomiarem zerowego myslenia. Koszt 15 pazdziernika to 0.162161 PLN;
+lacznie 0.600578 PLN, po zaokragleniu 0.60 PLN. Brak rabatow i podatku w CSV.
+Historyczne 3.6 input/output 1460/10962 zgadzaja sie z zapisanym baseline,
+nie sa niezaleznym odtworzeniem wszystkich metadanych tamtego dnia.
+
+| Search free SKU 7166-DCCD-7D46 | Repo | Billing | Roznica |
+|---|---:|---:|---:|
+| 15 pazdziernika (baseline operatora) | 13 | 13 | 0 |
+| 16 pazdziernika (metadane testow) | 30 | 36 | +6 |
+| Razem | 43 | 49 | +6 |
+
+Nie wyjasniono dodatkowych 6 jednostek. Nie przypisujemy ich automatycznie
+odrzuconym 2.5 ani nowym generacjom. CSV pokazuje koszt Search 0 PLN;
+nie potwierdza ogolnej ceny ani stalego darmowego allowance. Monitoring
+16 pazdziernika mial 13 zadan z Search; nie jest to 30 ani 36 queries.
+
+Decyzja operatora: odrzucamy 3.5 Flash-Lite ze wzgledu na oceniona jakosc.
+Wybieramy tylko **3.1 Flash-Lite jako primary** i **3.8 Flash jako fallback**.
+Dla dwoch porownawczych pytan 3.8 kosztowal ok. 8.22 razy wiecej niz 3.1 Lite.
+To mala probka i ocena operatora, nie niezalezny benchmark poprawnosci.
+Wdrozenie telemetrii i ochronnego budzetu: [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md).

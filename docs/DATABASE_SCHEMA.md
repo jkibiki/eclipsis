@@ -34,6 +34,28 @@ opcjonalne confidence i event_at, source_refs oraz is_active. Klucz jest
 unikalny w obrębie instrumentu/artefaktu. Referencje do źródeł są danymi
 audytowymi, nie gwarancją weryfikacji faktów.
 
+## Zaimplementowany rejestr Gemini (2026-10-17)
+
+`gemini_usage_events` zapisuje pojedyncze proby adaptera Gemini: UUID,
+`started_at`/`completed_at` (UTC bez strefy), model zadany i zwrocona wersje,
+`request_id`, zrodlo (`api` lub `billing_baseline`), status
+(`pending`/`success`/`error`/`imported`), HTTP, rodzaj bledu i latency_ms.
+Nullable `input_tokens`, `output_tokens`, `thinking_tokens`, `total_tokens`,
+`cached_tokens` zachowuja rozroznienie pomiaru i braku danych. Output nie
+zawiera myslenia; w porownanym billingu oba byly rozliczane razem jako output.
+
+`search_enabled`, nullable `search_queries` i nieujemne `search_units`
+rozdzielaja wlaczenie narzedzia, pomiar odpowiedzi i konserwatywny lokalny
+budzet. Nie zapisujemy tresci pytan, odpowiedzi ani zapytan Search.
+Indeksy obejmuja czas i model. Historia pozostaje po wygasnieciu okna 30 dni.
+
+`api_usage` nadal przechowuje dzienny licznik HTTP. Osobny wiersz
+`service=gemini_search_ledger_lock`, `day=1970-01-01` sluzy wyłącznie jako
+blokada transakcyjna wspolnych rezerwacji; nie jest dziennym zuzyciem.
+Nowa tabela jest tworzona addytywnie przez `init_db()` lub przy pierwszym
+uzyciu rejestru. Nie zmieniamy istniejacych tabel portfela ani briefingow.
+Algorytm, ograniczenia i raport CLI: [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md).
+
 ## Zasady modelowania (docelowe)
 
 - PostgreSQL jest trwałym źródłem prawdy; cache można odtworzyć.

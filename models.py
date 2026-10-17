@@ -242,6 +242,35 @@ class ApiUsage(Base):
     )
 
 
+class GeminiUsageEvent(Base):
+    """Per-attempt metadata and conservative Search reservations; naive UTC."""
+    __tablename__ = "gemini_usage_events"
+
+    id = Column(String(64), primary_key=True)
+    started_at = Column(DateTime, nullable=False, index=True)
+    completed_at = Column(DateTime, nullable=True)
+    model = Column(String(255), nullable=False, index=True)
+    model_version = Column(String(255), nullable=True)
+    request_id = Column(String(64), nullable=True)
+    source = Column(String(40), nullable=False, default="api")
+    status = Column(String(20), nullable=False)
+    http_status = Column(Integer, nullable=True)
+    error_kind = Column(String(40), nullable=True)
+    latency_ms = Column(Integer, nullable=True)
+    input_tokens = Column(Integer, nullable=True)
+    output_tokens = Column(Integer, nullable=True)
+    thinking_tokens = Column(Integer, nullable=True)
+    total_tokens = Column(Integer, nullable=True)
+    cached_tokens = Column(Integer, nullable=True)
+    search_enabled = Column(Boolean, nullable=False)
+    search_queries = Column(Integer, nullable=True)
+    search_units = Column(Integer, nullable=False, default=0)
+
+    __table_args__ = (
+        CheckConstraint("search_units >= 0", name="ck_gemini_search_units"),
+    )
+
+
 # ============================================================================
 # Inicjalizacja bazy
 # ============================================================================

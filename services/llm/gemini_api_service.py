@@ -14,6 +14,7 @@ from .base import (
     ServiceTimeoutError, WebSearchEngine,
 )
 from .usage_limit import DailyUsageLimiter
+from .usage_ledger import GeminiUsageLedger, response_metadata
 from .cloud_monitoring import default_monitoring_reader
 from .search_allowance import GeminiSearchTierRouter, SearchAllowanceUnavailable
 
@@ -35,10 +36,11 @@ class ServiceOverloadedError(ServiceError):
 
 class GeminiAPIWebSearchEngine(WebSearchEngine):
     engine = "gemini"
-    default_models = "gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+    default_models = "gemini-3.1-flash-lite,gemini-3.8-flash"
     endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
-    def __init__(self, api_key=None, models=None, timeout=None, client=None, limiter=None):
+    def __init__(self, api_key=None, models=None, timeout=None, client=None, limiter=None,
+                 usage_ledger=None):
         self.api_key = (api_key if api_key is not None else
                         os.getenv("GEMINI_API_KEY", "")).strip()
         if not self.api_key:
@@ -72,6 +74,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         )
         self.client = client
         self.limiter = limiter or DailyUsageLimiter.from_env("gemini", "GEMINI_API_DAILY_LIMIT")
+        self.usage_ledger = usage_ledger or GeminiUsageLedger.from_env()
 
     @property
     def strict_search_router(self):
@@ -170,23 +173,36 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
     def _ask_model(self, question: str, model: str, tier: str | None = None) -> str:
         started = time.monotonic()
         context = {"engine": self.engine, "model": model, "question": question}
+        event_id, sent, http_status, model_version = None, False, None, None
+        usage, grounding = {}, {}
+        status, error_kind = "error", None
         if tier:
             context["search_tier"] = tier
         try:
+            event_id = self.usage_ledger.reserve(model, self.google_search)
+            context["usage_event_id"] = event_id
             daily_count = self.limiter.reserve(type(self).__name__)
             if daily_count is not None:
                 context["daily_count"] = f"{daily_count}/{self.limiter.limit}"
             logger.info("Search request", extra={"action": "request", "context": context})
+            sent = True
             response = self._request(question, model)
-            context["http_status"] = response.status_code
+            http_status = context["http_status"] = response.status_code
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = None
+            usage, grounding = response_metadata(payload)
+            if isinstance(payload, dict):
+                model_version = payload.get("modelVersion")
             if response.status_code >= 400:
                 self._raise_api_error(response, model)
             try:
-                payload = response.json()
                 candidates = payload["candidates"]
                 parts = candidates[0]["content"]["parts"]
                 answer = "\n".join(part["text"].strip() for part in parts
                                    if isinstance(part.get("text"), str)
+                                   and part.get("thought") is not True
                                    and part["text"].strip()).strip()
             except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                 raise ServiceError(
@@ -198,50 +214,37 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
                     "Gemini API returned an empty response", "response",
                     component=type(self).__name__,
                 )
+            status = "success"
         except httpx.TimeoutException as exc:
+            error_kind = "timeout"
             error = ServiceTimeoutError("Gemini API request timed out",
                                         component=type(self).__name__)
             self._log_error(error, context, started)
             raise error from exc
         except httpx.RequestError as exc:
+            error_kind = "connection"
             error = ServiceConnectionError("Cannot connect to Gemini API",
                                            component=type(self).__name__)
             self._log_error(error, context, started)
             raise error from exc
         except ServiceError as exc:
+            error_kind = exc.kind
             self._log_error(exc, context, started)
             raise
-        usage = payload.get("usageMetadata")
-        grounding = candidates[0].get("groundingMetadata")
+        finally:
+            if event_id is not None:
+                self.usage_ledger.complete(
+                    event_id, sent=sent, status=status, http_status=http_status,
+                    error_kind=error_kind, latency_ms=(time.monotonic() - started) * 1000,
+                    usage=usage, grounding=grounding, model_version=model_version,
+                )
         logger.info("Search response", extra={
             "action": "response", "latency_ms": (time.monotonic() - started) * 1000,
             "context": {
                 **context, "response": answer,
                 "google_search_enabled": self.google_search,
-                "usage": {
-                    name: usage[field]
-                    for name, field in (
-                        ("input", "promptTokenCount"),
-                        ("output", "candidatesTokenCount"),
-                        ("total", "totalTokenCount"),
-                        ("thinking", "thoughtsTokenCount"),
-                        ("cached", "cachedContentTokenCount"),
-                    )
-                    if isinstance(usage, dict)
-                    and isinstance(usage.get(field), int)
-                    and not isinstance(usage[field], bool)
-                    and usage[field] >= 0
-                },
-                "grounding": {
-                    name: len(grounding[field])
-                    for name, field in (
-                        ("queries", "webSearchQueries"),
-                        ("chunks", "groundingChunks"),
-                        ("supports", "groundingSupports"),
-                    )
-                    if isinstance(grounding, dict)
-                    and isinstance(grounding.get(field), list)
-                },
+                "usage": usage,
+                "grounding": grounding,
             },
         })
         return answer

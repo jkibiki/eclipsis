@@ -45,6 +45,8 @@ class _ConfiguredSearch(WebSearchEngine):
         try:
             return _create(WEB_SEARCH_ENGINES, self.primary).ask(question)
         except ServiceError as exc:
+            if exc.kind in {"search_budget", "usage_storage"}:
+                raise
             get_logger("web_search").warning("Search engine unavailable", extra={
                 "action": "fallback", "context": {
                     "engine": self.primary, "fallback": self.fallback,
