@@ -43,8 +43,8 @@ def test_metadata_preserves_missing_thinking_and_rejects_invalid_values():
 def test_reservation_settles_to_exact_queries(session_factory):
     store = ledger(session_factory)
     event_id = store.reserve("gemini-3.1-flash-lite", True)
-    assert store.snapshot()["used"] == 4
-    assert store.snapshot()["estimated_units"] == 4
+    assert store.snapshot()["used"] == 3
+    assert store.snapshot()["estimated_units"] == 3
     complete(store, event_id)
     assert store.snapshot()["used"] == 3
     assert store.snapshot()["observed_queries"] == 3
@@ -81,9 +81,9 @@ def test_unknown_or_failed_search_keeps_reservation(session_factory, status, gro
     event_id = store.reserve("lite", True)
     complete(store, event_id, status=status, grounding=grounding)
     snapshot = store.snapshot()
-    assert snapshot["used"] == 4
+    assert snapshot["used"] == 3
     assert snapshot["observed_queries"] == grounding.get("queries", 0)
-    assert snapshot["estimated_units"] == 4 - grounding.get("queries", 0)
+    assert snapshot["estimated_units"] == 3 - grounding.get("queries", 0)
 
 
 def test_unsent_attempt_releases_reservation(session_factory):
@@ -132,11 +132,11 @@ def test_legacy_units_are_recalculated_without_rewriting_evidence(session_factor
                 32 if event.search_queries is None else (event.search_queries * 120 + 99) // 100
             )
     snapshot = store.snapshot()
-    assert snapshot["used"] == 84
+    assert snapshot["used"] == 77
     assert snapshot["billed_units"] == 49
     assert snapshot["observed_queries"] == 7
-    assert snapshot["estimated_units"] == 28
-    assert sum(row["search_units"] for row in store.daily_report()) == 84
+    assert snapshot["estimated_units"] == 21
+    assert sum(row["search_units"] for row in store.daily_report()) == 77
     with session_factory() as session:
         assert session.get(GeminiUsageEvent, "baseline-history").search_units == 59
         assert session.get(GeminiUsageEvent, measured_id).search_units == 4
@@ -157,13 +157,13 @@ def test_released_attempt_does_not_charge_reported_queries(session_factory):
 
 
 def test_legacy_units_do_not_block_new_reservations(session_factory):
-    store = ledger(session_factory, limit=8)
+    store = ledger(session_factory, limit=6)
     event_id = store.reserve("lite", True)
     complete(store, event_id, grounding={})
     with session_factory() as session, session.begin():
         session.get(GeminiUsageEvent, event_id).search_units = 32
     store.reserve("lite", True)
-    assert store.snapshot()["used"] == 8
+    assert store.snapshot()["used"] == 6
 
 
 def test_storage_failure_is_fail_closed():
@@ -250,9 +250,9 @@ def test_adapter_timeout_and_fallback_have_separate_reservations(monkeypatch, se
         engine = GeminiAPIWebSearchEngine(api_key="fixture", client=client, usage_ledger=store)
         assert engine.ask("Question") == "Answer"
     assert len(attempts) == 2
-    assert store.snapshot()["used"] == 5
+    assert store.snapshot()["used"] == 4
     assert store.snapshot()["observed_queries"] == 1
-    assert store.snapshot()["estimated_units"] == 4
+    assert store.snapshot()["estimated_units"] == 3
     with session_factory() as session:
         events = session.scalars(select(GeminiUsageEvent).order_by(GeminiUsageEvent.started_at,
                                                                   GeminiUsageEvent.model)).all()
@@ -271,7 +271,7 @@ def test_invalid_answer_still_records_usage(monkeypatch, session_factory):
         with pytest.raises(ServiceError):
             engine.ask("Question")
     assert store.daily_report()[0]["thinking_tokens"] == 80
-    assert store.snapshot()["used"] == 4
+    assert store.snapshot()["used"] == 3
 
 
 @pytest.mark.parametrize("kind", ["search_budget", "usage_storage"])
@@ -309,11 +309,11 @@ def test_quota_shows_local_budget_even_when_monitoring_is_unavailable(session_fa
     store.reserve("gemini-3.1-flash-lite", True)
     complete(store, store.reserve("gemini-3.1-flash-lite", True))
     text = _quota_status(UnavailableReader())
-    assert "Budzet zajety (potwierdzone + szacowane): 56/4000" in text
+    assert "Budzet zajety (potwierdzone + szacowane): 55/4000" in text
     assert "Potwierdzone w zaimportowanym billingu: 49" in text
     assert "Zaobserwowane w metadanych API (nie billing): 3" in text
-    assert "Szacowane / rezerwy: 4" in text
-    assert "Pozostalo: 3944; rezerwacja na probe: 4" in text
+    assert "Szacowane / rezerwy: 3" in text
+    assert "Pozostalo: 3945; rezerwacja na probe: 3" in text
     assert "+ 20%" not in text
     assert "UNKNOWN" in text
 

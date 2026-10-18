@@ -59,7 +59,7 @@ def response_metadata(payload):
 
 
 class GeminiUsageLedger:
-    def __init__(self, session_factory=None, clock=None, limit=4000, reservation=4):
+    def __init__(self, session_factory=None, clock=None, limit=4000, reservation=3):
         if (isinstance(limit, bool) or isinstance(reservation, bool)
                 or not isinstance(limit, int) or not isinstance(reservation, int)
                 or not 1 <= reservation <= limit <= 4000):
@@ -72,7 +72,7 @@ class GeminiUsageLedger:
     def from_env(cls):
         return cls(
             limit=int(os.getenv("GEMINI_SEARCH_30D_LIMIT", "4000")),
-            reservation=int(os.getenv("GEMINI_SEARCH_RESERVATION", "4")),
+            reservation=int(os.getenv("GEMINI_SEARCH_RESERVATION", "3")),
         )
 
     def _now(self):

@@ -186,7 +186,7 @@ def test_daily_uses_real_runner_with_mocked_gemini_and_no_local_llm(monkeypatch,
     monkeypatch.setenv("GEMINI_API_GOOGLE_SEARCH", "true")
     monkeypatch.setenv("GEMINI_SEARCH_ROUTER_ENABLED", "false")
     monkeypatch.setenv("GEMINI_SEARCH_30D_LIMIT", "4000")
-    monkeypatch.setenv("GEMINI_SEARCH_RESERVATION", "4")
+    monkeypatch.setenv("GEMINI_SEARCH_RESERVATION", "3")
     requests, configurations = [], []
 
     def respond(request):
@@ -219,9 +219,9 @@ def test_daily_uses_real_runner_with_mocked_gemini_and_no_local_llm(monkeypatch,
     assert "AAA" in telegram.messages[1][1] and "brak potwierdzenia" in telegram.messages[1][1]
     assert "BBB" in telegram.messages[2][1] and "brak potwierdzenia" not in telegram.messages[2][1]
     assert "GEMINI / SEARCH" in telegram.messages[3][1]
-    assert "Budzet zajety (potwierdzone + szacowane): 5/4000" in telegram.messages[3][1]
+    assert "Budzet zajety (potwierdzone + szacowane): 4/4000" in telegram.messages[3][1]
     assert "Zaobserwowane w metadanych API (nie billing): 1" in telegram.messages[3][1]
-    assert "Szacowane / rezerwy: 4" in telegram.messages[3][1]
+    assert "Szacowane / rezerwy: 3" in telegram.messages[3][1]
     assert telegram.parse_modes[-1] is None
     db.expire_all()
     records = db.scalars(select(Briefing)).all()

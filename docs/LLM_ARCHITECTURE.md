@@ -33,7 +33,7 @@ imports from environment values.
 | `GEMINI_API_MODELS`, `GEMINI_API_TIMEOUT` | Ordered list: `gemini-3.1-flash-lite,gemini-3.8-flash`, selected by the operator on 2026-10-17. First is primary; second is tried on timeout, 5xx, 404 or 429. No quality-based automatic escalation. Router mode uses explicit tier overrides; timeout per model is 30 seconds |
 | `GEMINI_API_GOOGLE_SEARCH` | Google Search grounding (`false` by default); explicitly enabling Search may incur charges, and token generation may also be billable |
 | `GEMINI_SEARCH_30D_LIMIT` | Local rolling 30-day protection budget: default/max 4000, 20% below the operator's reference 5000; not a verified provider allowance. Cannot be disabled with 0 |
-| `GEMINI_SEARCH_RESERVATION` | Units reserved atomically before each Search-enabled attempt: default 4, between 1 and the local limit |
+| `GEMINI_SEARCH_RESERVATION` | Units reserved atomically before each Search-enabled attempt: default 3, between 1 and the local limit |
 | `GEMINI_API_DAILY_LIMIT` | Max Gemini HTTP requests per Pacific day, resetting at midnight `America/Los_Angeles` (PST/PDT, DST-aware), matching [Google RPD limits](https://ai.google.dev/gemini-api/docs/rate-limits). Default `100`, `0` = no limit. Every model attempt and retry counts. Counted atomically in the `api_usage` table (needs `DATABASE_URL` reachable from the bot); if the database is unavailable, requests are rejected |
 | `GEMINI_SEARCH_ROUTER_ENABLED` | Strict search-allowance router (`false` by default). Requires explicit Search opt-in; current Monitoring quota metrics do not prove remaining free Search allowance, so routed `/ask` requests are blocked as UNKNOWN |
 | `GEMINI_MONITORING_PROJECT_ID` | Optional GCP project for read-only `/quota` telemetry; ADC is used, never the Gemini API key |
@@ -123,12 +123,12 @@ There is no per-query markup: the 4000 limit versus the operator's reference
 5000 already provides the safety margin. Metadata remains a proxy, not proof
 of billed usage.
 
-Before sending, it reserves 4 units by default. Unknown metadata, timeouts,
+Before sending, it reserves 3 units by default. Unknown metadata, timeouts,
 HTTP failures and process crashes retain that reservation; errors with more
 observed queries can increase it. For failed responses with known queries,
 only the difference up to the reservation is estimated; observed queries
 are not counted twice. A definitely unsent attempt releases the reservation.
-The estimate of 4 was selected on October 18 from 16 responses with known
+The estimate of 3 was selected by the operator on October 18 from 16 responses with known
 metadata (37 queries, range 1-3) and billing of 36 units across the 13
 successful October 16 calls. This small sample is not an upper-bound guarantee.
 Admission requires used + reservation <= 4000. Settlement records actual
@@ -171,7 +171,7 @@ UNKNOWN. Updating this policy does not automatically reconcile billing.
 
 On Pi, `deploy/92-gemini-usage.conf` is installed as a user-systemd drop-in
 with mode 0600. It selects the two models, disables cross-provider fallback,
-keeps the strict router disabled and sets limit/reservation to 4000/4.
+keeps the strict router disabled and sets limit/reservation to 4000/3.
 Deploying the code also requires updating the installed drop-in and restarting
 the service; an existing `GEMINI_SEARCH_RESERVATION=32` overrides the new default.
 The existing Search opt-in drop-in remains separate. systemd settings override

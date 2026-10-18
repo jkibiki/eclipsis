@@ -7,6 +7,22 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-18, 10:55 UTC: na polecenie operatora rezerwa Search zmieniona
+  z 4 na 3 i wdrozona recznie na Pi. Zachowano nowszy kod produkcyjny
+  `87470bf` (rozszerzone `/daily` i akcje Telegram); zintegrowano tylko licznik,
+  sekcje raportu i powiazane testy. Nie nadpisywano innych funkcji bota.
+  Brak mnoznika na zapytania; billing, obserwacje API i szacunki oddzielnie.
+  Pelen pytest Pi: 802 passed (SQLite, mocki API, Python 3.13).
+  Proces systemd po restarcie active; odczyt /proc potwierdzil limit 4000
+  i rezerwe 3. Raport produkcyjny: 49 billing + 7 API + 24 szacowane = 80,
+  pozostalo 3920. Dane do 17.10 daja 77; dodatkowy wpis 18.10 to 111 input,
+  135 output i 3 szacowane Search (brak metadanych; nie objety CSV operatora).
+  Agent nie wykonywal generacji Gemini ani testowych wysylek Telegram.
+  Historia DB nie zostala przepisana ani uzgodniona z billingiem.
+  Kopia plikow/drop-in sprzed wdrozenia: `/tmp/eclipsis-search3.vvsbxvYr/`.
+  Wdrozenie jest nakladka robocza na Pi, bez commita/pusha; przed kolejnym
+  automatycznym deployem trzeba zintegrowac ja z nowszym main.
+  Ponizszy wpis o rezerwie 4 i braku wdrozenia opisuje poprzedni etap.
 - 2026-10-18: lokalnie przygotowano zmiane polityki Search: rezerwa 4 zamiast
   32, bez mnoznika 1.2 i bez minimum 1 przy jawnym zerze. Margines pozostaje
   w limicie 4000 wobec referencji 5000. Raport CLI, `/quota` i raport po
