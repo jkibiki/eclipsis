@@ -1,12 +1,28 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-10-17.
+Ostatnia aktualizacja: 2026-10-18.
 **Następne zadanie: wywolac recznie `/daily` i ocenic tresc briefingu v2. Komenda prywatnego Telegrama uruchamia ten sam runner, osobne wiadomosci i ostrzezenia Search. Bez schedulera i automatycznego retry; pelna weryfikacja faktow nadal poza zakresem.**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-18: lokalnie przygotowano zmiane polityki Search: rezerwa 4 zamiast
+  32, bez mnoznika 1.2 i bez minimum 1 przy jawnym zerze. Margines pozostaje
+  w limicie 4000 wobec referencji 5000. Raport CLI, `/quota` i raport po
+  `/daily` rozdzielaja billing zaimportowany, obserwacje API (nie billing)
+  oraz szacunki/rezerwy. Bledy zachowuja co najmniej rezerwe, nieslane proby
+  zwalniaja ja. Stare wpisy sa przeliczane przy odczycie i kontroli budzetu,
+  bez nadpisywania historii. Dla odczytanych danych Pi: 49 billing + 7 API
+  + 28 szacowane = 84 zamiast 293; CSV GCP wykazuje 61 jednostek za 15-17.10,
+  nie wykonano automatycznego uzgodnienia z billingiem. To szacunek, nie faktura.
+  Testy Windows/SQLite: `python -m pytest -q tests/test_gemini_usage.py
+  tests/test_telegram_bot.py` - 102 passed; regresja adapterow/kontraktow/deploy
+  - 255 passed; pelna dostepna na Windows: `python -m pytest -q
+  --ignore=tests/test_database_backup.py` - 687 passed (backup wymaga `fcntl`).
+  Bez nowych wywolan live Gemini/Telegrama. Bez wdrozenia
+  i zmian produkcyjnej bazy; przy wdrozeniu wymagany drop-in 4000/4 i restart.
+  Ponizsze wpisy z 17.10 zachowuja historyczne wartosci starej polityki.
 - 2026-10-17: po `/daily` bot automatycznie wysyla raport `/quota` po
   notatkach instrumentow, takze po zgloszonym bledzie generowania. Odczyt
   lokalnych licznikow nastepuje po przebiegu; Monitoring zachowuje swoje

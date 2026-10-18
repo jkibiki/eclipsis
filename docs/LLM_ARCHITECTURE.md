@@ -33,7 +33,7 @@ imports from environment values.
 | `GEMINI_API_MODELS`, `GEMINI_API_TIMEOUT` | Ordered list: `gemini-3.1-flash-lite,gemini-3.8-flash`, selected by the operator on 2026-10-17. First is primary; second is tried on timeout, 5xx, 404 or 429. No quality-based automatic escalation. Router mode uses explicit tier overrides; timeout per model is 30 seconds |
 | `GEMINI_API_GOOGLE_SEARCH` | Google Search grounding (`false` by default); explicitly enabling Search may incur charges, and token generation may also be billable |
 | `GEMINI_SEARCH_30D_LIMIT` | Local rolling 30-day protection budget: default/max 4000, 20% below the operator's reference 5000; not a verified provider allowance. Cannot be disabled with 0 |
-| `GEMINI_SEARCH_RESERVATION` | Units reserved atomically before each Search-enabled attempt: default 32, between 1 and the local limit |
+| `GEMINI_SEARCH_RESERVATION` | Units reserved atomically before each Search-enabled attempt: default 4, between 1 and the local limit |
 | `GEMINI_API_DAILY_LIMIT` | Max Gemini HTTP requests per Pacific day, resetting at midnight `America/Los_Angeles` (PST/PDT, DST-aware), matching [Google RPD limits](https://ai.google.dev/gemini-api/docs/rate-limits). Default `100`, `0` = no limit. Every model attempt and retry counts. Counted atomically in the `api_usage` table (needs `DATABASE_URL` reachable from the bot); if the database is unavailable, requests are rejected |
 | `GEMINI_SEARCH_ROUTER_ENABLED` | Strict search-allowance router (`false` by default). Requires explicit Search opt-in; current Monitoring quota metrics do not prove remaining free Search allowance, so routed `/ask` requests are blocked as UNKNOWN |
 | `GEMINI_MONITORING_PROJECT_ID` | Optional GCP project for read-only `/quota` telemetry; ADC is used, never the Gemini API key |
@@ -117,13 +117,20 @@ Neither grounding nor formatting verifies the market claims themselves.
 The closest available per-response Search proxy is the number of
 `groundingMetadata.webSearchQueries`. October 16 billing was 36 versus 30
 queries in recorded tests, with no established explanation for the extra 6.
-The local budget therefore charges `max(1, ceil(queries * 1.20))` for a
-successful Search-enabled response with valid query metadata. This is an
-operator-side safety heuristic, not a proven billing conversion.
+The local budget charges the exact observed query count for a successful
+Search-enabled response with valid metadata, including an explicit zero.
+There is no per-query markup: the 4000 limit versus the operator's reference
+5000 already provides the safety margin. Metadata remains a proxy, not proof
+of billed usage.
 
-Before sending, it reserves 32 units by default. Unknown metadata, timeouts,
+Before sending, it reserves 4 units by default. Unknown metadata, timeouts,
 HTTP failures and process crashes retain that reservation; errors with more
-observed queries can increase it. A definitely unsent attempt releases it.
+observed queries can increase it. For failed responses with known queries,
+only the difference up to the reservation is estimated; observed queries
+are not counted twice. A definitely unsent attempt releases the reservation.
+The estimate of 4 was selected on October 18 from 16 responses with known
+metadata (37 queries, range 1-3) and billing of 36 units across the 13
+successful October 16 calls. This small sample is not an upper-bound guarantee.
 Admission requires used + reservation <= 4000. Settlement records actual
 proxy usage even if it exceeds the reservation, and subsequent calls block.
 There is no provider-enforced query fan-out bound: one call can overshoot the
@@ -149,12 +156,24 @@ Read metadata without generating an answer:
 JSON contains the rolling budget and daily UTC aggregates by model, source
 and status. Token sums cover known values only; `*_known_events` exposes
 metadata coverage. `billing_baseline` rows must not be interpreted as API
-requests. `/quota` shows the protective budget separately from Monitoring
-and continues to label the provider's free remaining allowance UNKNOWN.
+requests. The rolling snapshot, daily aggregates and `/quota` distinguish
+`billed_units` (explicitly imported billing), `observed_queries` (API metadata,
+not billing) and `estimated_units` (unknown outcomes and outstanding reserves).
+Their sum is `used` in the snapshot and `search_units` in daily aggregates.
+Raw `search_queries` and token metadata remain unchanged in daily reports.
+Existing rows are evaluated using the current reservation and raw query counts
+when reporting and admitting calls, without rewriting historical evidence:
+old 32-unit reservations and the old 20% markup do not inflate the new budget.
+The stored `search_units` field is no longer an authoritative aggregate for
+direct SQL reports; use the ledger report to apply the current policy.
+`/quota` keeps Monitoring separate and the provider's remaining free allowance
+UNKNOWN. Updating this policy does not automatically reconcile billing.
 
 On Pi, `deploy/92-gemini-usage.conf` is installed as a user-systemd drop-in
 with mode 0600. It selects the two models, disables cross-provider fallback,
-keeps the strict router disabled and sets limit/reservation to 4000/32.
+keeps the strict router disabled and sets limit/reservation to 4000/4.
+Deploying the code also requires updating the installed drop-in and restarting
+the service; an existing `GEMINI_SEARCH_RESERVATION=32` overrides the new default.
 The existing Search opt-in drop-in remains separate. systemd settings override
 the private `.env`; standalone CLI generation must explicitly use the chosen
 models rather than assuming it inherits the service environment.
@@ -167,7 +186,8 @@ An explicit, idempotent historical import was applied once on October 17:
    --baseline-observed-at 2026-10-17T00:00:00+00:00
 ```
 
-Those 49 billed units (13 + 36) consume 59 protective units after rounding.
+Those 49 billed units (13 + 36) consume exactly 49 budget units under the
+October 18 policy (formerly 59 with the removed markup).
 The import timestamp is a conservative snapshot date, not the date of the
 original searches: all 49 remain in the local window until November 16 UTC.
 It has no fabricated historical token counts. Do not import overlapping

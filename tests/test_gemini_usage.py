@@ -40,13 +40,16 @@ def test_metadata_preserves_missing_thinking_and_rejects_invalid_values():
         assert response_metadata(payload) == ({}, {})
 
 
-def test_reservation_settles_to_queries_plus_twenty_percent(session_factory):
+def test_reservation_settles_to_exact_queries(session_factory):
     store = ledger(session_factory)
     event_id = store.reserve("gemini-3.1-flash-lite", True)
-    assert store.snapshot()["used"] == 32
-    complete(store, event_id)
     assert store.snapshot()["used"] == 4
-    assert ledger(session_factory).snapshot()["used"] == 4
+    assert store.snapshot()["estimated_units"] == 4
+    complete(store, event_id)
+    assert store.snapshot()["used"] == 3
+    assert store.snapshot()["observed_queries"] == 3
+    assert store.snapshot()["estimated_units"] == 0
+    assert ledger(session_factory).snapshot()["used"] == 3
     with session_factory() as session:
         event = session.get(GeminiUsageEvent, event_id)
         assert (event.input_tokens, event.output_tokens, event.thinking_tokens) == (83, 377, None)
@@ -77,7 +80,10 @@ def test_unknown_or_failed_search_keeps_reservation(session_factory, status, gro
     store = ledger(session_factory)
     event_id = store.reserve("lite", True)
     complete(store, event_id, status=status, grounding=grounding)
-    assert store.snapshot()["used"] == 32
+    snapshot = store.snapshot()
+    assert snapshot["used"] == 4
+    assert snapshot["observed_queries"] == grounding.get("queries", 0)
+    assert snapshot["estimated_units"] == 4 - grounding.get("queries", 0)
 
 
 def test_unsent_attempt_releases_reservation(session_factory):
@@ -99,11 +105,65 @@ def test_baseline_is_idempotent_and_counts_billing_without_fabricated_tokens(ses
     store = ledger(session_factory)
     assert store.import_search_baseline("20261015-16", 49, NOW)
     assert not store.import_search_baseline("20261015-16", 49, NOW)
-    assert store.snapshot()["used"] == 59
-    assert store.snapshot()["observed_queries"] is None
+    assert store.snapshot()["used"] == 49
+    assert store.snapshot()["billed_units"] == 49
+    assert store.snapshot()["observed_queries"] == 0
+    assert store.snapshot()["estimated_units"] == 0
     assert store.daily_report()[0]["input_tokens"] is None
     with pytest.raises(ValueError, match="different values"):
         store.import_search_baseline("20261015-16", 50, NOW)
+
+
+def test_legacy_units_are_recalculated_without_rewriting_evidence(session_factory):
+    store = ledger(session_factory)
+    store.import_search_baseline("history", 49, NOW)
+    measured_id = store.reserve("lite", True)
+    complete(store, measured_id, grounding={"queries": 3})
+    for number in range(7):
+        complete(store, store.reserve(f"unknown-{number}", True), grounding={})
+    complete(store, store.reserve("lite", True), grounding={"queries": 2})
+    complete(store, store.reserve("lite", True), grounding={"queries": 2})
+    with session_factory() as session, session.begin():
+        session.get(GeminiUsageEvent, "baseline-history").search_units = 59
+        for event in session.scalars(select(GeminiUsageEvent).where(
+            GeminiUsageEvent.source == "api",
+        )):
+            event.search_units = (
+                32 if event.search_queries is None else (event.search_queries * 120 + 99) // 100
+            )
+    snapshot = store.snapshot()
+    assert snapshot["used"] == 84
+    assert snapshot["billed_units"] == 49
+    assert snapshot["observed_queries"] == 7
+    assert snapshot["estimated_units"] == 28
+    assert sum(row["search_units"] for row in store.daily_report()) == 84
+    with session_factory() as session:
+        assert session.get(GeminiUsageEvent, "baseline-history").search_units == 59
+        assert session.get(GeminiUsageEvent, measured_id).search_units == 4
+
+
+def test_known_zero_queries_are_not_estimated(session_factory):
+    store = ledger(session_factory)
+    complete(store, store.reserve("lite", True), grounding={"queries": 0})
+    assert store.snapshot()["used"] == 0
+    assert store.snapshot()["estimated_units"] == 0
+
+
+def test_released_attempt_does_not_charge_reported_queries(session_factory):
+    store = ledger(session_factory)
+    complete(store, store.reserve("lite", True), sent=False, status="error")
+    assert store.snapshot()["used"] == 0
+    assert store.snapshot()["observed_queries"] == 0
+
+
+def test_legacy_units_do_not_block_new_reservations(session_factory):
+    store = ledger(session_factory, limit=8)
+    event_id = store.reserve("lite", True)
+    complete(store, event_id, grounding={})
+    with session_factory() as session, session.begin():
+        session.get(GeminiUsageEvent, event_id).search_units = 32
+    store.reserve("lite", True)
+    assert store.snapshot()["used"] == 8
 
 
 def test_storage_failure_is_fail_closed():
@@ -119,7 +179,7 @@ def test_large_response_can_exceed_reservation_but_blocks_future_calls(session_f
     store = ledger(session_factory, limit=4, reservation=4)
     event_id = store.reserve("lite", True)
     complete(store, event_id, grounding={"queries": 10})
-    assert store.snapshot()["used"] == 12
+    assert store.snapshot()["used"] == 10
     with pytest.raises(ServiceError):
         store.reserve("lite", True)
 
@@ -154,7 +214,7 @@ def test_adapter_persists_tokens_and_excludes_thought_text(monkeypatch, session_
     assert row["thinking_tokens"] == 200
     assert row["output_tokens"] == 377
     assert row["search_queries"] == 2
-    assert row["search_units"] == 3
+    assert row["search_units"] == 2
     assert "private" not in str(row)
 
 
@@ -190,7 +250,9 @@ def test_adapter_timeout_and_fallback_have_separate_reservations(monkeypatch, se
         engine = GeminiAPIWebSearchEngine(api_key="fixture", client=client, usage_ledger=store)
         assert engine.ask("Question") == "Answer"
     assert len(attempts) == 2
-    assert store.snapshot()["used"] == 34
+    assert store.snapshot()["used"] == 5
+    assert store.snapshot()["observed_queries"] == 1
+    assert store.snapshot()["estimated_units"] == 4
     with session_factory() as session:
         events = session.scalars(select(GeminiUsageEvent).order_by(GeminiUsageEvent.started_at,
                                                                   GeminiUsageEvent.model)).all()
@@ -209,7 +271,7 @@ def test_invalid_answer_still_records_usage(monkeypatch, session_factory):
         with pytest.raises(ServiceError):
             engine.ask("Question")
     assert store.daily_report()[0]["thinking_tokens"] == 80
-    assert store.snapshot()["used"] == 32
+    assert store.snapshot()["used"] == 4
 
 
 @pytest.mark.parametrize("kind", ["search_budget", "usage_storage"])
@@ -243,10 +305,16 @@ def test_quota_shows_local_budget_even_when_monitoring_is_unavailable(session_fa
             raise TimeoutError("fixture")
 
     store = GeminiUsageLedger(session_factory=session_factory)
+    store.import_search_baseline("history", 49, datetime.now(timezone.utc))
     store.reserve("gemini-3.1-flash-lite", True)
+    complete(store, store.reserve("gemini-3.1-flash-lite", True))
     text = _quota_status(UnavailableReader())
-    assert "Zajete jednostki ochronne: 32/4000" in text
-    assert "Pozostalo: 3968" in text
+    assert "Budzet zajety (potwierdzone + szacowane): 56/4000" in text
+    assert "Potwierdzone w zaimportowanym billingu: 49" in text
+    assert "Zaobserwowane w metadanych API (nie billing): 3" in text
+    assert "Szacowane / rezerwy: 4" in text
+    assert "Pozostalo: 3944; rezerwacja na probe: 4" in text
+    assert "+ 20%" not in text
     assert "UNKNOWN" in text
 
 
