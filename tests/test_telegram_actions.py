@@ -5,7 +5,10 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from main import app
+from prices.service import get_price_provider
 from services.llm.base import ServiceError
+from services.llm.factory import LOCAL_LLM_ENGINES, llm_factory
 from services.telegram_actions import (
     ActionPlan, Clarification, IntentParser, deterministic_plan, prepare_plan,
 )
@@ -44,6 +47,7 @@ def model_plan(**overrides):
 @pytest.fixture
 def bot(client, monkeypatch):
     monkeypatch.delenv("TELEGRAM_INTENT_LLM_ENABLED", raising=False)
+    monkeypatch.setitem(app.dependency_overrides, get_price_provider, lambda: None)
     for instrument in CATALOG:
         assert client.post("/instruments", json={
             **instrument, "asset_type": "STOCK",
@@ -199,6 +203,33 @@ def test_raw_passthrough_after_model_failure_is_not_accepted(bot):
     model = Model(model_plan())
     model.last_error = ServiceError("model failure", "connection")
     send(bot, "proszę obserwować PKO", intent_parser=IntentParser(model))
+    assert bot[2].pending is None
+
+
+def test_configured_local_fallback_can_supply_a_valid_plan(bot, monkeypatch):
+    primary = Model(ServiceError("offline", "connection"))
+    fallback = Model(model_plan())
+    monkeypatch.setitem(LOCAL_LLM_ENGINES, "primary", lambda: primary)
+    monkeypatch.setitem(LOCAL_LLM_ENGINES, "fallback", lambda: fallback)
+    monkeypatch.setenv("LOCAL_LLM_FALLBACK", "fallback")
+    model = llm_factory("primary")
+    send(bot, "proszę obserwować PKO", intent_parser=IntentParser(model))
+    assert len(primary.calls) == len(fallback.calls) == 1
+    assert bot[2].pending is not None
+    assert model.last_response_from_model is True
+    assert model.last_error is not None  # /ask still reports the primary failure.
+
+
+@pytest.mark.parametrize("engine", ["none", "broken"])
+def test_configured_passthrough_is_not_a_plan_even_if_input_is_json(bot, monkeypatch, engine):
+    monkeypatch.setenv("LOCAL_LLM_FALLBACK", "")
+    monkeypatch.setitem(
+        LOCAL_LLM_ENGINES, "broken",
+        lambda: Model(ServiceError("offline", "connection")),
+    )
+    model = llm_factory(engine)
+    send(bot, model_plan(), intent_parser=IntentParser(model))
+    assert model.last_response_from_model is False
     assert bot[2].pending is None
 
 

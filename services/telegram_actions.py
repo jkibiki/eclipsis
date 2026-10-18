@@ -146,7 +146,11 @@ class IntentParser:
                 "„kupiłem 5 akcji PKO po 51,20 PLN”. Pytania kieruj przez /ask."
             )
         raw = self.llm.format_response(text, PROMPT)
-        if getattr(self.llm, "last_error", None) is not None:
+        from_model = getattr(
+            self.llm, "last_response_from_model",
+            getattr(self.llm, "last_error", None) is None,
+        )
+        if not from_model:
             raise ServiceError("Intent model failed", "response", component="IntentParser")
         if not isinstance(raw, str) or len(raw) > 16000:
             raise Clarification("Nieprawidłowy plan. Podaj symbol i działanie ponownie.")
