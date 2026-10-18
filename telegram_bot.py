@@ -671,7 +671,8 @@ def _search_instrument(
         "JSON object and no prose or markdown, with fields confidence (number from 0 to 1), "
         "symbol (provider-compatible ticker), name (official issuer/fund name), asset_type "
         "(STOCK or ETF), currency (ISO 4217), and exchange. Do not guess a ticker. If the exact "
-        "listing cannot be verified, use confidence 0."
+        "listing cannot be verified, use confidence 0. For Warsaw Stock Exchange (WSE/GPW), "
+        "use the provider suffix .WA, e.g. PZU.WA."
     )
     from services.llm.usage_ledger import search_purpose
 
@@ -696,6 +697,16 @@ def _search_instrument(
         raise Clarification("Źródła Search nie potwierdziły wystarczająco tickera. Nic nie zapisano.")
     if suggestion.symbol.casefold() not in raw.casefold():
         raise Clarification("Ticker nie występuje w odpowiedzi Search. Nic nie zapisano.")
+    exchange = suggestion.exchange.casefold()
+    exchange_tokens = set(re.findall(r"[a-z0-9]+", exchange))
+    if (
+        (bool(exchange_tokens & {"wse", "gpw"}) or "warsaw stock exchange" in exchange)
+        and "." not in suggestion.symbol
+        and "/" not in suggestion.symbol
+    ):
+        suggestion = InstrumentSuggestion.model_validate({
+            **suggestion.model_dump(), "symbol": f"{suggestion.symbol}.WA",
+        })
     checked_sources = tuple(
         {"title": item["title"], "uri": item["uri"]}
         for item in (sources if isinstance(sources, list) else [])

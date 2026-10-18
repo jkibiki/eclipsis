@@ -236,13 +236,13 @@ def test_unknown_instrument_without_grounding_can_be_reviewed_before_write(bot, 
     send(bot, "dodaj PZU do portfolio 144 akcje po 51.70", web_search=search)
 
     assert bot[2].pending is not None
-    assert bot[2].pending.plan.actions[0].symbol == "PZU"
+    assert bot[2].pending.plan.actions[0].symbol == "PZU.WA"
     assert "Brak linków z Search" in bot[1].messages[-1][1]
     assert client.get("/instruments/PZU.WA").status_code == 404
     assert client.get("/portfolio/PZU.WA").status_code == 404
     confirm(bot)
-    assert client.get("/instruments/PZU").json()["currency"] == "PLN"
-    assert client.get("/portfolio/PZU").json()["quantity"] == "144.000000"
+    assert client.get("/instruments/PZU.WA").json()["currency"] == "PLN"
+    assert client.get("/portfolio/PZU.WA").json()["quantity"] == "144.000000"
 
 
 def test_low_confidence_search_candidate_is_rejected(bot, client):

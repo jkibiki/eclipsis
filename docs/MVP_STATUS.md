@@ -23,6 +23,14 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
   `tests/test_deploy_workflow.py` (fixture z newline w nazwie pliku).
   Bez live Gemini/Telegram; raport i agregat były read-only poza idempotentną
   migracją/backfillem metadanych.
+- 2026-10-18: diagnoza 503 po zaakceptowaniu propozycji PZU. Search zwrócił
+  giełdowy symbol `PZU`/WSE, ale router cen używa dla GPW sufiksu `.WA`:
+  `PZU` kieruje do Twelve Data/Yahoo, `PZU.WA` do Stooq/Yahoo. Read-only quote
+  z produkcyjnego routera dla `PZU.WA` zwrócił PLN z Yahoo (data 2026-10-16);
+  nie dodano nic do portfela ani katalogu. Kod normalizuje teraz bare ticker
+  WSE/GPW do `.WA` i ponownie waliduje DTO. Testy lokalne parser/katalog/ceny:
+  242 passed; pełna suite Pi w worktree `10e3423` + diff: 843 passed.
+  Bez live Gemini/Telegram; zmiana jeszcze przed commit/push/deploy.
 
 ## Decyzje
 

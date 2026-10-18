@@ -164,7 +164,8 @@ znaleziony symbol oraz plan. Linki grounding są dołączane, jeśli provider je
 zwróci; ich brak nie blokuje propozycji, ale bot wyświetli ostrzeżenie.
 Dopiero przycisk „Zatwierdź” rejestruje instrument przez API, a następnie
 wykonuje dodanie do watchlisty lub portfolio. API nadal weryfikuje symbol u
-dostawcy cen.
+dostawcy cen. Dla GPW/WSE lokalna normalizacja dodaje providerowy sufiks
+`.WA` do symbolu bez sufiksu (np. `PZU` → `PZU.WA`) przed tą weryfikacją.
 
 Plan ma `confidence`, `actions[]`, `missing_fields` i obowiązkowe
 `needs_confirmation=true`. Akcja zawiera `type`, `instrument_query`, opcjonalny
