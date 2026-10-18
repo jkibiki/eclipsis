@@ -14,7 +14,7 @@ from .base import (
     ServiceTimeoutError, WebSearchEngine,
 )
 from .usage_limit import DailyUsageLimiter
-from .usage_ledger import GeminiUsageLedger, response_metadata
+from .usage_ledger import GeminiUsageLedger, current_search_purpose, response_metadata
 from .prompts import render_prompt
 from .cloud_monitoring import default_monitoring_reader
 from .search_allowance import GeminiSearchTierRouter, SearchAllowanceUnavailable
@@ -205,7 +205,10 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
     ) -> str:
         started = time.monotonic()
         self.last_response_metadata = None
-        context = {"engine": self.engine, "model": model, "question": question}
+        context = {
+            "engine": self.engine, "model": model, "question": question,
+            "purpose": current_search_purpose(),
+        }
         event_id, sent, http_status, model_version = None, False, None, None
         usage, grounding, sources = {}, {}, []
         status, error_kind = "error", None

@@ -252,6 +252,8 @@ class GeminiUsageEvent(Base):
     model = Column(String(255), nullable=False, index=True)
     model_version = Column(String(255), nullable=True)
     request_id = Column(String(64), nullable=True)
+    purpose = Column(String(40), nullable=False, default="other", server_default="other")
+    http_sent = Column(Boolean, nullable=True, default=False)
     source = Column(String(40), nullable=False, default="api")
     status = Column(String(20), nullable=False)
     http_status = Column(Integer, nullable=True)
@@ -279,6 +281,7 @@ def init_db():
     """Utwórz wszystkie tabele"""
     Base.metadata.create_all(bind=engine)
     upgrade_price_history(engine)
+    upgrade_gemini_usage_events(engine)
     print("✅ Tabele utworzone w PostgreSQL")
 
 
@@ -308,6 +311,21 @@ def upgrade_price_history(bind):
             "(SELECT id FROM instruments WHERE instruments.symbol = price_history.symbol) "
             "WHERE instrument_id IS NULL"
         ))
+
+
+def upgrade_gemini_usage_events(bind):
+    """Add purpose and request-sent metadata to existing Gemini usage rows."""
+    columns = {column["name"] for column in inspect(bind).get_columns("gemini_usage_events")}
+    additions = {
+        "purpose": "VARCHAR(40) NOT NULL DEFAULT 'legacy'",
+        "http_sent": "BOOLEAN",
+    }
+    with bind.begin() as connection:
+        for name, definition in additions.items():
+            if name not in columns:
+                connection.execute(text(
+                    f"ALTER TABLE gemini_usage_events ADD COLUMN {name} {definition}"
+                ))
 
 
 def get_db():

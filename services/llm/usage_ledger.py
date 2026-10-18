@@ -1,8 +1,11 @@
 """Persistent Gemini metadata and an operator-defined rolling Search budget."""
 
 import os
+import re
 import threading
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import case, func, select
@@ -17,6 +20,27 @@ from .base import ServiceError
 
 _table_lock = threading.Lock()
 _tables_ready = False
+_PURPOSE_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,39}\Z")
+_search_purpose = ContextVar("gemini_search_purpose", default="ask")
+
+
+def _validate_purpose(purpose):
+    if not isinstance(purpose, str) or not _PURPOSE_PATTERN.fullmatch(purpose):
+        raise ValueError("Search purpose must be a lowercase identifier of at most 40 characters")
+    return purpose
+
+
+def current_search_purpose():
+    return _search_purpose.get()
+
+
+@contextmanager
+def search_purpose(purpose):
+    token = _search_purpose.set(_validate_purpose(purpose))
+    try:
+        yield
+    finally:
+        _search_purpose.reset(token)
 
 
 def _default_session_factory():
@@ -27,6 +51,9 @@ def _default_session_factory():
         if not _tables_ready:
             ApiUsage.__table__.create(engine, checkfirst=True)
             GeminiUsageEvent.__table__.create(engine, checkfirst=True)
+            from models import upgrade_gemini_usage_events
+
+            upgrade_gemini_usage_events(engine)
             _tables_ready = True
     return SessionLocal
 
@@ -123,10 +150,13 @@ class GeminiUsageLedger:
             cause="Rejestr zuzycia niedostepny; kolejne zapytania sa blokowane",
         ) from exc
 
-    def reserve(self, model, search_enabled):
+    def reserve(self, model, search_enabled, purpose=None):
         now = self._now()
         event_id = uuid.uuid4().hex
         units = self.reservation if search_enabled else 0
+        purpose = _validate_purpose(
+            _search_purpose.get() if purpose is None else purpose,
+        )
         try:
             with self._factory()() as session, session.begin():
                 self._lock(session, now)
@@ -138,7 +168,8 @@ class GeminiUsageLedger:
                     )
                 session.add(GeminiUsageEvent(
                     id=event_id, started_at=now, model=model,
-                    request_id=request_id.get(), source="api", status="pending",
+                    request_id=request_id.get(), purpose=purpose,
+                    http_sent=False, source="api", status="pending",
                     search_enabled=search_enabled, search_units=units,
                 ))
         except SQLAlchemyError as exc:
@@ -156,6 +187,7 @@ class GeminiUsageLedger:
                     raise ServiceError("Usage reservation is missing or already completed", "usage_storage")
                 event.completed_at = now
                 event.status, event.http_status = status, http_status
+                event.http_sent = bool(sent)
                 event.error_kind, event.latency_ms = error_kind, max(0, int(latency_ms))
                 event.model_version = model_version if isinstance(model_version, str) else None
                 for field in ("input", "output", "thinking", "total", "cached"):
@@ -194,13 +226,41 @@ class GeminiUsageLedger:
         except SQLAlchemyError as exc:
             self._storage_error(exc)
 
+    def usage_by_purpose(self, days=30):
+        if not 1 <= days <= 3650:
+            raise ValueError("days must be between 1 and 3650")
+        now = self._now()
+        event = GeminiUsageEvent
+        _, observed, estimated = self._unit_expressions()
+        http_attempts = func.coalesce(func.sum(case(
+            (event.http_sent.is_(True), 1), else_=0,
+        )), 0)
+        try:
+            with self._factory()() as session:
+                rows = session.execute(select(
+                    event.purpose,
+                    func.count().label("events"),
+                    http_attempts.label("http_attempts"),
+                    func.coalesce(func.sum(observed), 0).label("observed_queries"),
+                    func.coalesce(func.sum(estimated), 0).label("estimated_units"),
+                ).where(
+                    event.source == "api",
+                    event.started_at > now - timedelta(days=days),
+                ).group_by(event.purpose).order_by(event.purpose)).mappings()
+                return [dict(row) for row in rows]
+        except SQLAlchemyError as exc:
+            self._storage_error(exc)
+
     def daily_report(self, days=30):
         if not 1 <= days <= 3650:
             raise ValueError("days must be between 1 and 3650")
         now = self._now()
         event = GeminiUsageEvent
         columns = [func.date(event.started_at).label("date"), event.model, event.source,
-                   event.status, func.count().label("events")]
+                   event.purpose, event.status, func.count().label("events")]
+        columns.append(func.coalesce(func.sum(case(
+            (event.http_sent.is_(True), 1), else_=0,
+        )), 0).label("http_attempts"))
         columns.extend(func.sum(getattr(event, field)).label(field) for field in (
             "input_tokens", "output_tokens", "thinking_tokens", "total_tokens",
             "cached_tokens", "search_queries",
@@ -219,8 +279,13 @@ class GeminiUsageLedger:
             with self._factory()() as session:
                 rows = session.execute(select(*columns).where(
                     event.started_at > now - timedelta(days=days),
-                ).group_by(func.date(event.started_at), event.model, event.source, event.status)
-                    .order_by(func.date(event.started_at), event.model)).mappings()
+                ).group_by(
+                    func.date(event.started_at), event.model, event.source,
+                    event.purpose, event.status,
+                )
+                    .order_by(
+                        func.date(event.started_at), event.model, event.purpose, event.status,
+                    )).mappings()
                 return [dict(row) for row in rows]
         except SQLAlchemyError as exc:
             self._storage_error(exc)
@@ -248,6 +313,7 @@ class GeminiUsageLedger:
                 session.add(GeminiUsageEvent(
                     id=event_id, started_at=observed_at, completed_at=now,
                     model="gemini-3-family", source="billing_baseline", status="imported",
+                    purpose="billing_baseline", http_sent=None,
                     search_enabled=True, search_queries=units,
                     search_units=units,
                 ))

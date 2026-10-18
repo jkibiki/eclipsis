@@ -10,6 +10,7 @@ from briefing.manual_run import deliver_manual_digest, inspect_targets, run_manu
 from briefing.storage_schemas import IncludedInstrument, InstrumentGenerationInput
 from services.llm.base import ServiceError
 from services.llm.gemini_api_service import GeminiAPIWebSearchEngine
+from services.llm.usage_ledger import current_search_purpose
 from models import Briefing, Instrument, Portfolio, WatchedInstrument
 from sqlalchemy import select
 
@@ -30,9 +31,11 @@ class Engine:
     def __init__(self, payload):
         self.answer = payload
         self.questions = []
+        self.purposes = []
 
     def ask(self, question):
         self.questions.append(question)
+        self.purposes.append(current_search_purpose())
         return self.answer
 
 
@@ -50,6 +53,7 @@ def test_manual_research_is_one_call_partial_and_retains_sources():
     engine = Engine(content())
     result = generate(engine)
     assert len(engine.questions) == 1
+    assert engine.purposes == ["daily_briefing"]
     assert result.status == "partial"
     assert result.model_name == MODEL
     assert "https://example.com/report" in result.rendered_markdown

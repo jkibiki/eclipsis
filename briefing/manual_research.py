@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from briefing.storage_schemas import BriefingPayload, GeneratedBriefing
 from services.llm.base import ServiceError
 from services.llm.prompts import render_prompt
+from services.llm.usage_ledger import search_purpose
 
 
 MODEL = "gemini-3.1-flash-lite"
@@ -55,7 +56,8 @@ class ManualInstrumentResearch:
         prompt = render_prompt(
             "daily_research", context_json=json.dumps({"context": context}, ensure_ascii=True),
         )
-        answer = self.engine.ask(prompt)
+        with search_purpose("daily_briefing"):
+            answer = self.engine.ask(prompt)
         if self.answer_sink is not None:
             self.answer_sink(instrument.id, answer)
         if not isinstance(answer, str) or not answer.strip():

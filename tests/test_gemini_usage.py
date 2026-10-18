@@ -5,16 +5,18 @@ import json
 
 import httpx
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
-from models import ApiUsage, GeminiUsageEvent
+from models import ApiUsage, GeminiUsageEvent, upgrade_gemini_usage_events
 from services.error_handling import classify
 from services.llm.base import ServiceError
 from services.llm.gemini_api_service import GeminiAPIWebSearchEngine
 from services.llm.factory import WEB_SEARCH_ENGINES, web_search_factory
-from services.llm.usage_ledger import GeminiUsageLedger, response_metadata
+from services.llm.usage_ledger import (
+    GeminiUsageLedger, response_metadata, search_purpose,
+)
 
 
 NOW = datetime(2026, 10, 17, 12, tzinfo=timezone.utc)
@@ -59,6 +61,57 @@ def test_reservation_settles_to_exact_queries(session_factory):
         assert event.latency_ms == 12
     assert store.daily_report()[0]["thinking_tokens"] is None
     assert store.daily_report()[0]["thinking_tokens_known_events"] == 0
+
+
+def test_usage_events_are_grouped_by_purpose_and_sent_attempts(session_factory):
+    store = ledger(session_factory)
+    ask_id = store.reserve("lite", True)
+    lookup_id = store.reserve("lite", True, purpose="instrument_lookup")
+    with search_purpose("daily_briefing"):
+        daily_id = store.reserve("lite", True)
+    complete(store, lookup_id, grounding={"queries": 2})
+    complete(store, daily_id, grounding={"queries": 1})
+    complete(store, ask_id, sent=False, status="error", grounding={})
+
+    with session_factory() as session:
+        lookup = session.get(GeminiUsageEvent, lookup_id)
+        daily = session.get(GeminiUsageEvent, daily_id)
+        ask = session.get(GeminiUsageEvent, ask_id)
+        assert (lookup.purpose, lookup.http_sent) == ("instrument_lookup", True)
+        assert (daily.purpose, daily.http_sent) == ("daily_briefing", True)
+        assert (ask.purpose, ask.http_sent) == ("ask", False)
+
+    rows = {row["purpose"]: row for row in store.usage_by_purpose()}
+    assert rows["instrument_lookup"]["http_attempts"] == 1
+    assert rows["instrument_lookup"]["observed_queries"] == 2
+    assert rows["daily_briefing"]["http_attempts"] == 1
+    assert rows["daily_briefing"]["observed_queries"] == 1
+    assert rows["ask"]["http_attempts"] == 0
+    assert rows["ask"]["estimated_units"] == 0
+
+
+def test_existing_usage_rows_migrate_to_legacy_purpose(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy-usage.sqlite'}")
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TABLE gemini_usage_events (id VARCHAR(64) PRIMARY KEY, "
+                "started_at DATETIME, search_units INTEGER NOT NULL DEFAULT 0)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO gemini_usage_events (id, started_at) "
+                "VALUES ('legacy-event', '2026-10-18 00:00:00')"
+            )
+        upgrade_gemini_usage_events(engine)
+        upgrade_gemini_usage_events(engine)
+        columns = {column["name"] for column in inspect(engine).get_columns("gemini_usage_events")}
+        assert {"purpose", "http_sent"}.issubset(columns)
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql(
+                "SELECT purpose, http_sent FROM gemini_usage_events WHERE id='legacy-event'"
+            ).one() == ("legacy", None)
+    finally:
+        engine.dispose()
 
 
 def test_budget_blocks_before_next_send_and_expires_after_thirty_days(session_factory):
@@ -371,13 +424,17 @@ def test_quota_shows_local_budget_even_when_monitoring_is_unavailable(session_fa
     store = GeminiUsageLedger(session_factory=session_factory)
     store.import_search_baseline("history", 49, datetime.now(timezone.utc))
     store.reserve("gemini-3.1-flash-lite", True)
-    complete(store, store.reserve("gemini-3.1-flash-lite", True))
+    lookup_id = store.reserve("gemini-3.1-flash-lite", True, purpose="instrument_lookup")
+    complete(store, lookup_id)
     text = _quota_status(UnavailableReader())
     assert "Budzet zajety (potwierdzone + szacowane): 55/4000" in text
     assert "Potwierdzone w zaimportowanym billingu: 49" in text
     assert "Zaobserwowane w metadanych API (nie billing): 3" in text
     assert "Szacowane / rezerwy: 3" in text
     assert "Pozostalo: 3945; rezerwacja na probe: 3" in text
+    assert "Wywołania według celu (ledger, rolling 30 dni)" in text
+    assert "ask: 0 HTTP, 0 Search, 3 szacowane" in text
+    assert "instrument_lookup: 1 HTTP, 3 Search, 0 szacowane" in text
     assert "+ 20%" not in text
     assert "UNKNOWN" in text
 

@@ -142,7 +142,8 @@ def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations
             GeminiUsageEvent.request_id == run_id,
         ).order_by(GeminiUsageEvent.started_at)).all()
         usage = [{field: getattr(event, field) for field in (
-            "id", "model", "model_version", "status", "http_status", "latency_ms",
+            "id", "purpose", "http_sent", "model", "model_version", "status",
+            "http_status", "latency_ms",
             "input_tokens", "output_tokens", "thinking_tokens", "total_tokens",
             "search_queries", "search_units",
         )} for event in events]

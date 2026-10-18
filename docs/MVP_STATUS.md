@@ -5,6 +5,19 @@ Ostatnia aktualizacja: 2026-10-18.
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
+- 2026-10-18: zdarzenia Gemini mają `purpose` i `http_sent`; `ask` jest
+  domyślne, a instrument lookup i daily briefing ustawiają własne etykiety.
+  Migracja jest idempotentna; historyczne wiersze otrzymują `legacy`, bez
+  przepisywania metryk. `/quota` dodaje zestawienie HTTP/Search/szacunków wg
+  purpose za rolling 30 dni, a dzienny limit API pozostaje globalny.
+  Walidacja Windows: pełna dostępna suite 842 passed, jeden niezwiązany
+  `OSError` w `tests/test_deploy_workflow.py` (fixture tworzy nazwę pliku z
+  newline, niedozwoloną na Windows). Raspberry Pi / Python 3.13:
+  `pytest --ignore=tests/test_database_backup.py` w tymczasowym worktree
+  `ca742a9` + bieżący diff: 843 passed. Worktree testowy usunięty; aktywna
+  usługa pozostała active, jej `.env` i produkcyjna baza nie były zmieniane.
+  Bez live Gemini/Telegram. Commit/push/deploy są jeszcze przed nami.
+
 ## Decyzje
 
 - 2026-10-18: lokalna poprawka NL po zgloszeniu PZU: kazdy tekst bez `/`

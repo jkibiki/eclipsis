@@ -673,7 +673,10 @@ def _search_instrument(
         "(STOCK or ETF), currency (ISO 4217), and exchange. Do not guess a ticker. If the exact "
         "listing cannot be verified, use confidence 0."
     )
-    raw = search.ask_with_instructions(query, instructions)
+    from services.llm.usage_ledger import search_purpose
+
+    with search_purpose("instrument_lookup"):
+        raw = search.ask_with_instructions(query, instructions)
     if not isinstance(raw, str):
         raise Clarification("Wyszukiwanie zwróciło nieprawidłowy wynik. Nic nie zapisano.")
     metadata = getattr(search, "last_response_metadata", None)
@@ -760,7 +763,9 @@ def _quota_status(reader) -> str:
     try:
         from services.llm.usage_ledger import GeminiUsageLedger
 
-        budget = GeminiUsageLedger.from_env().snapshot()
+        ledger = GeminiUsageLedger.from_env()
+        budget = ledger.snapshot()
+        by_purpose = ledger.usage_by_purpose()
         queries = budget["observed_queries"]
         lines.extend(["", "LOKALNY BUDZET SEARCH (30 DNI)"])
         lines.append(
@@ -773,6 +778,15 @@ def _quota_status(reader) -> str:
             "  Bez narzutu na zapytania; brak metadanych lub niepewny wynik zachowuje rezerwe.\n"
             "  Lokalna ochrona, nie saldo billingu ani darmowy allowance."
         )
+        lines.append("• Wywołania według celu (ledger, rolling 30 dni):")
+        if by_purpose:
+            lines.extend(
+                f"  {row['purpose']}: {row['http_attempts']} HTTP, "
+                f"{row['observed_queries']} Search, {row['estimated_units']} szacowane"
+                for row in by_purpose
+            )
+        else:
+            lines.append("  Brak zarejestrowanych wywołań API.")
     except Exception as exc:
         lines.append(f"Budzet Search: niedostepny ({type(exc).__name__}); Gemini blokuje wysylke.")
 

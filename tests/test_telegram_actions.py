@@ -10,6 +10,7 @@ from main import app
 from prices.service import get_price_provider
 from services.llm.base import ServiceError
 from services.llm.factory import LOCAL_LLM_ENGINES, llm_factory
+from services.llm.usage_ledger import current_search_purpose
 from services.telegram_actions import (
     ActionPlan, Clarification, IntentParser, deterministic_plan, prepare_plan,
 )
@@ -55,6 +56,7 @@ class InstrumentSearch:
 
     def ask_with_instructions(self, question, instructions):
         self.instructions = instructions
+        self.purpose = current_search_purpose()
         return self.ask(question)
 
 
@@ -208,6 +210,7 @@ def test_unknown_portfolio_instrument_uses_grounded_search_and_confirmation(bot,
     send(bot, "dodaj PZU do portfolio 144 akcje po 51.70", web_search=search)
 
     assert len(search.calls) == 1
+    assert search.purpose == "instrument_lookup"
     assert "PZU" in search.calls[0]
     assert "JSON object" in search.instructions
     assert "PZU.WA" in bot[1].messages[-1][1]

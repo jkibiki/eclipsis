@@ -19,7 +19,7 @@ Obsługiwane komendy:
 | `/ask PYTANIE` | Web search → lokalne formatowanie, bez zmian portfela; błędy są natychmiast zgłaszane ([ERROR_HANDLING.md](ERROR_HANDLING.md)) |
 | `/daily [portfolio\|watchlist\|SYMBOL]` | Reczny briefing obu list, wybranej listy lub jednego symbolu z tych list: osobna wiadomosc na instrument, ostrzezenie przy braku Search, na koniec raport `/quota`; bez harmonogramu i automatycznego retry |
 | `/status` | Liczba błędów w ostatniej godzinie, ostatnie błędy i wynik health checku |
-| `/quota` | Lokalny licznik prób, budzet Search rolling 30 dni (4000): oddzielnie zaimportowany billing, zapytania z metadanych API i szacunki/rezerwy po 3; bez narzutu na zapytania. Osobno Cloud Monitoring; wolny allowance Google jawnie UNKNOWN |
+| `/quota` | Wspólny lokalny licznik prób, budzet Search rolling 30 dni (4000): billing, zapytania API i szacunki; dodatkowo eventy wg celu (np. `ask`, `instrument_lookup`, `daily_briefing`). Osobno Cloud Monitoring; wolny allowance Google jawnie UNKNOWN |
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 

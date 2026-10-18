@@ -92,10 +92,18 @@ in prompt templates. Detailed editing instructions:
 `services/llm/usage_ledger.py` writes one `gemini_usage_events` row per
 reserved attempt, regardless of ordinary logging settings. It records UTC
 start/completion, requested model and returned version, correlation ID,
-status, HTTP status, error kind, latency and nullable input/output/thinking/
-total/cached token counts. Fallbacks have separate rows. No question, answer,
-query string or credential is stored in this ledger. Missing counts remain
-NULL, not an invented zero. Usage is retained even if the answer is malformed.
+purpose (`ask`, `instrument_lookup`, `daily_briefing`, or `legacy`), whether an
+HTTP attempt was sent, status, HTTP status, error kind, latency and nullable
+input/output/thinking/total/cached token counts. Fallbacks have separate rows.
+No question, answer, query string or credential is stored in this ledger.
+Missing counts remain NULL, not an invented zero. Usage is retained even if
+the answer is malformed. Existing rows migrate to purpose `legacy`; future
+purpose identifiers are lowercase ASCII labels up to 40 characters.
+
+`/quota` keeps the daily API limit global and additionally reports sent HTTP
+attempts, observed Search queries and estimates grouped by purpose over the
+rolling 30-day ledger. The grouped event data explains usage; it does not split
+or increase the shared daily/rolling limits.
 
 `output_tokens` is the visible `candidatesTokenCount`, separate from
 `thinking_tokens`. The October 16 billing matched visible output plus reported
