@@ -499,12 +499,15 @@ def test_quota_does_not_reconcile_different_remote_and_local_units(monkeypatch):
     )
     text = telegram.messages[0][1]
     assert "Lokalne próby API: 3/100" in text
-    assert "usage [DELTA, 1]=900" in text
-    assert "okno=rolling_30d" in text
-    assert "Pozostały darmowy allowance Google Search: UNKNOWN" in text
+    assert "CLOUD MONITORING" in text
+    assert "OKNA POMIARU (UTC)" in text
+    assert "DARMOWY SEARCH" not in text
+    assert "Pozostały darmowy allowance Google Search" not in text
+    assert "SERIE TELEMETRYCZNE" not in text
+    assert "search/usage" not in text
+    assert "Obserwacja UTC" not in text
+    assert "Pokazano 6 z" not in text
     assert "\n\nKONFIGURACJA\n" in text
-    assert "\n\nSERIE TELEMETRYCZNE\n" in text
-    assert "\n  okno=rolling_30d\n" in text
     assert "generativelanguage.googleapis.com/quota/" not in text
     assert "903" not in text
 

@@ -831,29 +831,6 @@ def _quota_status(reader) -> str:
         + (f"{int(age)} s temu" if age is not None else "brak")
         + f"; status={report.status}."
     )
-    lines.append(
-        "\nDARMOWY SEARCH\n"
-        "Pozostały darmowy allowance Google Search: UNKNOWN\n"
-        "  Metryki quota usage/limit nie dowodzą limitu darmowych\n"
-        "  wyszukiwań ani jego okna."
-    )
-    lines.extend(["", "SERIE TELEMETRYCZNE"])
-    for item in report.observations[:6]:
-        value = "UNKNOWN" if item.value is None else str(item.value)
-        labels = item.dimensions.get("metric_labels") or {}
-        lines.append(
-            f"\n• {item.metric_type.removeprefix('generativelanguage.googleapis.com/quota/')}"
-            f" [{item.metric_kind}, {item.unit or 'unit unspecified'}]={value}\n"
-            f"  okno={item.dimensions.get('window', 'nieokreślone')}\n"
-            f"  Etykiety: {', '.join(f'{key}={val}' for key, val in labels.items() if val) or 'brak'}\n"
-            f"  Obserwacja UTC: {item.observed_at.strftime('%Y-%m-%d %H:%M:%S') if item.observed_at else 'brak'}"
-            + (f"\n  Uwaga: {item.reason}" if item.reason else "")
-        )
-    if len(report.observations) > 6:
-        lines.append(
-            f"\nPokazano 6 z {len(report.observations)} serii/okien telemetrycznych; "
-            "pozostałe pominięto, nie zsumowano."
-        )
     if report.reason:
         lines.append(f"Szczegóły: {report.reason}.")
     return "\n".join(lines)
