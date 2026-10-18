@@ -5,6 +5,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from briefing.manual_run import inspect_targets
 from main import app
 from prices.service import get_price_provider
 from services.llm.base import ServiceError
@@ -19,6 +20,7 @@ from test_telegram_bot import FakeTelegram, callback_for, telegram_message
 CATALOG = [
     {"symbol": "PKO", "name": "PKO BP", "currency": "PLN"},
     {"symbol": "TEST", "name": "Example Company", "currency": "EUR"},
+    {"symbol": "PZU.WA", "name": "PZU", "currency": "PLN"},
 ]
 
 
@@ -128,6 +130,65 @@ def test_polish_purchase_extracts_decimal_and_uses_catalog_currency(bot, client)
     holding = client.get("/portfolio/PKO").json()
     assert holding["avg_purchase_price"] == "51.20"
     assert holding["currency"] == "PLN"
+
+
+@pytest.mark.parametrize("text", [
+    "dodaj PZU do portfolio 144 akcje po 51.70",
+    "dodaj PZU do portfela 144 akcji po 51,70",
+    "dodaj 144 akcje PZU po 51.70 do portfolio",
+])
+def test_portfolio_wording_proposes_then_persists_real_holding(bot, client, session_factory, text):
+    send(bot, text)
+    assert bot[2].pending is not None
+    action = bot[2].pending.plan.actions[0]
+    assert action.symbol == "PZU.WA"
+    assert action.quantity == Decimal("144")
+    assert action.avg_price == Decimal("51.70")
+    assert action.currency == "PLN"
+    assert client.get("/portfolio/PZU.WA").status_code == 404
+    confirm(bot)
+    holding = client.get("/portfolio/PZU.WA").json()
+    assert holding["quantity"] == "144.000000"
+    assert holding["avg_purchase_price"] == "51.70"
+    send(bot, "/portfolio")
+    assert "PZU.WA: 144.000000" in bot[1].messages[-1][1]
+    with session_factory() as session:
+        targets = inspect_targets(session, selection="portfolio")
+    assert [(target["symbol"], target["reasons"]) for target in targets] == [
+        ("PZU.WA", ["portfolio"]),
+    ]
+
+
+def test_portfolio_without_details_requests_missing_values(bot, client):
+    send(bot, "dodaj PZU do portfolio")
+    assert bot[2].pending is None
+    assert "quantity" in bot[1].messages[-1][1]
+    assert "avg_price" in bot[1].messages[-1][1]
+    assert client.get("/portfolio/PZU.WA").status_code == 404
+
+
+@pytest.mark.parametrize("text", ["portfolio", "health", "quota", "dowolne polecenie"])
+def test_every_non_slash_message_reaches_interpreter(bot, text):
+    calls = []
+
+    class Parser:
+        def parse(self, message):
+            calls.append(message)
+            return IntentParser().parse("dodaj PKO do watcha")
+
+    send(bot, text, intent_parser=Parser())
+    assert calls == [text]
+    assert bot[2].pending is not None
+
+
+@pytest.mark.parametrize("quantity", ["144", "0"])
+def test_ask_mutation_is_rejected_without_calling_model_or_writing(bot, client, monkeypatch, quantity):
+    monkeypatch.setattr("telegram_bot._ask_question", lambda *args, **kwargs: pytest.fail("AI called"))
+    send(bot, f"/ask dodaj PZU do portfolio {quantity} akcje po 51.70")
+    assert "Nic nie zapisano" in bot[1].messages[-1][1]
+    assert "bez /ask" in bot[1].messages[-1][1]
+    assert bot[2].pending is None
+    assert client.get("/portfolio/PZU.WA").status_code == 404
 
 
 def test_explicit_currency_is_not_overwritten(bot, client):

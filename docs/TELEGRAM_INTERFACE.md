@@ -92,6 +92,11 @@ synchronicznie; w tym czasie inne komendy czekają.
 Zwykłe wiadomości bez `/` trafiają do ścieżki **intencja → plan → rozpoznanie
 instrumentu → walidacja → potwierdzenie → wykonanie**. Komendy slash zachowują
 dotychczasowe znaczenie; `/portfolio` nadal tylko wyświetla portfel.
+Każda wiadomość bez początkowego `/` trafia do interpretatora, także gdy
+zaczyna się od słowa `portfolio`, `health` lub `quota`. Nierozpoznana intencja
+wymaga doprecyzowania, nie trafia automatycznie do `/ask`.
+`/ask` nie zapisuje zmian. Rozpoznane polecenia zarządzania listami wysłane
+przez `/ask` są odrzucane bez wywołania modelu, z prośbą o wiadomość bez `/ask`.
 
 Przykłady obsługiwane bez modelu:
 
@@ -102,6 +107,8 @@ Przykłady obsługiwane bez modelu:
 - `zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN`
 - `kupiłem 5 akcji pko po 51,20`
 - `dodaj 5 akcji PKO po 51,20 PLN do portfela`
+- `dodaj PZU do portfolio 144 akcje po 51.70` → plan dla jednoznacznego wpisu PZU w katalogu
+- `dodaj PZU do portfolio` → pytanie o ilość i średnią cenę, bez zapisu
 - `usuń PKO z portfela` → propozycja usunięcia **całej pozycji**, nie sprzedaży
 
 Reguły bezpieczeństwa:
@@ -123,6 +130,9 @@ Reguły bezpieczeństwa:
   transakcji. Istniejąca pozycja nie jest nadpisywana/uśredniana. Aktualizacja,
   sprzedaż i składanie zleceń nie są obsługiwane. Backend nadal blokuje
   usunięcie pozycji z historią transakcji.
+  Po zatwierdzeniu i poprawnym zapisie pozycja jest widoczna w `/portfolio`
+  oraz wybierana do `/daily`; sam wpis w katalogu lub tekst odpowiedzi AI
+  nie tworzy pozycji portfela.
 - Każdy gotowy plan wymaga przycisku **Zatwierdź**, również gdy parser uważa
   intencję za pewną. Wykorzystuje ten sam token, właściciela, prywatny czat,
   termin 5 minut i jednorazowe zużycie co `/watch`. Nowa wiadomość naturalnym

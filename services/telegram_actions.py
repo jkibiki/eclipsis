@@ -63,13 +63,15 @@ PROMPT = (
 
 _QUERY = r"(?P<query>[\w .&/-]{1,255}?)"
 _WATCH = r"(?:watcha|watch|watchlisty|watchlistę|watchliste)"
+_PORTFOLIO = r"(?:portfela|portfolio)"
+_SHARES = r"(?:akcji|akcje|akcja|sztuk|sztuki|szt\.)"
 _NUMBER = r"\d+(?:[,.]\d+)?"
 _DETAILS = (
-    rf"(?P<quantity>{_NUMBER}) (?:akcji|sztuk|szt\.) "
+    rf"(?P<quantity>{_NUMBER}) {_SHARES} "
     rf"{_QUERY} po (?P<price>{_NUMBER})(?: (?P<currency>PLN|EUR|USD|GBP|zł))?"
 )
 _TAIL = (
-    rf"(?P<quantity>{_NUMBER}) (?:akcji|sztuk|szt\.) "
+    rf"(?P<quantity>{_NUMBER}) {_SHARES} "
     rf"po (?P<price>{_NUMBER})(?: (?P<currency>PLN|EUR|USD|GBP|zł))?"
 )
 
@@ -100,7 +102,7 @@ def _plan(*actions: Action) -> ActionPlan:
 def deterministic_plan(text: str) -> ActionPlan | None:
     text = " ".join(text.strip().split())
     match = re.fullmatch(
-        rf"(?:zdejmij|usuń|usun) {_QUERY} z {_WATCH} i dodaj do portfela(?: {_TAIL})?",
+        rf"(?:zdejmij|usuń|usun) {_QUERY} z {_WATCH} i dodaj do {_PORTFOLIO}(?: {_TAIL})?",
         text, re.IGNORECASE,
     )
     if match:
@@ -114,20 +116,31 @@ def deterministic_plan(text: str) -> ActionPlan | None:
     )
     if match is None:
         match = re.fullmatch(
-            rf"dodaj (?:mi )?{_DETAILS} do portfela", text, re.IGNORECASE,
+            rf"dodaj (?:mi )?{_DETAILS} do {_PORTFOLIO}", text, re.IGNORECASE,
         )
+    if match:
+        return _plan(_portfolio_action(match))
+    match = re.fullmatch(
+        rf"dodaj (?:mi )?{_QUERY} do {_PORTFOLIO}(?: {_TAIL})?", text, re.IGNORECASE,
+    )
     if match:
         return _plan(_portfolio_action(match))
     for pattern, action_type in (
         (rf"dodaj (?:mi )?{_QUERY} do {_WATCH}", "watchlist_add"),
         (rf"(?:zdejmij|usuń|usun) {_QUERY} z {_WATCH}", "watchlist_remove"),
-        (rf"dodaj (?:mi )?{_QUERY} do portfela", "portfolio_add"),
-        (rf"(?:usuń|usun) {_QUERY} z portfela", "portfolio_remove"),
+        (rf"(?:usuń|usun) {_QUERY} z {_PORTFOLIO}", "portfolio_remove"),
     ):
         match = re.fullmatch(pattern, text, re.IGNORECASE)
         if match:
             return _plan(Action(type=action_type, instrument_query=match["query"]))
     return None
+
+
+def is_action_request(text: str) -> bool:
+    try:
+        return deterministic_plan(text) is not None
+    except ValueError:
+        return True
 
 
 class IntentParser:

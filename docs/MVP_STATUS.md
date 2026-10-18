@@ -7,6 +7,20 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 ## Decyzje
 
+- 2026-10-18: lokalna poprawka NL po zgloszeniu PZU: kazdy tekst bez `/`
+  trafia najpierw do interpretatora; slash pozostaje sciezka komend.
+  Parser obsluguje `do portfolio`/`do portfela`, `akcje`/`akcji` i dane po
+  nazwie, np. `dodaj PZU do portfolio 144 akcje po 51.70`. Brak ilosci/ceny
+  daje doprecyzowanie. Rozpoznana operacja zapisu przez `/ask` jest odrzucana
+  bez modelu, z informacja o braku zapisu i poleceniem wyslania tekstu bez
+  `/ask`. Plan nadal wymaga Zatwierdz; brak zgadywania symbolu/metadanych.
+  Test z izolowanym backendem potwierdza zapis 144/51.70 dopiero po callbacku,
+  widocznosc w `/portfolio` i wybor pozycji przez `inspect_targets` dla daily.
+  Odczyt Pi: brak PZU w katalogu i w portfelu; cytowana odpowiedz `/ask`
+  nie potwierdzala wykonania operacji. Nie dopisywano danych produkcyjnych.
+  Regresja Windows/SQLite: 798 passed (`--ignore=tests/test_database_backup.py`,
+  backup wymaga `fcntl`); sciezka NL/Telegram/manual/contracts: 228 passed.
+  Bez nowych wywolan modeli/Telegrama, bez wdrozenia i commita tej poprawki.
 - 2026-10-18: przygotowano trwale wdrozenie rezerwy 3 przez integracje
   zmian Search z nowszym `main` (`87470bf`). Zachowano rozszerzone `/daily`
   i akcje Telegram. Workflow instaluje teraz takze drop-in Search z repo,

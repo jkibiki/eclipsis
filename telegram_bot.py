@@ -24,7 +24,7 @@ from services.llm.usage_limit import DailyUsageLimiter, LIMIT_TIMEZONE
 from services.logging_config import get_logger, request_id, setup_logging
 from services.telegram_actions import (
     ActionPlan, Clarification, IntentParser, MIN_CONFIDENCE,
-    describe_action, prepare_plan,
+    describe_action, is_action_request, prepare_plan,
 )
 
 load_dotenv()
@@ -440,7 +440,13 @@ def handle_message(
         "action": "command", "context": {"command": command, "update_id": message.get("message_id")},
     })
     try:
-        if command == "/start":
+        if not text.startswith("/"):
+            _propose_natural_action(
+                text, allowed_user_id, chat_id, backend, telegram, confirmations,
+                intent_parser, llm, monitor,
+            )
+            return
+        elif command == "/start":
             answer = (
                 f"Eclipsis jest gotowy. Komendy: {COMMANDS}. "
                 "Możesz też napisać „dodaj PKO do watcha”; zapis wymaga potwierdzenia."
@@ -486,6 +492,11 @@ def handle_message(
             parts = text.split(maxsplit=1)
             if len(parts) != 2 or len(parts[1]) > 4000:
                 answer = "Użycie: /ask PYTANIE (maks. 4000 znaków)."
+            elif is_action_request(parts[1]):
+                answer = (
+                    "/ask służy do pytań i nie zapisuje zmian. Nic nie zapisano. "
+                    "Wyślij polecenie bez /ask; zapis wymaga potwierdzenia przyciskiem Zatwierdź."
+                )
             else:
                 answer = _ask_question(
                     parts[1], web_search, llm,
@@ -523,12 +534,6 @@ def handle_message(
                     ]]},
                 )
                 return
-        elif not text.startswith("/"):
-            _propose_natural_action(
-                text, allowed_user_id, chat_id, backend, telegram, confirmations,
-                intent_parser, llm, monitor,
-            )
-            return
         else:
             answer = f"Nieznana komenda. Dostępne: {COMMANDS}."
     except BackendError as exc:
