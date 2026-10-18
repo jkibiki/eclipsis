@@ -636,11 +636,15 @@ def _propose_natural_action(
             f"- {_clean_text(source['title'], 100)}: {_clean_text(source['uri'], 300)}"
             for source in sources[:2]
         )
+        sources_text = (
+            f"Źródła:\n{source_lines}" if source_lines
+            else "Brak linków z Search; sprawdź ticker przed akceptacją."
+        )
         summary = (
             f"Wyszukiwanie Google znalazło kandydata:\n"
             f"{catalog_instrument.name} ({catalog_instrument.symbol}) — "
             f"{catalog_instrument.exchange}, {catalog_instrument.currency}\n"
-            f"{summary}\nŹródła:\n{source_lines}\n"
+            f"{summary}\n{sources_text}\n"
             "Po akceptacji zarejestruję instrument i dodam pozycję."
         )
     telegram.send_message(
@@ -673,18 +677,7 @@ def _search_instrument(
     if not isinstance(raw, str):
         raise Clarification("Wyszukiwanie zwróciło nieprawidłowy wynik. Nic nie zapisano.")
     metadata = getattr(search, "last_response_metadata", None)
-    grounding = metadata.get("grounding") if isinstance(metadata, dict) else None
     sources = metadata.get("sources") if isinstance(metadata, dict) else None
-    if (
-        not isinstance(grounding, dict)
-        or type(grounding.get("queries")) is not int
-        or grounding["queries"] < 1
-        or type(grounding.get("chunks")) is not int
-        or grounding["chunks"] < 1
-        or not isinstance(sources, list)
-        or not sources
-    ):
-        raise Clarification("Wyszukiwanie nie zwróciło potwierdzonych źródeł. Nic nie zapisano.")
     try:
         answer = raw.strip()
         if answer.startswith("```"):
@@ -702,15 +695,13 @@ def _search_instrument(
         raise Clarification("Ticker nie występuje w odpowiedzi Search. Nic nie zapisano.")
     checked_sources = tuple(
         {"title": item["title"], "uri": item["uri"]}
-        for item in sources
+        for item in (sources if isinstance(sources, list) else [])
         if isinstance(item, dict)
         and isinstance(item.get("title"), str)
         and isinstance(item.get("uri"), str)
         and urlsplit(item["uri"]).scheme in {"https", "http"}
         and urlsplit(item["uri"]).hostname
     )
-    if not checked_sources:
-        raise Clarification("Wyszukiwanie nie zwróciło bezpiecznych linków do źródeł.")
     return suggestion, checked_sources
 
 

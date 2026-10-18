@@ -224,18 +224,22 @@ def test_unknown_portfolio_instrument_uses_grounded_search_and_confirmation(bot,
     assert holding["avg_purchase_price"] == "51.70"
 
 
-def test_unknown_instrument_without_grounded_sources_never_proposes_write(bot, client):
+def test_unknown_instrument_without_grounding_can_be_reviewed_before_write(bot, client):
     search = InstrumentSearch(json.dumps({
-        "confidence": 0.99, "symbol": "PZU.WA", "name": "PZU", "asset_type": "STOCK",
-        "currency": "PLN", "exchange": "GPW",
+        "confidence": 1, "symbol": "PZU", "name": "Powszechny Zakład Ubezpieczeń S.A.",
+        "asset_type": "STOCK", "currency": "PLN", "exchange": "WSE",
     }))
     search.last_response_metadata = {"grounding": {"queries": 0, "chunks": 0}, "sources": []}
     send(bot, "dodaj PZU do portfolio 144 akcje po 51.70", web_search=search)
 
-    assert bot[2].pending is None
-    assert "potwierdzonych źródeł" in bot[1].messages[-1][1]
+    assert bot[2].pending is not None
+    assert bot[2].pending.plan.actions[0].symbol == "PZU"
+    assert "Brak linków z Search" in bot[1].messages[-1][1]
     assert client.get("/instruments/PZU.WA").status_code == 404
     assert client.get("/portfolio/PZU.WA").status_code == 404
+    confirm(bot)
+    assert client.get("/instruments/PZU").json()["currency"] == "PLN"
+    assert client.get("/portfolio/PZU").json()["quantity"] == "144.000000"
 
 
 def test_low_confidence_search_candidate_is_rejected(bot, client):
@@ -420,12 +424,12 @@ def test_partial_or_unknown_name_is_never_guessed(bot, client, query, expected):
     assert client.get("/watchlist").json()["total"] == 0
 
 
-def test_unknown_name_requires_grounded_search_results(bot, client):
+def test_unknown_name_requires_valid_search_candidate(bot, client):
     search = InstrumentSearch("{}")
     search.last_response_metadata = {"grounding": {"queries": 0, "chunks": 0}, "sources": []}
     send(bot, "dodaj bending spoons do watcha", web_search=search)
     assert bot[2].pending is None
-    assert "potwierdzonych źródeł" in bot[1].messages[-1][1]
+    assert "zweryfikować tickera" in bot[1].messages[-1][1]
     assert client.get("/watchlist").json()["total"] == 0
 
 

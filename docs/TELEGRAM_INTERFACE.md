@@ -159,11 +159,12 @@ wyłącznie JSON. Nie otrzymuje narzędzi, klienta backendu ani prawa do zapisu.
 Instrument nadal musi istnieć w katalogu `/instruments`; model nie tworzy ani
 nie zgaduje tickerów. Każdy zapis wymaga potwierdzenia.
 
-Jeśli nazwy nie ma w katalogu, bot uruchamia Gemini Google Search i wymaga
-rzeczywistych metadanych grounding oraz linków do źródeł. Pokazuje znaleziony
-symbol i plan; dopiero przycisk „Zatwierdź” rejestruje instrument przez API,
-a następnie wykonuje dodanie do watchlisty lub portfolio. Bez potwierdzonych
-źródeł nie powstaje propozycja. API nadal weryfikuje symbol u dostawcy cen.
+Jeśli nazwy nie ma w katalogu, bot uruchamia Gemini Google Search i pokazuje
+znaleziony symbol oraz plan. Linki grounding są dołączane, jeśli provider je
+zwróci; ich brak nie blokuje propozycji, ale bot wyświetli ostrzeżenie.
+Dopiero przycisk „Zatwierdź” rejestruje instrument przez API, a następnie
+wykonuje dodanie do watchlisty lub portfolio. API nadal weryfikuje symbol u
+dostawcy cen.
 
 Plan ma `confidence`, `actions[]`, `missing_fields` i obowiązkowe
 `needs_confirmation=true`. Akcja zawiera `type`, `instrument_query`, opcjonalny
