@@ -38,6 +38,43 @@
   Nie dodawaj haseł ani sesji do kodu; nie wyłączaj sandboxa Chromium
   jako domyślnego „rozwiązania”.
 
+## Praca lokalna, Raspberry Pi i synchronizacja
+
+Gdy pracujesz nad repozytorium lokalnie w VS Code, Raspberry Pi jest
+środowiskiem docelowym i źródłem potwierdzenia wdrożenia. Dla każdej zmiany
+runtime wykonuj cały cykl:
+
+1. Przed edycją sprawdź `git status`, lokalny `main` i `origin/main`, a przez
+  SSH odczytaj SHA, status usługi i `deploy.log` na Pi. Zachowaj wszystkie
+  nieznane zmiany, pliki nieśledzone i lokalną konfigurację na Pi; niczego
+  tam nie resetuj ani nie nadpisuj całym checkoutem.
+2. Przygotuj kod i testy w lokalnym workspace. Najpierw uruchom testy
+  dotkniętych modułów oraz odpowiednią pełną regresję lokalną.
+3. Jeśli zmiana wymaga konfiguracji Pi, ustal dokładnie potrzebne klucze
+  i ich źródło. Aktualizuj istniejący prywatny `.env` tylko o wymagane
+  wartości, zachowując resztę pliku i uprawnienia; nigdy nie kopiuj
+  `.env.example` na aktywny `.env`, nie wyświetlaj sekretów i nie commituj
+  `.env`. Dla niepoufnych ustawień zarządzanych przez systemd preferuj
+  repozytoryjny `deploy/*.conf` — workflow instaluje zarządzane drop-iny
+  i może usuwać nieznane wpisy. Jeśli konfiguracja Pi się zmienia, odczytaj
+  po restarcie wyłącznie bezpieczne, niesekretne wartości efektywne.
+4. Przed wdrożeniem przetestuj dokładny diff na Pi przez tymczasowy Git
+  worktree w `/tmp`, oparty na aktualnym produkcyjnym SHA; usuń worktree
+  po teście. Uruchom `.venv/bin/python -m pytest
+  --ignore=tests/test_database_backup.py -q` lub uzgodniony węższy zestaw.
+  Nie podmieniaj aktywnych plików aplikacji ani nie restartuj usługi ręcznie
+  tylko po to, by przetestować niezatwierdzony diff.
+5. Po zielonych testach przejrzyj diff i sekrety, zaktualizuj `MVP_STATUS.md`,
+  utwórz commit i wypchnij `main` do `origin`. Push uruchamia workflow; nie
+  wykonuj równolegle ręcznego `git pull`, checkoutu ani deployu na Pi. Poczekaj na
+  wpis `SUCCESS deployed <SHA>` w `~/eclipsis/deploy.log`, zgodny SHA
+  checkoutu, zdrowe endpointy API oraz `active` dla `eclipsis-telegram`.
+  Dopiero wtedy zapisz synchronizację jako zakończoną.
+
+Jeśli Pi, SSH lub workflow są niedostępne, nie deklaruj synchronizacji ani
+wdrożenia jako zakończonych. Zostaw commit lokalny, opisz dokładny bloker
+i następny krok; nigdy nie omijaj testów przez wdrożenie ręcznego diffu.
+
 ## Waliduj
 
 Z katalogu repozytorium, w istniejącym środowisku z
