@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Barrier
+import json
 
 import httpx
 import pytest
@@ -306,6 +307,8 @@ def test_provider_fallback_cannot_bypass_usage_protection(monkeypatch, kind):
 
 
 def test_configured_search_exposes_google_search_and_grounding_metadata(monkeypatch):
+    calls = []
+
     class GroundedSearch:
         google_search = True
         last_response_metadata = {
@@ -316,14 +319,46 @@ def test_configured_search_exposes_google_search_and_grounding_metadata(monkeypa
         def ask(self, question):
             return '{"symbol":"PZU.WA"}'
 
+        def ask_with_instructions(self, question, instructions):
+            calls.append((question, instructions))
+            return '{"symbol":"PZU.WA"}'
+
     monkeypatch.setenv("GEMINI_API_GOOGLE_SEARCH", "true")
     monkeypatch.setenv("GEMINI_SEARCH_ROUTER_ENABLED", "false")
     monkeypatch.setitem(WEB_SEARCH_ENGINES, "gemini", GroundedSearch)
     search = web_search_factory("gemini")
     assert search.google_search is True
-    assert search.ask("PZU") == '{"symbol":"PZU.WA"}'
+    assert search.ask_with_instructions("PZU", "JSON only") == '{"symbol":"PZU.WA"}'
+    assert calls == [("PZU", "JSON only")]
     assert search.last_response_metadata["grounding"]["queries"] == 1
     assert search.last_response_metadata["sources"][0]["uri"] == "https://example.com/pzu"
+
+
+def test_gemini_search_instructions_bypass_general_prose_prompt(monkeypatch, session_factory):
+    monkeypatch.setenv("GEMINI_API_GOOGLE_SEARCH", "true")
+    requests = []
+    payload = {"candidates": [{"content": {"parts": [{"text": '{"ok":true}'}]},
+                               "groundingMetadata": {
+                                   "webSearchQueries": ["PZU ticker"],
+                                   "groundingChunks": [{"web": {
+                                       "uri": "https://example.com/pzu", "title": "PZU",
+                                   }}],
+                               }}]}
+
+    def respond(request):
+        requests.append(request.read().decode())
+        return httpx.Response(200, json=payload)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        engine = GeminiAPIWebSearchEngine(
+            api_key="fixture", client=client, usage_ledger=ledger(session_factory),
+        )
+        assert engine.ask_with_instructions("PZU", "Return JSON only") == '{"ok":true}'
+    request = json.loads(requests[0])
+    prompt = request["contents"][0]["parts"][0]["text"]
+    assert "Return JSON only" in prompt
+    assert "User-provided instrument name" in prompt
+    assert "czytelnie dla Telegrama" not in prompt
 
 
 def test_quota_shows_local_budget_even_when_monitoring_is_unavailable(session_factory):

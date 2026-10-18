@@ -62,6 +62,7 @@ class ActionPlan(BaseModel):
 class InstrumentSuggestion(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
+    confidence: float = Field(ge=0, le=1, allow_inf_nan=False)
     symbol: str = Field(min_length=1, max_length=20, pattern=SYMBOL_PATTERN)
     name: str = Field(min_length=1, max_length=255)
     asset_type: Literal["STOCK", "ETF"]

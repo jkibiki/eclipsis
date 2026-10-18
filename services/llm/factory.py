@@ -49,11 +49,20 @@ class _ConfiguredSearch(WebSearchEngine):
         )
 
     def ask(self, question: str) -> str:
+        return self._ask(question)
+
+    def ask_with_instructions(self, question: str, instructions: str) -> str:
+        return self._ask(question, instructions)
+
+    def _ask(self, question: str, instructions: str | None = None) -> str:
         self.last_response_metadata = None
 
         def ask_with_metadata(engine_name):
             engine = _create(WEB_SEARCH_ENGINES, engine_name)
-            answer = engine.ask(question)
+            if instructions is None:
+                answer = engine.ask(question)
+            else:
+                answer = engine.ask_with_instructions(question, instructions)
             self.last_response_metadata = getattr(engine, "last_response_metadata", None)
             return answer
 

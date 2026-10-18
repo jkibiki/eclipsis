@@ -53,6 +53,10 @@ class InstrumentSearch:
         self.calls.append(question)
         return self.answer
 
+    def ask_with_instructions(self, question, instructions):
+        self.instructions = instructions
+        return self.ask(question)
+
 
 def model_plan(**overrides):
     return json.dumps({
@@ -198,13 +202,14 @@ def test_portfolio_without_details_requests_missing_values(bot, client):
 
 def test_unknown_portfolio_instrument_uses_grounded_search_and_confirmation(bot, client):
     search = InstrumentSearch(json.dumps({
-        "symbol": "PZU.WA", "name": "Powszechny Zakład Ubezpieczeń SA",
+        "confidence": 0.99, "symbol": "PZU.WA", "name": "Powszechny Zakład Ubezpieczeń SA",
         "asset_type": "STOCK", "currency": "PLN", "exchange": "GPW",
     }))
     send(bot, "dodaj PZU do portfolio 144 akcje po 51.70", web_search=search)
 
     assert len(search.calls) == 1
     assert "PZU" in search.calls[0]
+    assert "JSON object" in search.instructions
     assert "PZU.WA" in bot[1].messages[-1][1]
     assert "https://www.pzu.pl/relacje-inwestorskie" in bot[1].messages[-1][1]
     assert "Po akceptacji zarejestruję instrument" in bot[1].messages[-1][1]
@@ -221,7 +226,7 @@ def test_unknown_portfolio_instrument_uses_grounded_search_and_confirmation(bot,
 
 def test_unknown_instrument_without_grounded_sources_never_proposes_write(bot, client):
     search = InstrumentSearch(json.dumps({
-        "symbol": "PZU.WA", "name": "PZU", "asset_type": "STOCK",
+        "confidence": 0.99, "symbol": "PZU.WA", "name": "PZU", "asset_type": "STOCK",
         "currency": "PLN", "exchange": "GPW",
     }))
     search.last_response_metadata = {"grounding": {"queries": 0, "chunks": 0}, "sources": []}
@@ -233,9 +238,21 @@ def test_unknown_instrument_without_grounded_sources_never_proposes_write(bot, c
     assert client.get("/portfolio/PZU.WA").status_code == 404
 
 
+def test_low_confidence_search_candidate_is_rejected(bot, client):
+    search = InstrumentSearch(json.dumps({
+        "confidence": 0.4, "symbol": "PZU.WA", "name": "PZU", "asset_type": "STOCK",
+        "currency": "PLN", "exchange": "GPW",
+    }))
+    send(bot, "dodaj PZU do portfolio 144 akcje po 51.70", web_search=search)
+    assert bot[2].pending is None
+    assert "nie potwierdziły wystarczająco tickera" in bot[1].messages[-1][1]
+    assert client.get("/instruments/PZU.WA").status_code == 404
+    assert client.get("/portfolio/PZU.WA").status_code == 404
+
+
 def test_cancelled_search_suggestion_does_not_register_instrument(bot, client):
     search = InstrumentSearch(json.dumps({
-        "symbol": "PZU.WA", "name": "Powszechny Zakład Ubezpieczeń SA",
+        "confidence": 0.99, "symbol": "PZU.WA", "name": "Powszechny Zakład Ubezpieczeń SA",
         "asset_type": "STOCK", "currency": "PLN", "exchange": "GPW",
     }))
     send(bot, "dodaj PZU do portfolio 144 akcje po 51.70", web_search=search)

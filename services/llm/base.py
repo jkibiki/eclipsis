@@ -63,6 +63,9 @@ class WebSearchEngine(ABC):
     def ask(self, question: str) -> str:
         """Return a nonempty answer or raise ServiceError; never mutate bot state."""
 
+    def ask_with_instructions(self, question: str, instructions: str) -> str:
+        return self.ask(f"{instructions}\n\n{question}")
+
     def health_check(self) -> dict:
         """Cheap availability probe; never raises."""
         return {"status": "unknown"}
