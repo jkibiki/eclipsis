@@ -782,6 +782,7 @@ def _quota_status(reader) -> str:
         if by_purpose:
             lines.extend(
                 f"  {row['purpose']}: {row['http_attempts']} HTTP, "
+                f"{row['unknown_http_attempts']} historycznych bez statusu HTTP, "
                 f"{row['observed_queries']} Search, {row['estimated_units']} szacowane"
                 for row in by_purpose
             )

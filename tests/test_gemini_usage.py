@@ -96,11 +96,13 @@ def test_existing_usage_rows_migrate_to_legacy_purpose(tmp_path):
         with engine.begin() as connection:
             connection.exec_driver_sql(
                 "CREATE TABLE gemini_usage_events (id VARCHAR(64) PRIMARY KEY, "
-                "started_at DATETIME, search_units INTEGER NOT NULL DEFAULT 0)"
+                "started_at DATETIME, status VARCHAR(20), http_status INTEGER, "
+                "search_units INTEGER NOT NULL DEFAULT 0)"
             )
             connection.exec_driver_sql(
-                "INSERT INTO gemini_usage_events (id, started_at) "
-                "VALUES ('legacy-event', '2026-10-18 00:00:00')"
+                "INSERT INTO gemini_usage_events (id, started_at, status, http_status) "
+                "VALUES ('legacy-event', '2026-10-18 00:00:00', 'error', NULL), "
+                "('legacy-success', '2026-10-18 00:01:00', 'success', 200)"
             )
         upgrade_gemini_usage_events(engine)
         upgrade_gemini_usage_events(engine)
@@ -110,6 +112,9 @@ def test_existing_usage_rows_migrate_to_legacy_purpose(tmp_path):
             assert connection.exec_driver_sql(
                 "SELECT purpose, http_sent FROM gemini_usage_events WHERE id='legacy-event'"
             ).one() == ("legacy", None)
+            assert connection.exec_driver_sql(
+                "SELECT purpose, http_sent FROM gemini_usage_events WHERE id='legacy-success'"
+            ).one() == ("legacy", 1)
     finally:
         engine.dispose()
 
@@ -433,8 +438,9 @@ def test_quota_shows_local_budget_even_when_monitoring_is_unavailable(session_fa
     assert "Szacowane / rezerwy: 3" in text
     assert "Pozostalo: 3945; rezerwacja na probe: 3" in text
     assert "Wywołania według celu (ledger, rolling 30 dni)" in text
-    assert "ask: 0 HTTP, 0 Search, 3 szacowane" in text
-    assert "instrument_lookup: 1 HTTP, 3 Search, 0 szacowane" in text
+    assert "ask: 0 HTTP, 0 historycznych bez statusu HTTP, 0 Search, 3 szacowane" in text
+    assert "instrument_lookup: 1 HTTP, 0 historycznych bez statusu HTTP, " \
+        "3 Search, 0 szacowane" in text
     assert "+ 20%" not in text
     assert "UNKNOWN" in text
 

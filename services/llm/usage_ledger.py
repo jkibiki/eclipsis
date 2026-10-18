@@ -235,12 +235,16 @@ class GeminiUsageLedger:
         http_attempts = func.coalesce(func.sum(case(
             (event.http_sent.is_(True), 1), else_=0,
         )), 0)
+        unknown_http_attempts = func.coalesce(func.sum(case(
+            (event.http_sent.is_(None), 1), else_=0,
+        )), 0)
         try:
             with self._factory()() as session:
                 rows = session.execute(select(
                     event.purpose,
                     func.count().label("events"),
                     http_attempts.label("http_attempts"),
+                    unknown_http_attempts.label("unknown_http_attempts"),
                     func.coalesce(func.sum(observed), 0).label("observed_queries"),
                     func.coalesce(func.sum(estimated), 0).label("estimated_units"),
                 ).where(
@@ -261,6 +265,9 @@ class GeminiUsageLedger:
         columns.append(func.coalesce(func.sum(case(
             (event.http_sent.is_(True), 1), else_=0,
         )), 0).label("http_attempts"))
+        columns.append(func.coalesce(func.sum(case(
+            (event.http_sent.is_(None), 1), else_=0,
+        )), 0).label("unknown_http_attempts"))
         columns.extend(func.sum(getattr(event, field)).label(field) for field in (
             "input_tokens", "output_tokens", "thinking_tokens", "total_tokens",
             "cached_tokens", "search_queries",

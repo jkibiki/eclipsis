@@ -326,6 +326,10 @@ def upgrade_gemini_usage_events(bind):
                 connection.execute(text(
                     f"ALTER TABLE gemini_usage_events ADD COLUMN {name} {definition}"
                 ))
+        connection.execute(text(
+            "UPDATE gemini_usage_events SET http_sent = TRUE "
+            "WHERE http_sent IS NULL AND (status = 'success' OR http_status IS NOT NULL)"
+        ))
 
 
 def get_db():

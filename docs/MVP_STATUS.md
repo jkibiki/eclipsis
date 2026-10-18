@@ -7,16 +7,18 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
 - 2026-10-18: zdarzenia Gemini mają `purpose` i `http_sent`; `ask` jest
   domyślne, a instrument lookup i daily briefing ustawiają własne etykiety.
-  Migracja jest idempotentna; historyczne wiersze otrzymują `legacy`, bez
-  przepisywania metryk. `/quota` dodaje zestawienie HTTP/Search/szacunków wg
-  purpose za rolling 30 dni, a dzienny limit API pozostaje globalny.
-  Walidacja Windows: pełna dostępna suite 842 passed, jeden niezwiązany
-  `OSError` w `tests/test_deploy_workflow.py` (fixture tworzy nazwę pliku z
-  newline, niedozwoloną na Windows). Raspberry Pi / Python 3.13:
-  `pytest --ignore=tests/test_database_backup.py` w tymczasowym worktree
-  `ca742a9` + bieżący diff: 843 passed. Worktree testowy usunięty; aktywna
-  usługa pozostała active, jej `.env` i produkcyjna baza nie były zmieniane.
-  Bez live Gemini/Telegram. Commit/push/deploy są jeszcze przed nami.
+  `/quota` pokazuje próby HTTP, Search i szacunki wg purpose za rolling 30 dni;
+  dzienny limit API pozostaje globalny. Commit `421e4cd` wdrożono na Pi; pełna
+  suite z finalnym diffem na Raspberry/Python 3.13: 843 passed. Odczyt
+  `scripts.llm_usage_report --days 1` zastosował migrację kolumn purpose/http_sent
+  na produkcyjnej bazie; raport przed backfillem: 49 billing + 12 API + 33
+  szacowane = 94/4000. Nie było wywołania Gemini/Telegram ani zmiany `.env`.
+  Follow-up backfilluje wysłanie dla historycznych success/HTTP status, a błędy
+  bez statusu pozostawia jawnie nieznane; pełna suite Pi na diffie follow-up
+  również 843 passed. Worktree testowy usunięty, usługa active.
+  Windows: 842 passed; jeden niezwiązany `OSError` w
+  `tests/test_deploy_workflow.py` (fixture z newline w nazwie pliku).
+  Follow-up backfill jest jeszcze przed commitem/pushem/deployem.
 
 ## Decyzje
 

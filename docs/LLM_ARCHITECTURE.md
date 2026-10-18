@@ -97,8 +97,10 @@ HTTP attempt was sent, status, HTTP status, error kind, latency and nullable
 input/output/thinking/total/cached token counts. Fallbacks have separate rows.
 No question, answer, query string or credential is stored in this ledger.
 Missing counts remain NULL, not an invented zero. Usage is retained even if
-the answer is malformed. Existing rows migrate to purpose `legacy`; future
-purpose identifiers are lowercase ASCII labels up to 40 characters.
+the answer is malformed. Existing rows migrate to purpose `legacy`; successes
+and rows with an HTTP status are backfilled as sent. Older failures without an
+HTTP status remain explicitly unknown. Future purpose identifiers are
+lowercase ASCII labels up to 40 characters.
 
 `/quota` keeps the daily API limit global and additionally reports sent HTTP
 attempts, observed Search queries and estimates grouped by purpose over the
