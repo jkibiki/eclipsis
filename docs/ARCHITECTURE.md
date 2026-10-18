@@ -23,6 +23,30 @@ System ma oddzielać:
 - warstwę raportowania codziennego od zwykłych odpowiedzi dialogowych;
 - pamięć konwersacji krótkoterminową od trwałej pamięci preferencji i tez.
 
+## Telegram: bezpieczne plany akcji (zaimplementowane)
+
+`services/telegram_actions.py` oddziela interpretację od wykonania.
+`IntentParser` stosuje najpierw pełne polskie wzorce; opcjonalny adapter
+`LocalLLMService` jest wyłącznie źródłem niezaufanego JSON-a, nie agentem
+wykonującym narzędzia. Niezmienny schemat Pydantic dopuszcza tylko cztery
+typy działań na watchliście/portfelu, z ograniczeniami liczb i wielkości planu.
+Kod niezależnie sprawdza pewność (minimum 0.85), brakujące pola i lokalne
+referencje instrumentów. Resolver preferuje dokładny symbol, następnie
+dokładną nazwę; nie zamienia niejednoznaczności na zgadywany ticker.
+
+`telegram_bot.py` zachowuje pierwszeństwo komend slash i kontrolę dostępu
+przed interpretacją. Tylko przygotowany plan trafia do istniejącego
+`Confirmations`; callback zużywa token przed HTTP, ponownie waliduje cały
+plan i wykonuje wyłącznie zahardkodowane operacje `BackendClient`.
+LLM nie ma klienta backendu, nie wybiera URL-i i nie tworzy katalogu.
+
+MVP zapisuje nowe pozycje, ale nie uśrednia istniejących i nie składa zleceń.
+Plan wieloetapowy korzysta z obecnych endpointów: dodania przed usunięciami,
+bez automatycznego retry. Nie jest atomowy; awaria ujawnia wykonane kroki
+i zatrzymuje resztę. Braki lub niejednoznaczność przed zatwierdzeniem blokują
+całość. Bez nowych zależności, zmian kontraktów API i migracji bazy.
+Konfiguracja i ograniczenia: [TELEGRAM_INTERFACE.md](TELEGRAM_INTERFACE.md).
+
 ## Eksperyment MVP: Gemini Free + lokalny LLM
 
 **Wybrany kierunek, jeszcze niezaimplementowany:** Gemini Free w przeglądarce,

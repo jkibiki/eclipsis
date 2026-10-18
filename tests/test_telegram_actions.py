@@ -1,0 +1,452 @@
+import json
+from decimal import Decimal
+
+import httpx
+import pytest
+from pydantic import ValidationError
+
+from main import app
+from prices.service import get_price_provider
+from services.llm.base import ServiceError
+from services.llm.factory import LOCAL_LLM_ENGINES, llm_factory
+from services.telegram_actions import (
+    ActionPlan, Clarification, IntentParser, deterministic_plan, prepare_plan,
+)
+from telegram_bot import BackendClient, BackendError, Confirmations, handle_callback, handle_message
+from test_telegram_bot import FakeTelegram, callback_for, telegram_message
+
+
+CATALOG = [
+    {"symbol": "PKO", "name": "PKO BP", "currency": "PLN"},
+    {"symbol": "TEST", "name": "Example Company", "currency": "EUR"},
+]
+
+
+class Model:
+    def __init__(self, answer):
+        self.answer = answer
+        self.calls = []
+
+    def format_response(self, text, prompt):
+        self.calls.append((text, prompt))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+def model_plan(**overrides):
+    return json.dumps({
+        "confidence": 0.99,
+        "actions": [{"type": "watchlist_add", "instrument_query": "PKO"}],
+        "missing_fields": [],
+        "needs_confirmation": True,
+        **overrides,
+    })
+
+
+@pytest.fixture
+def bot(client, monkeypatch):
+    monkeypatch.delenv("TELEGRAM_INTENT_LLM_ENABLED", raising=False)
+    monkeypatch.setitem(app.dependency_overrides, get_price_provider, lambda: None)
+    for instrument in CATALOG:
+        assert client.post("/instruments", json={
+            **instrument, "asset_type": "STOCK",
+        }).status_code == 201
+    return BackendClient("http://backend", client), FakeTelegram(), Confirmations()
+
+
+def send(bot, text, **kwargs):
+    backend, telegram, confirmations = bot
+    handle_message(telegram_message(text), 42, backend, telegram, confirmations, **kwargs)
+
+
+def confirm(bot, decision="confirm"):
+    backend, telegram, confirmations = bot
+    pending = confirmations.pending
+    handle_callback(callback_for(pending, decision), 42, backend, telegram, confirmations)
+    return pending
+
+
+@pytest.mark.parametrize("text,query", [
+    ("dodaj mi bending spoons do watcha", "bending spoons"),
+    ("dodaj pko do watchlisty", "pko"),
+])
+def test_successful_watchlist_parse(text, query):
+    plan = IntentParser().parse(text)
+    assert plan.confidence == 1
+    assert plan.needs_confirmation is True
+    assert plan.actions[0].type == "watchlist_add"
+    assert plan.actions[0].instrument_query == query
+    assert plan.actions[0].symbol is None
+
+
+def test_multi_action_parse_and_missing_fields():
+    plan = IntentParser().parse("zdejmij bending spoons z watch i dodaj do portfela")
+    assert [action.type for action in plan.actions] == ["watchlist_remove", "portfolio_add"]
+    assert plan.actions[1].quantity is None
+    assert "actions[1].quantity" in plan.missing_fields
+    assert all(action.instrument_query == "bending spoons" for action in plan.actions)
+
+
+def test_natural_watchlist_add_requires_confirmation_and_is_single_use(bot, client):
+    send(bot, "dodaj mi PKO BP do watcha")
+    assert client.get("/watchlist").json()["total"] == 0
+    assert "Dodaj do watchlisty: PKO" in bot[1].messages[-1][1]
+    pending = confirm(bot)
+    assert client.get("/watchlist/PKO").status_code == 200
+    handle_callback(callback_for(pending), 42, bot[0], bot[1], bot[2])
+    assert client.get("/watchlist").json()["total"] == 1
+    assert "już obsłużona" in bot[1].callbacks[-1][1]
+
+
+def test_missing_portfolio_fields_asks_followup_without_removing_source(bot, client):
+    client.post("/watchlist", json={"symbol": "PKO"})
+    send(bot, "zdejmij PKO z watch i dodaj do portfela")
+    assert bot[2].pending is None
+    assert "quantity" in bot[1].messages[-1][1]
+    assert "avg_price" in bot[1].messages[-1][1]
+    assert client.get("/watchlist/PKO").status_code == 200
+    assert client.get("/portfolio").json()["total"] == 0
+
+    send(bot, "zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN")
+    assert bot[2].pending is not None
+    assert client.get("/portfolio").json()["total"] == 0
+    assert bot[1].messages[-1][1].index("Dodaj nową") < bot[1].messages[-1][1].index("Usuń")
+    confirm(bot)
+    assert client.get("/watchlist").json()["total"] == 0
+    assert client.get("/portfolio/PKO").json()["quantity"] == "5.000000"
+
+
+def test_polish_purchase_extracts_decimal_and_uses_catalog_currency(bot, client):
+    plan = deterministic_plan("kupiłem 5 akcji pko po 51,20")
+    assert plan.actions[0].quantity == Decimal("5")
+    assert plan.actions[0].avg_price == Decimal("51.20")
+    assert plan.actions[0].currency is None
+    send(bot, "kupiłem 5 akcji pko po 51,20")
+    assert "51.20 PLN" in bot[1].messages[-1][1]
+    confirm(bot)
+    holding = client.get("/portfolio/PKO").json()
+    assert holding["avg_purchase_price"] == "51.20"
+    assert holding["currency"] == "PLN"
+
+
+def test_explicit_currency_is_not_overwritten(bot, client):
+    send(bot, "kupiłem 5 akcji TEST po 51,20 USD")
+    assert bot[2].pending.plan.actions[0].currency == "USD"
+    confirm(bot)
+    assert client.get("/portfolio/TEST").json()["currency"] == "USD"
+
+
+@pytest.mark.parametrize("raw", [
+    "not JSON",
+    "```json\n" + model_plan() + "\n```",
+    model_plan(confidence=0.4),
+    model_plan(confidence=True),
+    model_plan(confidence=1.1),
+    model_plan(confidence=float("nan")),
+    model_plan(actions=[]),
+    model_plan(needs_confirmation=False),
+    model_plan(endpoint="/watchlist"),
+    model_plan(actions=[{"type": "execute_sql", "instrument_query": "PKO"}]),
+    model_plan(actions=[{"type": "portfolio_add", "instrument_query": "PKO",
+                         "quantity": True, "avg_price": "1", "currency": "PLN"}]),
+    model_plan(actions=[{"type": "portfolio_add", "instrument_query": "PKO",
+                         "quantity": "-1", "avg_price": "1"}]),
+    model_plan(actions=[{"type": "portfolio_add", "instrument_query": "PKO",
+                         "quantity": "5", "avg_price": "NaN"}]),
+    model_plan(actions=[{"type": "watchlist_add", "instrument_query": "PKO",
+                         "symbol": "../../portfolio"}]),
+])
+def test_untrusted_model_plans_never_mutate_or_offer_confirmation(bot, client, raw):
+    send(bot, "proszę obserwować ten instrument", intent_parser=IntentParser(Model(raw)))
+    assert bot[2].pending is None
+    assert client.get("/watchlist").json()["total"] == 0
+    assert client.get("/portfolio").json()["total"] == 0
+    assert bot[1].markups[-1] is None
+
+
+def test_low_confidence_does_not_even_read_backend(bot, monkeypatch):
+    monkeypatch.setattr(bot[0], "prepare_action_plan", lambda plan: pytest.fail("Backend called"))
+    send(bot, "proszę obserwować PKO", intent_parser=IntentParser(
+        Model(model_plan(confidence=0.5)),
+    ))
+    assert bot[2].pending is None
+    assert "pewien" in bot[1].messages[-1][1]
+
+
+def test_optional_model_only_proposes_and_deterministic_parser_takes_priority(bot, client, monkeypatch):
+    model = Model(model_plan())
+    monkeypatch.setenv("TELEGRAM_INTENT_LLM_ENABLED", "true")
+    send(bot, "proszę obserwować PKO", llm=model)
+    assert len(model.calls) == 1
+    assert bot[2].pending is not None
+    assert client.get("/watchlist").json()["total"] == 0
+    send(bot, "dodaj PKO do watcha", llm=model)
+    assert len(model.calls) == 1
+    confirm(bot)
+    assert client.get("/watchlist/PKO").status_code == 200
+
+
+def test_model_disabled_by_default_and_failure_fails_closed(bot, client):
+    model = Model(model_plan())
+    send(bot, "proszę obserwować PKO", llm=model)
+    assert model.calls == []
+    assert bot[2].pending is None
+    send(bot, "proszę obserwować PKO", intent_parser=IntentParser(
+        Model(ServiceError("offline", "connection")),
+    ))
+    assert "Nic nie zapisano" in bot[1].messages[-1][1]
+    assert client.get("/watchlist").json()["total"] == 0
+
+
+def test_raw_passthrough_after_model_failure_is_not_accepted(bot):
+    model = Model(model_plan())
+    model.last_error = ServiceError("model failure", "connection")
+    send(bot, "proszę obserwować PKO", intent_parser=IntentParser(model))
+    assert bot[2].pending is None
+
+
+def test_configured_local_fallback_can_supply_a_valid_plan(bot, monkeypatch):
+    primary = Model(ServiceError("offline", "connection"))
+    fallback = Model(model_plan())
+    monkeypatch.setitem(LOCAL_LLM_ENGINES, "primary", lambda: primary)
+    monkeypatch.setitem(LOCAL_LLM_ENGINES, "fallback", lambda: fallback)
+    monkeypatch.setenv("LOCAL_LLM_FALLBACK", "fallback")
+    model = llm_factory("primary")
+    send(bot, "proszę obserwować PKO", intent_parser=IntentParser(model))
+    assert len(primary.calls) == len(fallback.calls) == 1
+    assert bot[2].pending is not None
+    assert model.last_response_from_model is True
+    assert model.last_error is not None  # /ask still reports the primary failure.
+
+
+@pytest.mark.parametrize("engine", ["none", "broken"])
+def test_configured_passthrough_is_not_a_plan_even_if_input_is_json(bot, monkeypatch, engine):
+    monkeypatch.setenv("LOCAL_LLM_FALLBACK", "")
+    monkeypatch.setitem(
+        LOCAL_LLM_ENGINES, "broken",
+        lambda: Model(ServiceError("offline", "connection")),
+    )
+    model = llm_factory(engine)
+    send(bot, model_plan(), intent_parser=IntentParser(model))
+    assert model.last_response_from_model is False
+    assert bot[2].pending is None
+
+
+def test_ambiguous_name_requests_symbol_instead_of_guessing(bot, client):
+    client.post("/instruments", json={
+        "symbol": "OTHER", "name": "Example Company", "asset_type": "STOCK",
+    })
+    send(bot, "dodaj Example Company do watcha")
+    assert bot[2].pending is None
+    assert "OTHER, TEST" in bot[1].messages[-1][1]
+    assert client.get("/watchlist").json()["total"] == 0
+
+
+@pytest.mark.parametrize("query", ["Example", "bending spoons"])
+def test_partial_or_unknown_name_is_never_guessed(bot, client, query):
+    send(bot, f"dodaj {query} do watcha")
+    assert bot[2].pending is None
+    assert "jednoznacznie" in bot[1].messages[-1][1]
+    assert client.get("/watchlist").json()["total"] == 0
+
+
+def test_invented_model_symbol_cannot_override_query(bot):
+    send(bot, "proszę obserwować PKO", intent_parser=IntentParser(Model(model_plan(
+        actions=[{"type": "watchlist_add", "instrument_query": "PKO", "symbol": "TEST"}],
+    ))))
+    assert bot[2].pending is None
+    assert "nie odpowiada" in bot[1].messages[-1][1]
+
+
+def test_local_legacy_item_can_be_removed_but_not_added_without_catalog(bot, client):
+    client.post("/watchlist", json={"symbol": "LEGACY", "name": "Legacy company"})
+    send(bot, "dodaj Legacy company do portfela")
+    assert bot[2].pending is None
+    assert "POST /instruments" in bot[1].messages[-1][1]
+    send(bot, "zdejmij Legacy company z watch")
+    confirm(bot)
+    assert client.get("/watchlist").json()["total"] == 0
+
+
+@pytest.mark.parametrize("decision", ["cancel", "expired", "unauthorized", "group"])
+def test_confirmation_safety(bot, client, monkeypatch, decision):
+    send(bot, "dodaj PKO do watcha")
+    pending = bot[2].pending
+    callback = callback_for(pending, "cancel" if decision == "cancel" else "confirm")
+    if decision == "expired":
+        monkeypatch.setattr("telegram_bot.time.monotonic", lambda: pending.expires_at + 1)
+    elif decision == "unauthorized":
+        callback["from"]["id"] = 7
+    elif decision == "group":
+        callback["message"]["chat"]["type"] = "group"
+    handle_callback(callback, 42, bot[0], bot[1], bot[2])
+    assert client.get("/watchlist").json()["total"] == 0
+
+
+def test_revalidation_stops_entire_plan_if_state_changed(bot, client):
+    client.post("/watchlist", json={"symbol": "PKO"})
+    send(bot, "zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN")
+    client.delete("/watchlist/PKO")
+    confirm(bot)
+    assert client.get("/portfolio").json()["total"] == 0
+    assert "nieaktualny" in bot[1].messages[-1][1]
+
+
+def test_new_unclear_request_invalidates_old_buttons(bot, client):
+    send(bot, "dodaj PKO do watcha")
+    pending = bot[2].pending
+    send(bot, "nie wiem")
+    handle_callback(callback_for(pending), 42, bot[0], bot[1], bot[2])
+    assert client.get("/watchlist").json()["total"] == 0
+
+
+def test_existing_holding_is_not_silently_overwritten_or_averaged(bot, client):
+    send(bot, "kupiłem 5 akcji PKO po 51,20")
+    confirm(bot)
+    send(bot, "kupiłem 10 akcji PKO po 50")
+    assert bot[2].pending is None
+    assert "już istnieje" in bot[1].messages[-1][1]
+    assert client.get("/portfolio/PKO").json()["quantity"] == "5.000000"
+
+
+def test_portfolio_remove_deletes_entire_holding_after_confirmation(bot, client):
+    send(bot, "kupiłem 5 akcji PKO po 51,20")
+    confirm(bot)
+    send(bot, "usuń PKO z portfela")
+    assert "Usuń całą pozycję" in bot[1].messages[-1][1]
+    confirm(bot)
+    assert client.get("/portfolio").json()["total"] == 0
+
+
+def test_portfolio_remove_preserves_backend_transaction_history_guard(bot, client):
+    send(bot, "kupiłem 5 akcji PKO po 51,20")
+    confirm(bot)
+    assert client.post("/transactions", json={
+        "symbol": "PKO", "transaction_type": "BUY", "quantity": "1", "price": "51",
+    }).status_code == 201
+    send(bot, "usuń PKO z portfela")
+    confirm(bot)
+    assert client.get("/portfolio/PKO").json()["quantity"] == "6.000000"
+    assert client.get("/transactions").json()["total"] == 1
+    assert "Błąd backendu" in bot[1].messages[-1][1]
+    assert bot[2].pending is None
+
+
+def test_failed_destination_never_removes_source_or_retries(bot, client, monkeypatch):
+    client.post("/watchlist", json={"symbol": "PKO"})
+    send(bot, "zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN")
+    original = bot[0]._request
+    mutations = []
+
+    def fail(method, path, **kwargs):
+        if method != "GET":
+            mutations.append((method, path))
+            raise BackendError("timeout")
+        return original(method, path, **kwargs)
+
+    monkeypatch.setattr(bot[0], "_request", fail)
+    pending = confirm(bot)
+    handle_callback(callback_for(pending), 42, bot[0], bot[1], bot[2])
+    assert mutations == [("POST", "/portfolio")]
+    assert client.get("/watchlist/PKO").status_code == 200
+    assert client.get("/portfolio").json()["total"] == 0
+    assert "Plan zatrzymano" in bot[1].messages[-1][1]
+
+
+def test_model_cannot_hide_missing_financial_fields(bot):
+    send(bot, "proszę dodaj PKO do portfela", intent_parser=IntentParser(Model(model_plan(
+        actions=[{"type": "portfolio_add", "instrument_query": "PKO"}],
+    ))))
+    assert bot[2].pending is None
+    assert "quantity" in bot[1].messages[-1][1]
+    assert "avg_price" in bot[1].messages[-1][1]
+
+
+def test_missing_catalog_currency_must_be_provided():
+    with pytest.raises(Clarification, match="currency"):
+        prepare_plan(
+            IntentParser().parse("kupiłem 5 akcji PKO po 51,20"),
+            [{"symbol": "PKO", "name": "PKO BP", "currency": None}], [], [],
+        )
+
+
+def test_exact_symbol_takes_priority_over_company_name():
+    plan = prepare_plan(
+        IntentParser().parse("dodaj PKO do watcha"),
+        CATALOG + [{"symbol": "OTHER", "name": "PKO", "currency": "EUR"}], [], [],
+    )
+    assert plan.actions[0].symbol == "PKO"
+
+
+def test_confirmation_unavailable_never_invokes_parser(bot, client):
+    model = Model(model_plan())
+    handle_message(
+        telegram_message("proszę obserwować PKO"), 42, bot[0], bot[1],
+        intent_parser=IntentParser(model),
+    )
+    assert model.calls == []
+    assert client.get("/watchlist").json()["total"] == 0
+
+
+@pytest.mark.parametrize("text", ["nie dodawaj PKO do watcha", "kup 5 akcji PKO po 51",
+                                 "dodaj PKO do watcha i usuń TEST z portfela", "x" * 1001])
+def test_unsupported_or_negated_text_fails_closed(bot, text):
+    send(bot, text)
+    assert bot[2].pending is None
+
+
+@pytest.mark.parametrize("user_id,chat_type", [(7, "private"), (42, "group")])
+def test_auth_checked_before_intent_parser(bot, user_id, chat_type):
+    model = Model(model_plan())
+    handle_message(
+        telegram_message("proszę obserwować PKO", user_id=user_id, chat_type=chat_type),
+        42, *bot, intent_parser=IntentParser(model),
+    )
+    assert model.calls == []
+    assert bot[2].pending is None
+
+
+def test_unknown_slash_command_never_uses_model(bot):
+    model = Model(model_plan())
+    send(bot, "/unknown dodaj PKO do watcha", intent_parser=IntentParser(model))
+    assert model.calls == []
+    assert "Nieznana komenda" in bot[1].messages[-1][1]
+
+
+def test_conflicting_actions_are_rejected():
+    plan = ActionPlan.model_validate_json(model_plan(actions=[
+        {"type": "watchlist_add", "instrument_query": "PKO"},
+        {"type": "watchlist_remove", "instrument_query": "PKO"},
+    ]))
+    with pytest.raises(Clarification, match="Sprzeczne"):
+        prepare_plan(plan, CATALOG, [], [])
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_multi_action_failure_reports_completed_steps_and_never_retries(timeout):
+    calls = []
+    plan = prepare_plan(IntentParser().parse(
+        "zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN",
+    ), CATALOG, [{"symbol": "PKO"}], [])
+
+    def respond(request):
+        calls.append((request.method, request.url.path))
+        if request.method == "POST":
+            return httpx.Response(201)
+        if timeout:
+            raise httpx.ReadTimeout("timeout", request=request)
+        return httpx.Response(503)
+
+    with httpx.Client(base_url="http://backend", transport=httpx.MockTransport(respond)) as client:
+        backend = BackendClient("http://backend", client)
+        with pytest.raises(BackendError, match="Zakończone kroki: Dodaj nową pozycję"):
+            backend.execute_action_plan(plan)
+    assert calls == [("POST", "/portfolio"), ("DELETE", "/watchlist/PKO")]
+
+
+def test_schema_rejects_additional_fields():
+    with pytest.raises(ValidationError):
+        ActionPlan.model_validate_json(model_plan(actions=[
+            {"type": "watchlist_add", "instrument_query": "PKO", "url": "http://example.com"},
+        ]))
