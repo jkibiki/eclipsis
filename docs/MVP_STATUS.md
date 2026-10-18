@@ -8,17 +8,21 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 - 2026-10-18: zdarzenia Gemini mają `purpose` i `http_sent`; `ask` jest
   domyślne, a instrument lookup i daily briefing ustawiają własne etykiety.
   `/quota` pokazuje próby HTTP, Search i szacunki wg purpose za rolling 30 dni;
-  dzienny limit API pozostaje globalny. Commit `421e4cd` wdrożono na Pi; pełna
-  suite z finalnym diffem na Raspberry/Python 3.13: 843 passed. Odczyt
+  dzienny limit API pozostaje globalny. Commit `421e4cd` wdrożono o 19:21:46Z,
+  a follow-up `10e3423` o 19:32:39Z; oba workflow zakończyły się SUCCESS.
+  Pełna suite z finalnym diffem na Raspberry/Python 3.13: 843 passed. Odczyt
   `scripts.llm_usage_report --days 1` zastosował migrację kolumn purpose/http_sent
   na produkcyjnej bazie; raport przed backfillem: 49 billing + 12 API + 33
   szacowane = 94/4000. Nie było wywołania Gemini/Telegram ani zmiany `.env`.
-  Follow-up backfilluje wysłanie dla historycznych success/HTTP status, a błędy
-  bez statusu pozostawia jawnie nieznane; pełna suite Pi na diffie follow-up
-  również 843 passed. Worktree testowy usunięty, usługa active.
+  Backfill oznaczył historyczne success/HTTP status jako wysłane, a błędy bez
+  statusu pozostają jawnie nieznane; pełna suite Pi na diffie follow-up również
+  843 passed. Raport po backfillu: `legacy` 17 eventów/17 HTTP/0 unknown,
+  12 Search, 33 szacowane; rolling budget nadal 94/4000, units bez zmian.
+  Worktree testowy usunięty, usługa active, API/DB healthy; `.env` bez zmian.
   Windows: 842 passed; jeden niezwiązany `OSError` w
   `tests/test_deploy_workflow.py` (fixture z newline w nazwie pliku).
-  Follow-up backfill jest jeszcze przed commitem/pushem/deployem.
+  Bez live Gemini/Telegram; raport i agregat były read-only poza idempotentną
+  migracją/backfillem metadanych.
 
 ## Decyzje
 
