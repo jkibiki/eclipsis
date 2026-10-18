@@ -22,6 +22,10 @@ from services.llm.base import ServiceError
 from services.llm.cloud_monitoring import default_monitoring_reader
 from services.llm.usage_limit import DailyUsageLimiter, LIMIT_TIMEZONE
 from services.logging_config import get_logger, request_id, setup_logging
+from services.telegram_actions import (
+    ActionPlan, Clarification, IntentParser, MIN_CONFIDENCE,
+    describe_action, prepare_plan,
+)
 
 load_dotenv()
 
@@ -124,6 +128,49 @@ class BackendClient:
 
     def watchlist(self) -> dict[str, Any]:
         return self._get_list("/watchlist", "watchlisty")
+
+    def instruments(self) -> dict[str, Any]:
+        return self._get_list("/instruments", "katalogu instrumentów")
+
+    def prepare_action_plan(self, plan: ActionPlan) -> ActionPlan:
+        return prepare_plan(
+            plan, self.instruments()["items"],
+            self.watchlist()["items"], self.portfolio()["items"],
+        )
+
+    def execute_action_plan(self, plan: ActionPlan) -> None:
+        completed = []
+        # Add the destination before removing the source of a move.
+        actions = sorted(plan.actions, key=lambda action: action.type.endswith("_remove"))
+        for action in actions:
+            try:
+                if action.type.startswith("watchlist_"):
+                    self.mutate_watchlist(
+                        "watch" if action.type == "watchlist_add" else "unwatch",
+                        action.symbol,
+                    )
+                elif action.type == "portfolio_add":
+                    response = self._request("POST", "/portfolio", json={
+                        "symbol": action.symbol, "quantity": str(action.quantity),
+                        "avg_purchase_price": str(action.avg_price),
+                        "currency": action.currency,
+                    })
+                    if response.status_code != 201:
+                        raise BackendError("Nieoczekiwana odpowiedź backendu.")
+                elif action.type == "portfolio_remove":
+                    response = self._request(
+                        "DELETE", f"/portfolio/{quote(action.symbol, safe='')}",
+                    )
+                    if response.status_code != 204:
+                        raise BackendError("Nieoczekiwana odpowiedź backendu.")
+                completed.append(describe_action(action))
+            except BackendError as exc:
+                done = "; ".join(completed) or "brak potwierdzonych zapisów"
+                raise BackendError(
+                    f"{exc} Zakończone kroki: {done}. "
+                    "Plan zatrzymano; wynik ostatniego kroku może być nieznany. "
+                    "Sprawdź /portfolio i /watchlist przed ponowną próbą."
+                ) from None
 
     def prices(self, symbol: str) -> dict[str, Any]:
         return self._get_json(f"/instruments/{quote(symbol, safe='')}/prices?limit=1")
@@ -229,16 +276,21 @@ class PendingAction:
     user_id: int
     chat_id: int
     expires_at: float
+    plan: ActionPlan | None = None
 
 
 class Confirmations:
     def __init__(self) -> None:
         self.pending: PendingAction | None = None
 
-    def propose(self, action: str, symbol: str, user_id: int, chat_id: int) -> PendingAction:
+    def propose(
+        self, action: str, symbol: str, user_id: int, chat_id: int,
+        plan: ActionPlan | None = None,
+    ) -> PendingAction:
         self.pending = PendingAction(
             secrets.token_hex(16), action, symbol, user_id, chat_id,
             time.monotonic() + CONFIRMATION_TTL,
+            plan,
         )
         return self.pending
 
@@ -356,6 +408,7 @@ def handle_message(
     monitor: ErrorRateMonitor | None = None,
     retry: RetryPolicy | None = None,
     quota_reader=None,
+    intent_parser: IntentParser | None = None,
 ) -> None:
     user = message.get("from")
     chat = message.get("chat")
@@ -389,7 +442,8 @@ def handle_message(
     try:
         if command == "/start":
             answer = (
-                f"Eclipsis jest gotowy. Komendy: {COMMANDS}."
+                f"Eclipsis jest gotowy. Komendy: {COMMANDS}. "
+                "Możesz też napisać „dodaj PKO do watcha”; zapis wymaga potwierdzenia."
             )
         elif command == "/health":
             answer = backend.health()
@@ -469,6 +523,12 @@ def handle_message(
                     ]]},
                 )
                 return
+        elif not text.startswith("/"):
+            _propose_natural_action(
+                text, allowed_user_id, chat_id, backend, telegram, confirmations,
+                intent_parser, llm, monitor,
+            )
+            return
         else:
             answer = f"Nieznana komenda. Dostępne: {COMMANDS}."
     except BackendError as exc:
@@ -478,6 +538,51 @@ def handle_message(
         answer = f"Błąd backendu: {exc}"
     telegram.send_message(chat_id, answer[:MAX_MESSAGE_LENGTH])
     logger.info("Telegram response sent", extra={"action": "response", "context": {"command": command}})
+
+
+def _propose_natural_action(
+    text, user_id, chat_id, backend, telegram, confirmations, parser, llm, monitor,
+):
+    # A fresh NL request invalidates old buttons, including after clarification.
+    if confirmations is None:
+        telegram.send_message(chat_id, "Potwierdzenia niedostępne; nic nie zapisano.")
+        return
+    confirmations.pending = None
+    try:
+        if parser is None:
+            use_llm = os.getenv("TELEGRAM_INTENT_LLM_ENABLED", "false").lower() == "true"
+            parser = IntentParser((llm or llm_factory()) if use_llm else None)
+        plan = parser.parse(text)
+        plan = ActionPlan.model_validate_json(plan.model_dump_json())
+        if plan.confidence < MIN_CONFIDENCE:
+            raise Clarification("Nie jestem pewien intencji. Podaj działanie i dokładny symbol.")
+        plan = backend.prepare_action_plan(plan)
+    except (ValueError, TypeError, AttributeError) as exc:
+        answer = str(exc) if isinstance(exc, Clarification) else (
+            "Nie udało się bezpiecznie odczytać planu. Podaj działanie, symbol i dane ponownie."
+        )
+        telegram.send_message(chat_id, answer[:MAX_MESSAGE_LENGTH])
+        return
+    except ServiceError as exc:
+        _report_error(
+            exc, "IntentParser", text, user_id,
+            lambda reply: telegram.send_message(chat_id, reply[:MAX_MESSAGE_LENGTH]),
+            None, monitor, "intent_parse",
+        )
+        telegram.send_message(chat_id, "Nic nie zapisano. Doprecyzuj polecenie lub użyj /watch SYMBOL.")
+        return
+    pending = confirmations.propose("plan", "plan", user_id, chat_id, plan)
+    actions = sorted(plan.actions, key=lambda action: action.type.endswith("_remove"))
+    summary = "\n".join(f"{i}. {describe_action(action)}" for i, action in enumerate(actions, 1))
+    telegram.send_message(
+        chat_id, f"Proponowany plan:\n{summary}\n"
+        "To zapis ewidencji, nie zlecenie giełdowe. Potwierdź w ciągu 5 minut."
+        + ("\nKroki nie są atomowe; błąd zatrzymuje dalsze działania." if len(actions) > 1 else ""),
+        {"inline_keyboard": [[
+            {"text": "Zatwierdź", "callback_data": f"confirm:{pending.token}"},
+            {"text": "Anuluj", "callback_data": f"cancel:{pending.token}"},
+        ]]},
+    )
 
 
 def _run_daily_briefing(send_message, *, selection=None):
@@ -774,12 +879,21 @@ def handle_callback(
         answer = f"Anulowano zmianę dla {pending.symbol}; nic nie zapisano."
     else:
         try:
-            _check_watchlist(backend, pending.action, pending.symbol)
-            backend.mutate_watchlist(pending.action, pending.symbol)
-            verb = "Dodano" if pending.action == "watch" else "Usunięto"
-            answer = f"{verb} {pending.symbol} {'do' if pending.action == 'watch' else 'z'} watchlisty."
+            if pending.plan is not None:
+                checked = backend.prepare_action_plan(pending.plan)
+                if checked != pending.plan:
+                    raise Clarification("Dane planu zmieniły się. Powtórz polecenie.")
+                backend.execute_action_plan(checked)
+                answer = "Wykonano potwierdzony plan. Sprawdź /portfolio i /watchlist."
+            else:
+                _check_watchlist(backend, pending.action, pending.symbol)
+                backend.mutate_watchlist(pending.action, pending.symbol)
+                verb = "Dodano" if pending.action == "watch" else "Usunięto"
+                answer = f"{verb} {pending.symbol} {'do' if pending.action == 'watch' else 'z'} watchlisty."
         except BackendError as exc:
             answer = f"Błąd backendu: {exc}"
+        except ValueError as exc:
+            answer = f"Plan nieaktualny; nic nie zapisano. {exc}"
     telegram.send_message(chat_id, answer)
 
 
