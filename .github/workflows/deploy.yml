@@ -176,24 +176,30 @@ jobs:
           install -D -m 0644 deploy/eclipsis-telegram.service \
             "$HOME/.config/systemd/user/eclipsis-telegram.service"
           dropin_dir="$HOME/.config/systemd/user/eclipsis-telegram.service.d"
-          marker="$(git rev-parse --git-path eclipsis-deployed-sha)"
-          if [ -f "$marker" ]; then
-            base="$(cat "$marker")"
-            if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$base^{commit}"; then
-              removed="$(mktemp)"
-              trap 'rm -f "$removed"' EXIT
-              git diff --name-only --no-renames --diff-filter=D -z "$base" "$DEPLOY_SHA" -- deploy/ > "$removed"
-              while IFS= read -r -d '' file; do
-                case "$file" in
-                  deploy/*.conf) rm -f "$dropin_dir/${file##*/}" ;;
-                esac
-              done < "$removed"
-            fi
+          manifest="$(git rev-parse --git-path eclipsis-telegram-dropins)"
+          if [ ! -f "$manifest" ]; then
+            # Adopt the drop-in installed by the original deployment workflow.
+            printf '%s\0' '92-gemini-usage.conf' > "$manifest"
           fi
+          while IFS= read -r -d '' name; do
+            if [[ "$name" == */* || "$name" != *.conf ]]; then
+              echo "Invalid managed drop-in name" >&2
+              exit 1
+            fi
+            if [ ! -f "deploy/$name" ] && [ ! -f "deploy/eclipsis-telegram.service.d/$name" ]; then
+              rm -f "$dropin_dir/$name"
+            fi
+          done < "$manifest"
+          : > "$manifest.tmp"
+          trap 'rm -f "$manifest.tmp"' EXIT
           for dropin in deploy/*.conf deploy/eclipsis-telegram.service.d/*.conf; do
             [ -f "$dropin" ] || continue
+            # Record ownership before installation so interrupted runs can be reconciled.
+            printf '%s\0' "${dropin##*/}" >> "$manifest"
             install -D -m 0600 "$dropin" "$dropin_dir/${dropin##*/}"
+            printf '%s\0' "${dropin##*/}" >> "$manifest.tmp"
           done
+          mv "$manifest.tmp" "$manifest"
           systemctl --user daemon-reload
 
       - name: Start host Telegram service

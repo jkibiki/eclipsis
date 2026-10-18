@@ -355,16 +355,21 @@ def test_host_runtime_stops_before_checkout_and_refreshes_dependencies_selective
 
 
 def test_install_host_telegram_service_copies_unit_to_user_config(tmp_path):
+    source = Path(__file__).resolve().parents[1] / "deploy/eclipsis-telegram.service"
+    deployment = tmp_path / "eclipsis"
+    (deployment / "deploy").mkdir(parents=True)
+    git(deployment, "init", "-q")
+    dropin_source = source.parent / "92-gemini-usage.conf"
+    for path in [source, dropin_source]:
+        (deployment / "deploy" / path.name).write_text(path.read_text())
     result = run_step(
         "Install host Telegram service",
         tmp_path,
-        'cd() { :; }; systemctl() { printf "systemctl %s\\n" "$*"; }',
+        'systemctl() { printf "systemctl %s\\n" "$*"; }',
     )
-    source = Path(__file__).resolve().parents[1] / "deploy/eclipsis-telegram.service"
     installed = tmp_path / ".config" / "systemd" / "user" / source.name
     assert result.returncode == 0, result.stderr
     assert installed.read_text() == source.read_text()
-    dropin_source = source.parent / "92-gemini-usage.conf"
     dropin_installed = installed.parent / "eclipsis-telegram.service.d" / dropin_source.name
     assert dropin_installed.read_text() == dropin_source.read_text()
     assert "GEMINI_SEARCH_RESERVATION=3" in dropin_installed.read_text()
@@ -398,6 +403,35 @@ def test_systemd_update_removes_deleted_dropins_and_installs_new_ones(deployment
     assert not (dropins / "92-gemini-usage.conf").exists()
     assert (dropins / "93-new.conf").read_text() == "[Service]\nEnvironment=NEW=true\n"
     assert (dropins / "local.conf").read_text() == "Keep local configuration"
+
+
+def test_systemd_retry_removes_dropin_from_failed_deployment(deployment_repo):
+    base = (deployment_repo / ".git/eclipsis-deployed-sha").read_text()
+    sha = commit_files(deployment_repo, {
+        "deploy/eclipsis-telegram.service": "[Service]\n",
+        "deploy/93-failed.conf": "[Service]\nEnvironment=STALE=true\n",
+    })
+    detect_changes(deployment_repo, sha)
+    # Fail after installation, before the deployment can record success.
+    result = run_step(
+        "Install host Telegram service", deployment_repo.parent,
+        'systemctl() { return 1; }', DEPLOY_SHA=sha,
+    )
+    assert result.returncode != 0
+    assert (deployment_repo / ".git/eclipsis-deployed-sha").read_text() == base
+    dropins = deployment_repo.parent / ".config/systemd/user/eclipsis-telegram.service.d"
+    assert (dropins / "93-failed.conf").exists()
+    (dropins / "local.conf").write_text("Local configuration")
+    sha = commit_files(deployment_repo, {"deploy/93-failed.conf": None})
+    assert detect_changes(deployment_repo, sha)["systemd_changed"] == "true"
+    result = run_step(
+        "Install host Telegram service", deployment_repo.parent,
+        'systemctl() { :; }', DEPLOY_SHA=sha,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not (dropins / "93-failed.conf").exists()
+    assert (dropins / "local.conf").read_text() == "Local configuration"
+    assert (deployment_repo / ".git/eclipsis-telegram-dropins").read_bytes() == b""
 
 
 @pytest.mark.parametrize(
