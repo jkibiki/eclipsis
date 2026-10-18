@@ -20,6 +20,7 @@ jobs:
         shell: bash
     env:
       GIT_TERMINAL_PROMPT: "0"
+      DEPLOY_SHA: ${{ github.sha }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Checkout code
@@ -27,18 +28,90 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Pull latest main
+      - name: Detect deployment changes
+        id: changes
         run: |
           cd "$HOME/eclipsis" || exit 1
-          git switch main
-          git pull --ff-only origin main
+          git diff --exit-code HEAD --
+          git fetch --no-tags origin "$DEPLOY_SHA"
+          marker="$(git rev-parse --git-path eclipsis-deployed-sha)"
+          pending="$(git rev-parse --git-path eclipsis-deployment-pending)"
+          base=""
+          if [ -f "$marker" ]; then
+            base="$(cat "$marker")"
+          fi
+          api_changed=false
+          telegram_changed=false
+          requirements_changed=false
+          systemd_changed=false
+          shared_changed=false
+          if [ ! -f "$pending" ] && [[ "$base" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$base^{commit}"; then
+            changes="$(mktemp)"
+            trap 'rm -f "$changes"' EXIT
+            git diff --name-only --no-renames -z "$base" "$DEPLOY_SHA" -- > "$changes"
+            while IFS= read -r -d '' file; do
+              case "$file" in
+                .github/workflows/deploy.yml)
+                  shared_changed=true
+                  requirements_changed=true
+                  systemd_changed=true
+                  ;;
+                docs/*|tests/*|README.md|QUICK_START.md|SETUP_RASPBERRY_PI.md|requirements-dev.txt|pytest.ini|.gitignore|.github/*)
+                  ;;
+                requirements.txt)
+                  requirements_changed=true
+                  shared_changed=true
+                  ;;
+                main.py|routes/*|prices/*|Dockerfile|.dockerignore)
+                  api_changed=true
+                  ;;
+                telegram_bot.py|services/telegram_*)
+                  # These files are copied into the image but are only used by the host bot.
+                  telegram_changed=true
+                  ;;
+                deploy/eclipsis-telegram.service|deploy/*.conf)
+                  telegram_changed=true
+                  systemd_changed=true
+                  ;;
+                *)
+                  # Unknown image content, config, and core modules may affect both runtimes.
+                  shared_changed=true
+                  ;;
+              esac
+            done < "$changes"
+          else
+            echo "No reliable deployed baseline or an incomplete deployment; performing a full deployment."
+            shared_changed=true
+            requirements_changed=true
+            systemd_changed=true
+          fi
+          if [ "$shared_changed" = true ]; then
+            api_changed=true
+            telegram_changed=true
+          fi
+          skip_deploy=false
+          if [ "$api_changed" = false ] && [ "$telegram_changed" = false ]; then
+            skip_deploy=true
+          fi
+          for flag in api_changed telegram_changed requirements_changed systemd_changed shared_changed skip_deploy; do
+            printf '%s=%s\n' "$flag" "${!flag}" >> "$GITHUB_OUTPUT"
+          done
+          if [ "$skip_deploy" = false ]; then
+            printf '%s\n' "$DEPLOY_SHA" > "$pending"
+          fi
+
+      - name: Skip non-runtime deployment
+        if: steps.changes.outputs.skip_deploy == 'true'
+        run: echo "Only documentation/non-runtime files changed; skipping deployment."
 
       - name: Stop legacy Telegram container
+        if: steps.changes.outputs.telegram_changed == 'true'
         run: |
           cd "$HOME/eclipsis" || exit 1
           docker compose --profile telegram stop telegram
 
-      - name: Prepare host Telegram runtime
+      - name: Stop host Telegram service
+        if: steps.changes.outputs.telegram_changed == 'true'
         run: |
           cd "$HOME/eclipsis" || exit 1
           uid="$(id -u)"
@@ -47,20 +120,35 @@ jobs:
           if systemctl --user is-active --quiet eclipsis-telegram.service; then
             systemctl --user stop eclipsis-telegram.service
           fi
+
+      - name: Checkout deployment SHA
+        if: steps.changes.outputs.skip_deploy != 'true'
+        run: |
+          cd "$HOME/eclipsis" || exit 1
+          git checkout --detach "$DEPLOY_SHA"
+          test "$(git rev-parse HEAD)" = "$DEPLOY_SHA"
+
+      - name: Refresh host dependencies
+        if: steps.changes.outputs.requirements_changed == 'true'
+        run: |
+          cd "$HOME/eclipsis" || exit 1
           test -x .venv/bin/python
           .venv/bin/python -m pip install -r requirements.txt
 
       - name: Build Docker image
+        if: steps.changes.outputs.api_changed == 'true'
         run: |
           cd "$HOME/eclipsis" || exit 1
-          docker compose build --no-cache
+          docker compose build api
 
       - name: Deploy application
+        if: steps.changes.outputs.api_changed == 'true'
         run: |
           cd "$HOME/eclipsis" || exit 1
-          docker compose up -d --wait --wait-timeout 180
+          docker compose up -d --no-build --wait --wait-timeout 180 api db
 
       - name: Check health endpoints
+        if: steps.changes.outputs.skip_deploy != 'true'
         run: |
           cd "$HOME/eclipsis" || exit 1
           binding="$(docker compose port api 8000 | awk 'NR == 1 {print}')"
@@ -79,6 +167,7 @@ jobs:
           done
 
       - name: Install host Telegram service
+        if: steps.changes.outputs.systemd_changed == 'true'
         run: |
           cd "$HOME/eclipsis" || exit 1
           uid="$(id -u)"
@@ -86,11 +175,35 @@ jobs:
           export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
           install -D -m 0644 deploy/eclipsis-telegram.service \
             "$HOME/.config/systemd/user/eclipsis-telegram.service"
-          install -D -m 0600 deploy/92-gemini-usage.conf \
-            "$HOME/.config/systemd/user/eclipsis-telegram.service.d/92-gemini-usage.conf"
+          dropin_dir="$HOME/.config/systemd/user/eclipsis-telegram.service.d"
+          manifest="$(git rev-parse --git-path eclipsis-telegram-dropins)"
+          if [ ! -f "$manifest" ]; then
+            # Adopt the drop-in installed by the original deployment workflow.
+            printf '%s\0' '92-gemini-usage.conf' > "$manifest"
+          fi
+          while IFS= read -r -d '' name; do
+            if [[ "$name" == */* || "$name" != *.conf ]]; then
+              echo "Invalid managed drop-in name" >&2
+              exit 1
+            fi
+            if [ ! -f "deploy/$name" ] && [ ! -f "deploy/eclipsis-telegram.service.d/$name" ]; then
+              rm -f "$dropin_dir/$name"
+            fi
+          done < "$manifest"
+          : > "$manifest.tmp"
+          trap 'rm -f "$manifest.tmp"' EXIT
+          for dropin in deploy/*.conf deploy/eclipsis-telegram.service.d/*.conf; do
+            [ -f "$dropin" ] || continue
+            # Record ownership before installation so interrupted runs can be reconciled.
+            printf '%s\0' "${dropin##*/}" >> "$manifest"
+            install -D -m 0600 "$dropin" "$dropin_dir/${dropin##*/}"
+            printf '%s\0' "${dropin##*/}" >> "$manifest.tmp"
+          done
+          mv "$manifest.tmp" "$manifest"
           systemctl --user daemon-reload
 
       - name: Start host Telegram service
+        if: steps.changes.outputs.telegram_changed == 'true'
         run: |
           cd "$HOME/eclipsis" || exit 1
           uid="$(id -u)"
@@ -118,10 +231,16 @@ jobs:
           systemctl --user is-active --quiet eclipsis-telegram.service
 
       - name: Log successful deployment
+        if: steps.changes.outputs.skip_deploy != 'true'
         run: |
           cd "$HOME/eclipsis" || exit 1
+          test "$(git rev-parse HEAD)" = "$DEPLOY_SHA"
           printf '%s SUCCESS deployed %s %s\n' \
-            "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$(git rev-parse HEAD)" "$RUN_URL" >> deploy.log
+            "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$DEPLOY_SHA" "$RUN_URL" >> deploy.log
+          marker="$(git rev-parse --git-path eclipsis-deployed-sha)"
+          printf '%s\n' "$DEPLOY_SHA" > "$marker.tmp"
+          mv "$marker.tmp" "$marker"
+          rm -f "$(git rev-parse --git-path eclipsis-deployment-pending)"
 
       - name: Log deployment failure
         if: ${{ failure() }}
