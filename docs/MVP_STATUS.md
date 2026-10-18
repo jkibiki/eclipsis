@@ -23,6 +23,14 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
   `tests/test_deploy_workflow.py` (fixture z newline w nazwie pliku).
   Bez live Gemini/Telegram; raport i agregat były read-only poza idempotentną
   migracją/backfillem metadanych.
+- 2026-10-18: uproszczono `/quota` po uwagach operatora. Usunięto osobny wiersz
+  zaimportowanego baseline billingowego (wartość pozostaje w sumie limitu),
+  powtórzone zakresy czasu i objaśnienia o billing/allowance. Tabela tekstowa
+  pokazuje cel, wywołania HTTP, queries z metadanych odpowiedzi Gemini i
+  szacowane jednostki; unknown HTTP status dopisywany jest tylko, gdy > 0.
+  Windows: quota + Telegram 96 passed. Raspberry Pi, exact diff w worktree
+  `43dbea9`: pełna suite 844 passed. Bez wywołań Gemini/Telegram; commit/push
+  i deploy są jeszcze przed nami.
 - 2026-10-18: diagnoza 503 po zaakceptowaniu propozycji PZU. Search zwrócił
   giełdowy symbol `PZU`/WSE, ale router cen używa dla GPW sufiksu `.WA`:
   `PZU` kieruje do Twelve Data/Yahoo, `PZU.WA` do Stooq/Yahoo. Read-only quote

@@ -14,6 +14,7 @@ import httpx
 from dotenv import load_dotenv
 
 from schemas import SYMBOL_PATTERN
+
 from services.error_handling import (
     ErrorRateMonitor, RetryPolicy, call_with_retry, check_services, classify, error_cause,
     error_type, format_error_notification,
@@ -780,25 +781,26 @@ def _quota_status(reader) -> str:
         queries = budget["observed_queries"]
         lines.extend(["", "LOKALNY BUDZET SEARCH (30 DNI)"])
         lines.append(
-            f"• Budzet zajety (potwierdzone + szacowane): {budget['used']}/{budget['limit']}\n"
-            f"• Potwierdzone w zaimportowanym billingu: {budget['billed_units']}\n"
-            f"• Zaobserwowane w metadanych API (nie billing): {queries}\n"
-            f"• Szacowane / rezerwy: {budget['estimated_units']}\n"
-            f"• Pozostalo: {budget['remaining']}; rezerwacja na probe: {budget['reservation']}\n"
-            f"• UTC: {budget['window_start']} - {budget['window_end']}\n"
-            "  Bez narzutu na zapytania; brak metadanych lub niepewny wynik zachowuje rezerwe.\n"
-            "  Lokalna ochrona, nie saldo billingu ani darmowy allowance."
+            f"• Wykorzystanie limitu: {budget['used']}/{budget['limit']}\n"
+            f"• Search z metadanych odpowiedzi Gemini: {queries}\n"
+            f"• Szacowane jednostki Search: {budget['estimated_units']}\n"
+            f"• Pozostalo: {budget['remaining']}; rezerwa na probe: {budget['reservation']}"
         )
-        lines.append("• Wywołania według celu (ledger, rolling 30 dni):")
+        lines.extend([
+            "", "WYWOŁANIA WG CELU (30 DNI)",
+            "Cel | HTTP | Search z odpowiedzi | Szacowane",
+        ])
         if by_purpose:
-            lines.extend(
-                f"  {row['purpose']}: {row['http_attempts']} HTTP, "
-                f"{row['unknown_http_attempts']} historycznych bez statusu HTTP, "
-                f"{row['observed_queries']} Search, {row['estimated_units']} szacowane"
-                for row in by_purpose
-            )
+            for row in by_purpose:
+                http_attempts = str(row["http_attempts"])
+                if row["unknown_http_attempts"]:
+                    http_attempts += f" (+{row['unknown_http_attempts']} HTTP status nieznany)"
+                lines.append(
+                    f"{row['purpose']} | {http_attempts} | "
+                    f"{row['observed_queries']} | {row['estimated_units']}"
+                )
         else:
-            lines.append("  Brak zarejestrowanych wywołań API.")
+            lines.append("Brak zarejestrowanych wywołań API.")
     except Exception as exc:
         lines.append(f"Budzet Search: niedostepny ({type(exc).__name__}); Gemini blokuje wysylke.")
 
@@ -838,18 +840,6 @@ def _quota_status(reader) -> str:
         f"• Projekt: {report.project_id or 'nieustawiony'}\n"
         f"• Zakres: {report.scope}\n"
         f"• Źródło: {report.source}"
-    )
-    lines.append(
-        f"\nOKNA POMIARU (UTC)\n"
-        f"• Okno dzienne (od północy Pacific):\n"
-        f"  {report.daily_window[0]:%Y-%m-%d %H:%M} – "
-        f"{report.daily_window[1]:%Y-%m-%d %H:%M}"
-    )
-    lines.append(
-        f"• Okno miesięczne telemetryczne: rolling 30d\n"
-        f"  {report.monthly_window[0]:%Y-%m-%d %H:%M} – "
-        f"{report.monthly_window[1]:%Y-%m-%d %H:%M}\n"
-        "  To nie jest potwierdzony okres rozliczeniowy."
     )
     age = report.latest_sample_age_seconds
     lines.append(

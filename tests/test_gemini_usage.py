@@ -432,17 +432,51 @@ def test_quota_shows_local_budget_even_when_monitoring_is_unavailable(session_fa
     lookup_id = store.reserve("gemini-3.1-flash-lite", True, purpose="instrument_lookup")
     complete(store, lookup_id)
     text = _quota_status(UnavailableReader())
-    assert "Budzet zajety (potwierdzone + szacowane): 55/4000" in text
-    assert "Potwierdzone w zaimportowanym billingu: 49" in text
-    assert "Zaobserwowane w metadanych API (nie billing): 3" in text
-    assert "Szacowane / rezerwy: 3" in text
-    assert "Pozostalo: 3945; rezerwacja na probe: 3" in text
-    assert "Wywołania według celu (ledger, rolling 30 dni)" in text
-    assert "ask: 0 HTTP, 0 historycznych bez statusu HTTP, 0 Search, 3 szacowane" in text
-    assert "instrument_lookup: 1 HTTP, 0 historycznych bez statusu HTTP, " \
-        "3 Search, 0 szacowane" in text
+    assert "Wykorzystanie limitu: 55/4000" in text
+    assert "Potwierdzone w zaimportowanym billingu" not in text
+    assert "Search z metadanych odpowiedzi Gemini: 3" in text
+    assert "Szacowane jednostki Search: 3" in text
+    assert "Pozostalo: 3945; rezerwa na probe: 3" in text
+    assert "Cel | HTTP | Search z odpowiedzi | Szacowane" in text
+    assert "ask | 0 | 0 | 3" in text
+    assert "instrument_lookup | 1 | 3 | 0" in text
+    assert "UTC:" not in text
+    assert "Bez narzutu na zapytania" not in text
+    assert "Lokalna ochrona, nie saldo billingu" not in text
     assert "+ 20%" not in text
     assert "UNKNOWN" in text
+
+
+def test_quota_only_mentions_unknown_http_status_when_nonzero(monkeypatch):
+    from telegram_bot import _quota_status
+
+    class Store:
+        @staticmethod
+        def snapshot():
+            return {
+                "observed_queries": 0, "used": 3, "limit": 4000,
+                "estimated_units": 3, "remaining": 3997, "reservation": 3,
+            }
+
+        @staticmethod
+        def usage_by_purpose():
+            return [{
+                "purpose": "legacy", "http_attempts": 0,
+                "unknown_http_attempts": 1, "observed_queries": 0,
+                "estimated_units": 3,
+            }]
+
+    monkeypatch.setattr(
+        "services.llm.usage_ledger.GeminiUsageLedger.from_env", lambda: Store(),
+    )
+
+    class UnavailableReader:
+        def read(self):
+            raise TimeoutError("fixture")
+
+    text = _quota_status(UnavailableReader())
+    assert "legacy | 0 (+1 HTTP status nieznany) | 0 | 3" in text
+    assert "historycznych bez statusu HTTP" not in text
 
 
 def test_concurrent_reservations_cannot_oversubscribe_budget(session_factory, tmp_path):

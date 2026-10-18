@@ -274,9 +274,9 @@ def test_daily_uses_real_runner_with_mocked_gemini_and_no_local_llm(
         assert symbol in telegram.messages[index][1]
         assert ("brak potwierdzenia" in telegram.messages[index][1]) == (index == 1)
     assert "GEMINI / SEARCH" in telegram.messages[-1][1]
-    assert f"Budzet zajety (potwierdzone + szacowane): {3 + len(symbols) - 1}/4000" in telegram.messages[-1][1]
-    assert f"Zaobserwowane w metadanych API (nie billing): {len(symbols) - 1}" in telegram.messages[-1][1]
-    assert "Szacowane / rezerwy: 3" in telegram.messages[-1][1]
+    assert f"Wykorzystanie limitu: {3 + len(symbols) - 1}/4000" in telegram.messages[-1][1]
+    assert f"Search z metadanych odpowiedzi Gemini: {len(symbols) - 1}" in telegram.messages[-1][1]
+    assert "Szacowane jednostki Search: 3" in telegram.messages[-1][1]
     assert telegram.parse_modes[-1] is None
     db.expire_all()
     records = db.scalars(select(Briefing)).all()
@@ -500,7 +500,7 @@ def test_quota_does_not_reconcile_different_remote_and_local_units(monkeypatch):
     text = telegram.messages[0][1]
     assert "Lokalne próby API: 3/100" in text
     assert "CLOUD MONITORING" in text
-    assert "OKNA POMIARU (UTC)" in text
+    assert "OKNA POMIARU (UTC)" not in text
     assert "DARMOWY SEARCH" not in text
     assert "Pozostały darmowy allowance Google Search" not in text
     assert "SERIE TELEMETRYCZNE" not in text
