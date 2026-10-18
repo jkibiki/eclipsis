@@ -129,6 +129,12 @@ def test_install_host_telegram_service_copies_unit_to_user_config(tmp_path):
     installed = tmp_path / ".config" / "systemd" / "user" / source.name
     assert result.returncode == 0, result.stderr
     assert installed.read_text() == source.read_text()
+    dropin_source = source.parent / "92-gemini-usage.conf"
+    dropin_installed = installed.parent / "eclipsis-telegram.service.d" / dropin_source.name
+    assert dropin_installed.read_text() == dropin_source.read_text()
+    assert "GEMINI_SEARCH_RESERVATION=3" in dropin_installed.read_text()
+    if os.name != "nt":
+        assert dropin_installed.stat().st_mode & 0o777 == 0o600
     assert "systemctl --user daemon-reload" in result.stdout
 
 

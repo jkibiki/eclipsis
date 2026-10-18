@@ -4,7 +4,7 @@
 
 ## Zaimplementowany Telegram MVP
 
-Bot działa jako osobny proces z długim pollingiem Telegram Bot API. Nie używa webhooków; odczytuje dane i zmienia watchlistę wyłącznie przez HTTP backendu Eclipsis. `/ask` korzysta z wymiennych usług web search i lokalnego LLM.
+Bot działa jako osobny proces z długim pollingiem Telegram Bot API. Nie używa webhooków; odczytuje dane i zmienia watchlistę oraz portfel wyłącznie przez HTTP backendu Eclipsis. `/ask` korzysta z wymiennych usług web search i lokalnego LLM.
 
 Obsługiwane komendy:
 
@@ -17,14 +17,21 @@ Obsługiwane komendy:
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |
 | `/ask PYTANIE` | Web search → lokalne formatowanie, bez zmian portfela; błędy są natychmiast zgłaszane ([ERROR_HANDLING.md](ERROR_HANDLING.md)) |
-| `/daily` | Reczny briefing portfela i watchlisty: osobna wiadomosc na instrument, ostrzezenie przy braku Search, na koniec raport `/quota`; bez harmonogramu i automatycznego retry |
+| `/daily [portfolio\|watchlist\|SYMBOL]` | Reczny briefing obu list, wybranej listy lub jednego symbolu z tych list: osobna wiadomosc na instrument, ostrzezenie przy braku Search, na koniec raport `/quota`; bez harmonogramu i automatycznego retry |
 | `/status` | Liczba błędów w ostatniej godzinie, ostatnie błędy i wynik health checku |
 | `/quota` | Lokalny licznik prób, budzet Search rolling 30 dni (4000): oddzielnie zaimportowany billing, zapytania z metadanych API i szacunki/rezerwy po 3; bez narzutu na zapytania. Osobno Cloud Monitoring; wolny allowance Google jawnie UNKNOWN |
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 
-Reczny briefing uruchamia sie komenda `/daily` (bez argumentow) w prywatnej
-rozmowie uprawnionego uzytkownika. Nadal dostepny jest CLI na Pi:
+Reczny briefing uruchamia sie komenda `/daily` w prywatnej rozmowie uprawnionego
+uzytkownika. Bez argumentu obejmuje portfolio i watchliste; `/daily portfolio`
+i `/daily watchlist` ograniczaja zakres do jednej listy, a `/daily SYMBOL`
+wybiera dokladnie jeden symbol z tych list (wielkosc liter nie ma znaczenia).
+Nie ma limitu jednej pozycji na liste. Wspolne symbole sa deduplikowane.
+Pusty wybrany zakres, nieznany symbol lub brak metadanych katalogu daje jawny
+blad przed research. Symbol tylko w katalogu trzeba najpierw dodac do portfolio
+lub watchlisty; bot nie dopisuje go automatycznie ani nie zgaduje metadanych.
+Nadal dostepny jest CLI na Pi:
 `python -m scripts.run_manual_briefing --execute --send-telegram`.
 Oba wejscia wymagaja Search opt-in i korzystaja z tego samego runnera.
 Kazde wywolanie to nowy, potencjalnie platny przebieg, nie odczyt starego raportu.
@@ -34,7 +41,9 @@ Po wiadomosciach instrumentow bot automatycznie wysyla ten sam raport co
 `/quota`, zwyklym tekstem i z podzialem przy przekroczeniu limitu dlugosci.
 Raport jest odczytywany dopiero po briefingu, wiec lokalne liczniki obejmuja
 nowe proby. Po zgloszonym bledzie generowania quota rowniez jest wysylane;
-blad transportu Telegrama nie powoduje automatycznych ponowien.
+po blednych argumentach i bledzie transportu rowniez probujemy wyslac quota,
+bez ponawiania researchu ani dostarczenia briefingu. Awaria Telegrama moze
+uniemozliwic dostarczenie quota. Odmowa dostepu nie uruchamia briefingu ani quota.
 Od wersji v2 kazdy instrument dostaje osobna wiadomosc, bez laczenia roznych
 instrumentow. Brak potwierdzenia Search daje widoczne ostrzezenie zamiast
 blokady pozostalych notatek. Bardzo dluga notatka moze miec kontynuacje
@@ -78,6 +87,79 @@ synchronicznie; w tym czasie inne komendy czekają.
 - Bot ponownie sprawdza watchlistę przed zapisem. Duplikat, brak wpisu i błędy backendu są jawne. Każdy callback zużywa propozycję przed próbą zapisu, również przy błędzie. Przy niepewnym wyniku (np. timeout) sprawdź `/watchlist` przed nową próbą; bot nie ponawia mutacji automatycznie.
 - Dodanie do watchlisty nie tworzy instrumentu ani nie weryfikuje pokrycia przez providerów. Syntaktycznie poprawny symbol może nie mieć cen.
 
+### Polecenia naturalnym językiem (zaimplementowany MVP)
+
+Zwykłe wiadomości bez `/` trafiają do ścieżki **intencja → plan → rozpoznanie
+instrumentu → walidacja → potwierdzenie → wykonanie**. Komendy slash zachowują
+dotychczasowe znaczenie; `/portfolio` nadal tylko wyświetla portfel.
+
+Przykłady obsługiwane bez modelu:
+
+- `dodaj mi bending spoons do watcha`
+- `dodaj PKO BP do watchlisty`
+- `zdejmij PKO z watch i dodaj do portfela` → pytanie o ilość i średnią cenę,
+  **bez usuwania z watchlisty**
+- `zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN`
+- `kupiłem 5 akcji pko po 51,20`
+- `dodaj 5 akcji PKO po 51,20 PLN do portfela`
+- `usuń PKO z portfela` → propozycja usunięcia **całej pozycji**, nie sprzedaży
+
+Reguły bezpieczeństwa:
+
+- Dokładny symbol ma pierwszeństwo przed nazwą. Nazwy są dopasowywane do
+  lokalnego katalogu, watchlisty i portfela, bez rozróżniania wielkości liter.
+  Częściowa nazwa daje wyłącznie sugestie; kilka dopasowań lub brak wyniku
+  wymaga ponownego polecenia z dokładnym symbolem. „Bending spoons” nie
+  otrzyma wymyślonego tickera, jeśli nie ma jednoznacznego lokalnego wpisu.
+- Dodawany instrument musi już być w katalogu. Rejestracja przez
+  `POST /instruments` w API pozostaje osobną operacją; bot nie tworzy metadanych
+  na podstawie wiedzy modelu. Starszy wpis spoza katalogu można usunąć z listy.
+  Zachowanie `/watch` i `/unwatch` nie zmienia się.
+- Waluta pochodzi z polecenia lub, przy jej braku, z katalogu. Ilość i średnia
+  cena nigdy nie są domyślane. Braki są sprawdzane w kodzie niezależnie od
+  modelu. Odpowiedź na pytanie uzupełniające to **całe polecenie ponownie**,
+  z brakującymi polami; MVP nie przechowuje niedokończonej rozmowy.
+- Dodanie do portfela oznacza nową pozycję ewidencyjną, nie zlecenie ani zapis
+  transakcji. Istniejąca pozycja nie jest nadpisywana/uśredniana. Aktualizacja,
+  sprzedaż i składanie zleceń nie są obsługiwane. Backend nadal blokuje
+  usunięcie pozycji z historią transakcji.
+- Każdy gotowy plan wymaga przycisku **Zatwierdź**, również gdy parser uważa
+  intencję za pewną. Wykorzystuje ten sam token, właściciela, prywatny czat,
+  termin 5 minut i jednorazowe zużycie co `/watch`. Nowa wiadomość naturalnym
+  językiem unieważnia poprzednią propozycję nawet wtedy, gdy wymaga doprecyzowania.
+- Przed pierwszym zapisem ponownie walidowany jest **cały** plan. Dodania
+  wykonywane są przed usunięciami; kolejność pokazuje podsumowanie. Obecne API
+  nie zapewnia transakcji obejmującej kilka requestów: błąd zatrzymuje plan
+  i wskazuje zakończone kroki oraz niepewny wynik ostatniej próby. Nie ma
+  automatycznego retry ani rollbacku; sprawdź obie listy przed ponowieniem.
+
+#### Opcjonalny lokalny model
+
+Domyślnie `TELEGRAM_INTENT_LLM_ENABLED=false`: działają wyłącznie pełne,
+konserwatywne wzorce zdań. Inne sformułowania wywołują prośbę o doprecyzowanie,
+a pytania informacyjne nadal należy kierować przez `/ask`.
+
+Aby użyć lokalnego Bielika, ustaw `TELEGRAM_INTENT_LLM_ENABLED=true`,
+`LOCAL_LLM_ENGINE=ollama` i `OLLAMA_MODEL` na nazwę faktycznie zainstalowanego
+modelu Bielik. Obsługiwany jest też `lm_studio`; konfiguracja hosta, timeoutu
+i lokalnego fallbacku pozostaje zgodna z [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md).
+Parser deterministyczny ma pierwszeństwo. Model otrzymuje tylko bieżący tekst
+i schemat, **nie cały portfel**, i zwraca wyłącznie JSON. Nie otrzymuje
+narzędzi, klienta backendu ani prawa do zapisu.
+
+Plan ma `confidence`, `actions[]`, `missing_fields` i obowiązkowe
+`needs_confirmation=true`. Akcja zawiera `type`, `instrument_query`, opcjonalny
+`symbol`, `quantity`, `avg_price`, `currency`. Dozwolone typy:
+`watchlist_add`, `watchlist_remove`, `portfolio_add`, `portfolio_remove`.
+Schemat odrzuca inne pola/typy, niepoprawne liczby i więcej niż 4 akcje.
+Próg pewności to **0.85**, a limit wejścia 1000 znaków. Błędny JSON, za niska
+pewność lub awaria modelu nie tworzą propozycji i nigdy nie zapisują danych.
+
+MVP nie wysyła poleceń inwestycyjnych automatycznie do Gemini ani wyszukiwarki.
+Zdalny fallback i provider search są świadomie odłożone: wymagają osobnego
+opt-in, kontroli prywatności i weryfikacji kandydatów. Włączony LLM nie
+omija lokalnego resolvera ani potwierdzeń.
+
 ### Status cen
 
 Dla każdej pokazanej pozycji bot odczytuje `GET /instruments/{symbol}/prices?limit=1`. Pokazuje ostatnią zapisaną cenę, walutę, źródło, **czas notowania** (`timestamp`) i **czas pobrania tego rekordu** (`fetched_at`) w UTC. Odczyt nie uruchamia refreshu.
@@ -92,7 +174,7 @@ To konserwatywna reguła dzienna, **bez kalendarza sesji giełdowych**: w weeken
 ### Testowanie
 
 ```sh
-python -m pytest -q tests/test_telegram_bot.py tests/test_deploy_workflow.py tests/test_compose.py
+python -m pytest -q tests/test_telegram_actions.py tests/test_telegram_bot.py tests/test_deploy_workflow.py tests/test_compose.py
 python -m pytest -q
 ```
 
@@ -109,7 +191,9 @@ Backup/restore PostgreSQL nie jest częścią tego rozszerzenia.
 
 ## Kierunek rozwoju (poza obecnym MVP)
 
-Poniższe komendy portfela/ustawień, język naturalny, LLM i edycja propozycji to plan, nie zaimplementowane funkcje.
+Poniższe dodatkowe komendy portfela/ustawień, rozszerzony dialog, aktualizacja
+pozycji i edycja propozycji to plan. Obecny, węższy zakres języka naturalnego
+opisano powyżej.
 
 ### Zasada działania
 

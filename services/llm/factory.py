@@ -72,14 +72,18 @@ class _ConfiguredLLM(LocalLLMService):
 
         # Last formatting failure hidden by the raw-text passthrough, for notifications.
         self.last_error: ServiceError | None = None
+        self.last_response_from_model = False
 
     def format_response(self, text: str, prompt: str) -> str:
         self.last_error = None
+        self.last_response_from_model = False
         for name in dict.fromkeys((self.primary, self.fallback)):
             if not name or name == "none":
                 continue
             try:
-                return _create(LOCAL_LLM_ENGINES, name).format_response(text, prompt)
+                answer = _create(LOCAL_LLM_ENGINES, name).format_response(text, prompt)
+                self.last_response_from_model = True
+                return answer
             except ServiceError as exc:
                 self.last_error = exc
                 get_logger("llm").warning("Formatting unavailable; trying fallback", extra={

@@ -23,6 +23,30 @@ System ma oddzielać:
 - warstwę raportowania codziennego od zwykłych odpowiedzi dialogowych;
 - pamięć konwersacji krótkoterminową od trwałej pamięci preferencji i tez.
 
+## Telegram: bezpieczne plany akcji (zaimplementowane)
+
+`services/telegram_actions.py` oddziela interpretację od wykonania.
+`IntentParser` stosuje najpierw pełne polskie wzorce; opcjonalny adapter
+`LocalLLMService` jest wyłącznie źródłem niezaufanego JSON-a, nie agentem
+wykonującym narzędzia. Niezmienny schemat Pydantic dopuszcza tylko cztery
+typy działań na watchliście/portfelu, z ograniczeniami liczb i wielkości planu.
+Kod niezależnie sprawdza pewność (minimum 0.85), brakujące pola i lokalne
+referencje instrumentów. Resolver preferuje dokładny symbol, następnie
+dokładną nazwę; nie zamienia niejednoznaczności na zgadywany ticker.
+
+`telegram_bot.py` zachowuje pierwszeństwo komend slash i kontrolę dostępu
+przed interpretacją. Tylko przygotowany plan trafia do istniejącego
+`Confirmations`; callback zużywa token przed HTTP, ponownie waliduje cały
+plan i wykonuje wyłącznie zahardkodowane operacje `BackendClient`.
+LLM nie ma klienta backendu, nie wybiera URL-i i nie tworzy katalogu.
+
+MVP zapisuje nowe pozycje, ale nie uśrednia istniejących i nie składa zleceń.
+Plan wieloetapowy korzysta z obecnych endpointów: dodania przed usunięciami,
+bez automatycznego retry. Nie jest atomowy; awaria ujawnia wykonane kroki
+i zatrzymuje resztę. Braki lub niejednoznaczność przed zatwierdzeniem blokują
+całość. Bez nowych zależności, zmian kontraktów API i migracji bazy.
+Konfiguracja i ograniczenia: [TELEGRAM_INTERFACE.md](TELEGRAM_INTERFACE.md).
+
 ## Eksperyment MVP: Gemini Free + lokalny LLM
 
 **Wybrany kierunek, jeszcze niezaimplementowany:** Gemini Free w przeglądarce,
@@ -119,13 +143,17 @@ musi użyć bezpiecznego renderera, nie wykonywać poleceń z tekstu.
 ### Ograniczony runner reczny (2026-10-17)
 
 `briefing/manual_research.py` i `briefing/manual_run.py` udostepniaja osobne
-wejscie testowe przez `python -m scripts.run_manual_briefing`. Dla jednej pozycji
-portfolio i jednej watchlisty wywoluja Lite raz na unikalny instrument, zapisuja
+wejscie testowe przez `python -m scripts.run_manual_briefing`. Dla wybranych
+pozycji portfolio/watchlisty wywoluja Lite raz na unikalny instrument, zapisuja
 notatki i skladaja digest bez kolejnego AI. Wysylka wymaga osobnej flagi.
-Komenda Telegram `/daily` uruchamia ten sam przebieg z wysylka po sprawdzeniu
+Komenda Telegram `/daily [portfolio|watchlist|SYMBOL]` wybiera obie listy,
+jedna liste lub jeden symbol z tych list, bez limitu jednej pozycji.
+Uruchamia ten sam przebieg z wysylka po sprawdzeniu
 uzytkownika i prywatnego czatu. Jest synchroniczna jak `/ask`, bez wywolywania
 powłoki, CLI, schedulera ani automatycznego retry. Brakujace metadane katalogu
-nie sa rejestrowane automatycznie. Dotychczasowe limity i walidacja pozostaja.
+nie sa rejestrowane automatycznie. Budzet Search jest sprawdzany dla calego
+wybranego zakresu przed generowaniem. Raport `/quota` jest probowany na koncu,
+takze po bledzie, bez ponawiania researchu ani wysylki briefingu.
 Adapter v2 prosi o zwykly tekst; Python tworzy koperty zapisu, nie analizuje
 semantycznie odpowiedzi i nie korzysta z Ollamy/Bielika. Kazdy instrument ma
 osobna wiadomosc Telegram oraz wlasny status dostarczenia. Dluga notatka

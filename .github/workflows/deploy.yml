@@ -86,6 +86,8 @@ jobs:
           export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
           install -D -m 0644 deploy/eclipsis-telegram.service \
             "$HOME/.config/systemd/user/eclipsis-telegram.service"
+          install -D -m 0600 deploy/92-gemini-usage.conf \
+            "$HOME/.config/systemd/user/eclipsis-telegram.service.d/92-gemini-usage.conf"
           systemctl --user daemon-reload
 
       - name: Start host Telegram service
