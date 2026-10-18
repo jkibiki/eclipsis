@@ -25,12 +25,13 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
   migracją/backfillem metadanych.
 - 2026-10-18: uproszczono `/quota` po uwagach operatora. Usunięto osobny wiersz
   zaimportowanego baseline billingowego (wartość pozostaje w sumie limitu),
-  powtórzone zakresy czasu i objaśnienia o billing/allowance. Tabela tekstowa
-  pokazuje cel, wywołania HTTP, queries z metadanych odpowiedzi Gemini i
-  szacowane jednostki; unknown HTTP status dopisywany jest tylko, gdy > 0.
-  Windows: quota + Telegram 96 passed. Raspberry Pi, exact diff w worktree
-  `43dbea9`: pełna suite 844 passed. Bez wywołań Gemini/Telegram; commit/push
-  i deploy są jeszcze przed nami.
+  powtórzone zakresy czasu i objaśnienia o billing/allowance. W Telegramie
+  tabelka jest monospace HTML: cel, wywołania HTTP, queries z metadanych
+  odpowiedzi Gemini i szacowane jednostki; nieznany historyczny HTTP status
+  pokazywany jest tylko, gdy > 0. Windows: ledger/quota + Telegram 128 passed.
+  Raspberry Pi, exact diff w worktree `762fa82`: pełna suite 845 passed.
+  Worktree testowy usunięty, usługa active, bez zmian `.env`; bez wywołań
+  Gemini/Telegram. Commit/push/deploy pozostają do wykonania.
 - 2026-10-18: diagnoza 503 po zaakceptowaniu propozycji PZU. Search zwrócił
   giełdowy symbol `PZU`/WSE, ale router cen używa dla GPW sufiksu `.WA`:
   `PZU` kieruje do Twelve Data/Yahoo, `PZU.WA` do Stooq/Yahoo. Read-only quote

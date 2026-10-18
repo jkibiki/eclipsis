@@ -115,7 +115,7 @@ def test_daily_command_runs_once_and_sends_each_instrument_separately(monkeypatc
     assert telegram.messages[1:] == [
         (100, "<b>AAA</b> research"), (100, "<b>BBB</b> research"), (100, "QUOTA after daily"),
     ]
-    assert telegram.parse_modes == [None, "HTML", "HTML", None]
+    assert telegram.parse_modes == [None, "HTML", "HTML", "HTML"]
     assert backend.calls == []
 
 
@@ -277,7 +277,7 @@ def test_daily_uses_real_runner_with_mocked_gemini_and_no_local_llm(
     assert f"Wykorzystanie limitu: {3 + len(symbols) - 1}/4000" in telegram.messages[-1][1]
     assert f"Search z metadanych odpowiedzi Gemini: {len(symbols) - 1}" in telegram.messages[-1][1]
     assert "Szacowane jednostki Search: 3" in telegram.messages[-1][1]
-    assert telegram.parse_modes[-1] is None
+    assert telegram.parse_modes[-1] == "HTML"
     db.expire_all()
     records = db.scalars(select(Briefing)).all()
     assert len(records) == len(symbols) + 1
@@ -498,6 +498,7 @@ def test_quota_does_not_reconcile_different_remote_and_local_units(monkeypatch):
         telegram_message("/quota"), 42, FakeBackend(), telegram, quota_reader=reader,
     )
     text = telegram.messages[0][1]
+    assert telegram.parse_modes[0] == "HTML"
     assert "Lokalne próby API: 3/100" in text
     assert "CLOUD MONITORING" in text
     assert "OKNA POMIARU (UTC)" not in text
@@ -510,6 +511,21 @@ def test_quota_does_not_reconcile_different_remote_and_local_units(monkeypatch):
     assert "\n\nKONFIGURACJA\n" in text
     assert "generativelanguage.googleapis.com/quota/" not in text
     assert "903" not in text
+
+
+def test_quota_html_uses_pre_for_table_and_escapes_monitoring_values():
+    from telegram_bot import _format_quota_html
+
+    formatted = _format_quota_html(
+        "CLOUD MONITORING\n• Projekt: <private>\n\n"
+        "Cel | HTTP | Search z odpowiedzi | Szacowane\n"
+        "instrument_lookup | 1 | 3 | 0\n\nKONFIGURACJA"
+    )
+    assert "Projekt: &lt;private&gt;" in formatted
+    assert (
+        "<pre>Cel | HTTP | Search z odpowiedzi | Szacowane\n"
+        "instrument_lookup | 1 | 3 | 0</pre>"
+    ) in formatted
 
 
 def test_quota_splits_long_report_without_losing_tail_or_exceeding_message_limit(monkeypatch):
@@ -525,6 +541,7 @@ def test_quota_splits_long_report_without_losing_tail_or_exceeding_message_limit
     messages = [text for _, text in telegram.messages]
     assert len(messages) == 3
     assert "".join(messages) == report
+    assert telegram.parse_modes == [None, None, None]
     assert all(len(text) <= telegram_bot.MAX_MESSAGE_LENGTH for text in messages)
 
 

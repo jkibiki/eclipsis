@@ -7,6 +7,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from html import escape as escape_html
 from typing import Any, Callable
 from urllib.parse import quote, urlsplit
 
@@ -751,8 +752,29 @@ def _component(service: Any, default: str) -> str:
 
 def _send_quota_report(telegram, chat_id, reader=None):
     report = _quota_status(reader or default_monitoring_reader())
+    formatted = _format_quota_html(report)
+    if len(formatted) <= MAX_MESSAGE_LENGTH:
+        telegram.send_message(chat_id, formatted, parse_mode="HTML")
+        return
     for start in range(0, len(report), MAX_MESSAGE_LENGTH):
         telegram.send_message(chat_id, report[start:start + MAX_MESSAGE_LENGTH])
+
+
+def _format_quota_html(report: str) -> str:
+    header = "Cel | HTTP | Search z odpowiedzi | Szacowane"
+    start = report.find(header)
+    if start < 0:
+        return escape_html(report)
+    end = report.find("\n\n", start)
+    if end < 0:
+        end = len(report)
+    return (
+        escape_html(report[:start])
+        + "<pre>"
+        + escape_html(report[start:end])
+        + "</pre>"
+        + escape_html(report[end:])
+    )
 
 
 def _quota_status(reader) -> str:
