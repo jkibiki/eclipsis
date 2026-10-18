@@ -555,8 +555,14 @@ def _propose_natural_action(
     confirmations.pending = None
     try:
         if parser is None:
-            use_llm = os.getenv("TELEGRAM_INTENT_LLM_ENABLED", "false").lower() == "true"
-            parser = IntentParser((llm or llm_factory()) if use_llm else None)
+            use_llm = os.getenv(
+                "TELEGRAM_INTENT_LLM_ENABLED", "true",
+            ).strip().lower() in {"1", "true", "yes"}
+            intent_llm = None
+            if use_llm:
+                engine = os.getenv("TELEGRAM_INTENT_LLM_ENGINE", "ollama").strip().lower()
+                intent_llm = llm or llm_factory(engine=engine)
+            parser = IntentParser(intent_llm)
         plan = parser.parse(text)
         plan = ActionPlan.model_validate_json(plan.model_dump_json())
         if plan.confidence < MIN_CONFIDENCE:

@@ -49,6 +49,7 @@ def model_plan(**overrides):
 @pytest.fixture
 def bot(client, monkeypatch):
     monkeypatch.delenv("TELEGRAM_INTENT_LLM_ENABLED", raising=False)
+    monkeypatch.delenv("TELEGRAM_INTENT_LLM_ENGINE", raising=False)
     monkeypatch.setitem(app.dependency_overrides, get_price_provider, lambda: None)
     for instrument in CATALOG:
         assert client.post("/instruments", json={
@@ -248,7 +249,21 @@ def test_optional_model_only_proposes_and_deterministic_parser_takes_priority(bo
     assert client.get("/watchlist/PKO").status_code == 200
 
 
-def test_model_disabled_by_default_and_failure_fails_closed(bot, client):
+def test_local_model_is_default_for_unmatched_intent(bot, monkeypatch):
+    model = Model(model_plan())
+    engines = []
+    monkeypatch.setattr(
+        "telegram_bot.llm_factory",
+        lambda engine=None: engines.append(engine) or model,
+    )
+    send(bot, "proszę obserwować PKO")
+    assert engines == ["ollama"]
+    assert len(model.calls) == 1
+    assert bot[2].pending is not None
+
+
+def test_local_model_can_be_disabled_and_failures_fail_closed(bot, client, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_INTENT_LLM_ENABLED", "false")
     model = Model(model_plan())
     send(bot, "proszę obserwować PKO", llm=model)
     assert model.calls == []

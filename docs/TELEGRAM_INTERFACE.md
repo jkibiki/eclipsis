@@ -143,19 +143,21 @@ Reguły bezpieczeństwa:
   i wskazuje zakończone kroki oraz niepewny wynik ostatniej próby. Nie ma
   automatycznego retry ani rollbacku; sprawdź obie listy przed ponowieniem.
 
-#### Opcjonalny lokalny model
+#### Lokalny model interpretera
 
-Domyślnie `TELEGRAM_INTENT_LLM_ENABLED=false`: działają wyłącznie pełne,
-konserwatywne wzorce zdań. Inne sformułowania wywołują prośbę o doprecyzowanie,
-a pytania informacyjne nadal należy kierować przez `/ask`.
+Domyślnie `TELEGRAM_INTENT_LLM_ENABLED=true`: najpierw działają pełne,
+konserwatywne wzorce zdań, a dla pozostałych poleceń interpreter używa
+`TELEGRAM_INTENT_LLM_ENGINE=ollama`. Alternatywnie ustaw `lm_studio`.
+`OLLAMA_MODEL` lub `LM_STUDIO_MODEL` musi wskazywać zainstalowany model;
+ustaw `TELEGRAM_INTENT_LLM_ENABLED=false`, aby wyłączyć ten fallback.
+Konfiguracja hosta, timeoutu i lokalnego fallbacku pozostaje zgodna z
+[LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md). Silnik interpretera jest niezależny
+od `LOCAL_LLM_ENGINE`, używanego do formatowania odpowiedzi `/ask`.
 
-Aby użyć lokalnego Bielika, ustaw `TELEGRAM_INTENT_LLM_ENABLED=true`,
-`LOCAL_LLM_ENGINE=ollama` i `OLLAMA_MODEL` na nazwę faktycznie zainstalowanego
-modelu Bielik. Obsługiwany jest też `lm_studio`; konfiguracja hosta, timeoutu
-i lokalnego fallbacku pozostaje zgodna z [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md).
-Parser deterministyczny ma pierwszeństwo. Model otrzymuje tylko bieżący tekst
-i schemat, **nie cały portfel**, i zwraca wyłącznie JSON. Nie otrzymuje
-narzędzi, klienta backendu ani prawa do zapisu.
+Model otrzymuje tylko bieżący tekst i schemat, **nie cały portfel**, i zwraca
+wyłącznie JSON. Nie otrzymuje narzędzi, klienta backendu ani prawa do zapisu.
+Instrument nadal musi istnieć w katalogu `/instruments`; model nie tworzy ani
+nie zgaduje tickerów. Każdy zapis wymaga potwierdzenia.
 
 Plan ma `confidence`, `actions[]`, `missing_fields` i obowiązkowe
 `needs_confirmation=true`. Akcja zawiera `type`, `instrument_query`, opcjonalny
