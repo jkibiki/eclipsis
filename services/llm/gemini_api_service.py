@@ -4,7 +4,7 @@ import math
 import os
 import time
 from datetime import date
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -23,6 +23,33 @@ from .search_allowance import GeminiSearchTierRouter, SearchAllowanceUnavailable
 logger = get_logger("web_search")
 # Errors specific to one model; the next model in GEMINI_API_MODELS may still work.
 FALLBACK_KINDS = frozenset({"timeout", "overloaded", "quota", "model"})
+
+
+def _grounding_sources(payload: object) -> list[dict[str, str]]:
+    if not isinstance(payload, dict):
+        return []
+    candidates = payload.get("candidates")
+    candidate = candidates[0] if isinstance(candidates, list) and candidates else None
+    metadata = candidate.get("groundingMetadata") if isinstance(candidate, dict) else None
+    chunks = metadata.get("groundingChunks") if isinstance(metadata, dict) else None
+    sources = []
+    seen = set()
+    if not isinstance(chunks, list):
+        return sources
+    for chunk in chunks:
+        web = chunk.get("web") if isinstance(chunk, dict) else None
+        uri = web.get("uri") if isinstance(web, dict) else None
+        title = web.get("title") if isinstance(web, dict) else None
+        if not isinstance(uri, str) or not isinstance(title, str) or uri in seen:
+            continue
+        parsed = urlsplit(uri)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            continue
+        sources.append({"title": title[:200], "uri": uri[:1000]})
+        seen.add(uri)
+        if len(sources) == 5:
+            break
+    return sources
 
 
 class RateLimitExceededError(ServiceError):
@@ -169,7 +196,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         self.last_response_metadata = None
         context = {"engine": self.engine, "model": model, "question": question}
         event_id, sent, http_status, model_version = None, False, None, None
-        usage, grounding = {}, {}
+        usage, grounding, sources = {}, {}, []
         status, error_kind = "error", None
         if tier:
             context["search_tier"] = tier
@@ -189,6 +216,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
             except ValueError:
                 payload = None
             usage, grounding = response_metadata(payload)
+            sources = _grounding_sources(payload)
             if isinstance(payload, dict):
                 model_version = payload.get("modelVersion")
             if response.status_code >= 400:
@@ -236,7 +264,7 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
                 )
         self.last_response_metadata = {
             "usage_event_id": event_id, "model": model, "model_version": model_version,
-            "usage": dict(usage), "grounding": dict(grounding),
+            "usage": dict(usage), "grounding": dict(grounding), "sources": sources,
         }
         logger.info("Search response", extra={
             "action": "response", "latency_ms": (time.monotonic() - started) * 1000,

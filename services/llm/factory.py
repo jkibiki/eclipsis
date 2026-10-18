@@ -30,6 +30,15 @@ def _create(registry, name):
 class _ConfiguredSearch(WebSearchEngine):
     def __init__(self, primary, fallback):
         self.primary, self.fallback = primary, fallback
+        self.last_response_metadata = None
+
+    @property
+    def google_search(self):
+        return (
+            self.primary == "gemini"
+            and os.getenv("GEMINI_API_GOOGLE_SEARCH", "false").strip().lower()
+            in {"1", "true", "yes"}
+        )
 
     @property
     def strict_search_router(self):
@@ -40,10 +49,18 @@ class _ConfiguredSearch(WebSearchEngine):
         )
 
     def ask(self, question: str) -> str:
+        self.last_response_metadata = None
+
+        def ask_with_metadata(engine_name):
+            engine = _create(WEB_SEARCH_ENGINES, engine_name)
+            answer = engine.ask(question)
+            self.last_response_metadata = getattr(engine, "last_response_metadata", None)
+            return answer
+
         if self.strict_search_router:
-            return _create(WEB_SEARCH_ENGINES, self.primary).ask(question)
+            return ask_with_metadata(self.primary)
         try:
-            return _create(WEB_SEARCH_ENGINES, self.primary).ask(question)
+            return ask_with_metadata(self.primary)
         except ServiceError as exc:
             if exc.kind in {"search_budget", "usage_storage"}:
                 raise
@@ -57,7 +74,7 @@ class _ConfiguredSearch(WebSearchEngine):
             if (not self.fallback or self.fallback == self.primary
                     or getattr(fallback, "browser_based", False)):
                 raise
-            return _create(WEB_SEARCH_ENGINES, self.fallback).ask(question)
+            return ask_with_metadata(self.fallback)
 
     def health_check(self) -> dict:
         try:

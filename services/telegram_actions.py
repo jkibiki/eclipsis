@@ -18,6 +18,15 @@ class Clarification(ValueError):
     pass
 
 
+class UnknownInstrument(Clarification):
+    def __init__(self, query: str):
+        self.query = query
+        super().__init__(
+            f"Nie znaleziono „{query}” w katalogu instrumentów. "
+            "Nie zgaduję tickera bez weryfikacji."
+        )
+
+
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
@@ -48,6 +57,16 @@ class ActionPlan(BaseModel):
     actions: tuple[Action, ...] = Field(min_length=1, max_length=4)
     missing_fields: tuple[str, ...] = Field(max_length=12)
     needs_confirmation: Literal[True]
+
+
+class InstrumentSuggestion(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    symbol: str = Field(min_length=1, max_length=20, pattern=SYMBOL_PATTERN)
+    name: str = Field(min_length=1, max_length=255)
+    asset_type: Literal["STOCK", "ETF"]
+    currency: Currency
+    exchange: str = Field(min_length=1, max_length=100)
 
 
 PROMPT = (
@@ -193,6 +212,8 @@ class InstrumentResolver:
                 if item.get("name") and query in _normalized(item["name"])
             }
             hint = ", ".join(sorted(candidates)[:8])
+            if not candidates:
+                raise UnknownInstrument(action.instrument_query)
             raise Clarification(
                 f"Nie mogę jednoznacznie rozpoznać „{action.instrument_query}”. "
                 + (f"Podaj dokładny symbol: {hint}." if hint else

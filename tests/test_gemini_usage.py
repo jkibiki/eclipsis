@@ -202,7 +202,12 @@ def test_adapter_persists_tokens_and_excludes_thought_text(monkeypatch, session_
                           "thoughtsTokenCount": 200, "totalTokenCount": 660},
         "candidates": [{"content": {"parts": [
             {"text": "private thinking", "thought": True}, {"text": "Answer"},
-        ]}, "groundingMetadata": {"webSearchQueries": ["private query", "query two"]}}],
+        ]}, "groundingMetadata": {
+            "webSearchQueries": ["private query", "query two"],
+            "groundingChunks": [{"web": {
+                "uri": "https://example.com/pzu", "title": "PZU investor relations",
+            }}],
+        }}],
     }
     store = ledger(session_factory)
     with httpx.Client(transport=httpx.MockTransport(
@@ -210,6 +215,9 @@ def test_adapter_persists_tokens_and_excludes_thought_text(monkeypatch, session_
     )) as client:
         engine = GeminiAPIWebSearchEngine(api_key="fixture", client=client, usage_ledger=store)
         assert engine.ask("private question") == "Answer"
+        assert engine.last_response_metadata["sources"] == [{
+            "title": "PZU investor relations", "uri": "https://example.com/pzu",
+        }]
     row = store.daily_report()[0]
     assert row["thinking_tokens"] == 200
     assert row["output_tokens"] == 377
@@ -295,6 +303,27 @@ def test_provider_fallback_cannot_bypass_usage_protection(monkeypatch, kind):
         web_search_factory("gemini").ask("Question")
     assert calls == []
     assert classify(ServiceError("blocked", kind)) == kind
+
+
+def test_configured_search_exposes_google_search_and_grounding_metadata(monkeypatch):
+    class GroundedSearch:
+        google_search = True
+        last_response_metadata = {
+            "grounding": {"queries": 1, "chunks": 1},
+            "sources": [{"title": "PZU", "uri": "https://example.com/pzu"}],
+        }
+
+        def ask(self, question):
+            return '{"symbol":"PZU.WA"}'
+
+    monkeypatch.setenv("GEMINI_API_GOOGLE_SEARCH", "true")
+    monkeypatch.setenv("GEMINI_SEARCH_ROUTER_ENABLED", "false")
+    monkeypatch.setitem(WEB_SEARCH_ENGINES, "gemini", GroundedSearch)
+    search = web_search_factory("gemini")
+    assert search.google_search is True
+    assert search.ask("PZU") == '{"symbol":"PZU.WA"}'
+    assert search.last_response_metadata["grounding"]["queries"] == 1
+    assert search.last_response_metadata["sources"][0]["uri"] == "https://example.com/pzu"
 
 
 def test_quota_shows_local_budget_even_when_monitoring_is_unavailable(session_factory):

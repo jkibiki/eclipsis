@@ -20,7 +20,6 @@ from test_telegram_bot import FakeTelegram, callback_for, telegram_message
 CATALOG = [
     {"symbol": "PKO", "name": "PKO BP", "currency": "PLN"},
     {"symbol": "TEST", "name": "Example Company", "currency": "EUR"},
-    {"symbol": "PZU.WA", "name": "PZU", "currency": "PLN"},
 ]
 
 
@@ -33,6 +32,25 @@ class Model:
         self.calls.append((text, prompt))
         if isinstance(self.answer, Exception):
             raise self.answer
+        return self.answer
+
+
+class InstrumentSearch:
+    google_search = True
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.calls = []
+        self.last_response_metadata = {
+            "grounding": {"queries": 1, "chunks": 1},
+            "sources": [{
+                "title": "PZU Investor Relations",
+                "uri": "https://www.pzu.pl/relacje-inwestorskie",
+            }],
+        }
+
+    def ask(self, question):
+        self.calls.append(question)
         return self.answer
 
 
@@ -50,6 +68,10 @@ def model_plan(**overrides):
 def bot(client, monkeypatch):
     monkeypatch.delenv("TELEGRAM_INTENT_LLM_ENABLED", raising=False)
     monkeypatch.delenv("TELEGRAM_INTENT_LLM_ENGINE", raising=False)
+    monkeypatch.setattr(
+        "telegram_bot.web_search_factory",
+        lambda: pytest.fail("Unexpected live web search in test"),
+    )
     monkeypatch.setitem(app.dependency_overrides, get_price_provider, lambda: None)
     for instrument in CATALOG:
         assert client.post("/instruments", json={
@@ -139,6 +161,9 @@ def test_polish_purchase_extracts_decimal_and_uses_catalog_currency(bot, client)
     "dodaj 144 akcje PZU po 51.70 do portfolio",
 ])
 def test_portfolio_wording_proposes_then_persists_real_holding(bot, client, session_factory, text):
+    assert client.post("/instruments", json={
+        "symbol": "PZU.WA", "name": "PZU", "asset_type": "STOCK", "currency": "PLN",
+    }).status_code == 201
     send(bot, text)
     assert bot[2].pending is not None
     action = bot[2].pending.plan.actions[0]
@@ -161,10 +186,61 @@ def test_portfolio_wording_proposes_then_persists_real_holding(bot, client, sess
 
 
 def test_portfolio_without_details_requests_missing_values(bot, client):
+    assert client.post("/instruments", json={
+        "symbol": "PZU.WA", "name": "PZU", "asset_type": "STOCK", "currency": "PLN",
+    }).status_code == 201
     send(bot, "dodaj PZU do portfolio")
     assert bot[2].pending is None
     assert "quantity" in bot[1].messages[-1][1]
     assert "avg_price" in bot[1].messages[-1][1]
+    assert client.get("/portfolio/PZU.WA").status_code == 404
+
+
+def test_unknown_portfolio_instrument_uses_grounded_search_and_confirmation(bot, client):
+    search = InstrumentSearch(json.dumps({
+        "symbol": "PZU.WA", "name": "Powszechny Zakład Ubezpieczeń SA",
+        "asset_type": "STOCK", "currency": "PLN", "exchange": "GPW",
+    }))
+    send(bot, "dodaj PZU do portfolio 144 akcje po 51.70", web_search=search)
+
+    assert len(search.calls) == 1
+    assert "PZU" in search.calls[0]
+    assert "PZU.WA" in bot[1].messages[-1][1]
+    assert "https://www.pzu.pl/relacje-inwestorskie" in bot[1].messages[-1][1]
+    assert "Po akceptacji zarejestruję instrument" in bot[1].messages[-1][1]
+    assert client.get("/instruments/PZU.WA").status_code == 404
+    assert client.get("/portfolio/PZU.WA").status_code == 404
+
+    confirm(bot)
+    instrument = client.get("/instruments/PZU.WA").json()
+    holding = client.get("/portfolio/PZU.WA").json()
+    assert instrument["name"] == "Powszechny Zakład Ubezpieczeń SA"
+    assert holding["quantity"] == "144.000000"
+    assert holding["avg_purchase_price"] == "51.70"
+
+
+def test_unknown_instrument_without_grounded_sources_never_proposes_write(bot, client):
+    search = InstrumentSearch(json.dumps({
+        "symbol": "PZU.WA", "name": "PZU", "asset_type": "STOCK",
+        "currency": "PLN", "exchange": "GPW",
+    }))
+    search.last_response_metadata = {"grounding": {"queries": 0, "chunks": 0}, "sources": []}
+    send(bot, "dodaj PZU do portfolio 144 akcje po 51.70", web_search=search)
+
+    assert bot[2].pending is None
+    assert "potwierdzonych źródeł" in bot[1].messages[-1][1]
+    assert client.get("/instruments/PZU.WA").status_code == 404
+    assert client.get("/portfolio/PZU.WA").status_code == 404
+
+
+def test_cancelled_search_suggestion_does_not_register_instrument(bot, client):
+    search = InstrumentSearch(json.dumps({
+        "symbol": "PZU.WA", "name": "Powszechny Zakład Ubezpieczeń SA",
+        "asset_type": "STOCK", "currency": "PLN", "exchange": "GPW",
+    }))
+    send(bot, "dodaj PZU do portfolio 144 akcje po 51.70", web_search=search)
+    confirm(bot, "cancel")
+    assert client.get("/instruments/PZU.WA").status_code == 404
     assert client.get("/portfolio/PZU.WA").status_code == 404
 
 
@@ -319,11 +395,20 @@ def test_ambiguous_name_requests_symbol_instead_of_guessing(bot, client):
     assert client.get("/watchlist").json()["total"] == 0
 
 
-@pytest.mark.parametrize("query", ["Example", "bending spoons"])
-def test_partial_or_unknown_name_is_never_guessed(bot, client, query):
+@pytest.mark.parametrize("query,expected", [("Example", "jednoznacznie")])
+def test_partial_or_unknown_name_is_never_guessed(bot, client, query, expected):
     send(bot, f"dodaj {query} do watcha")
     assert bot[2].pending is None
-    assert "jednoznacznie" in bot[1].messages[-1][1]
+    assert expected in bot[1].messages[-1][1]
+    assert client.get("/watchlist").json()["total"] == 0
+
+
+def test_unknown_name_requires_grounded_search_results(bot, client):
+    search = InstrumentSearch("{}")
+    search.last_response_metadata = {"grounding": {"queries": 0, "chunks": 0}, "sources": []}
+    send(bot, "dodaj bending spoons do watcha", web_search=search)
+    assert bot[2].pending is None
+    assert "potwierdzonych źródeł" in bot[1].messages[-1][1]
     assert client.get("/watchlist").json()["total"] == 0
 
 
