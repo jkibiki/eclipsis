@@ -30,8 +30,9 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
   odpowiedzi Gemini i szacowane jednostki; nieznany historyczny HTTP status
   pokazywany jest tylko, gdy > 0. Windows: ledger/quota + Telegram 128 passed.
   Raspberry Pi, exact diff w worktree `762fa82`: pełna suite 845 passed.
-  Worktree testowy usunięty, usługa active, bez zmian `.env`; bez wywołań
-  Gemini/Telegram. Commit/push/deploy pozostają do wykonania.
+  Commit `f39d9b2` wdrożono o 20:34:20Z (workflow SUCCESS); usługa active,
+  `.env` bez zmian. Bez wywołań Gemini/Telegram. Tabela w Telegramie używa
+  escapowanego HTML `<pre>`; długie raporty zachowują plain-text chunking.
 - 2026-10-18: diagnoza 503 po zaakceptowaniu propozycji PZU. Search zwrócił
   giełdowy symbol `PZU`/WSE, ale router cen używa dla GPW sufiksu `.WA`:
   `PZU` kieruje do Twelve Data/Yahoo, `PZU.WA` do Stooq/Yahoo. Read-only quote
