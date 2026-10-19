@@ -90,6 +90,24 @@ def test_usage_events_are_grouped_by_purpose_and_sent_attempts(session_factory):
     assert rows["ask"]["estimated_units"] == 0
 
 
+def test_quota_summary_counts_only_api_responses_and_sent_attempts(session_factory):
+    store = ledger(session_factory)
+    store.import_search_baseline("quota", 49, NOW)
+    complete(store, store.reserve("lite", True))
+    complete(store, store.reserve("lite", True), grounding={})
+    complete(store, store.reserve("lite", True), grounding={"queries": 0})
+    complete(store, store.reserve("lite", False), grounding={})
+    complete(store, store.reserve("lite", True), status="error", http_status=500, grounding={})
+    complete(store, store.reserve("lite", True), sent=False, status="error", grounding={})
+    store.reserve("lite", True)
+    assert store.quota_summary() == {
+        "responses": 4, "http_attempts": 5, "http_failed": 1,
+        "search_unconfirmed": 2, "unknown_http_attempts": 0,
+    }
+    later = GeminiUsageLedger(session_factory, clock=lambda: NOW + timedelta(days=30))
+    assert set(later.quota_summary().values()) == {0}
+
+
 def test_existing_usage_rows_migrate_to_legacy_purpose(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'legacy-usage.sqlite'}")
     try:
@@ -432,22 +450,19 @@ def test_quota_shows_local_budget_even_when_monitoring_is_unavailable(session_fa
     lookup_id = store.reserve("gemini-3.1-flash-lite", True, purpose="instrument_lookup")
     complete(store, lookup_id)
     text = _quota_status(UnavailableReader())
-    assert "Wykorzystanie limitu: 55/4000" in text
-    assert "Potwierdzone w zaimportowanym billingu" not in text
-    assert "Search z metadanych odpowiedzi Gemini: 3" in text
-    assert "Szacowane jednostki Search: 3" in text
-    assert "Pozostalo: 3945; rezerwa na probe: 3" in text
-    assert "Cel | HTTP | Search z odpowiedzi | Szacowane" in text
-    assert "ask | 0 | 0 | 3" in text
-    assert "instrument_lookup | 1 | 3 | 0" in text
-    assert "UTC:" not in text
-    assert "Bez narzutu na zapytania" not in text
-    assert "Lokalna ochrona, nie saldo billingu" not in text
-    assert "+ 20%" not in text
-    assert "UNKNOWN" in text
+    assert "- used: 55 / 4000" in text
+    assert "- queries: 3" in text
+    assert "- estimated units: 3" in text
+    assert "- remaining: 3945" in text
+    assert "- responses: 1" in text
+    assert "- attempts: 1" in text
+    assert "- failed: 0" in text
+    assert "monitoring unavailable" in text
+    assert "Cel | HTTP" not in text
 
 
-def test_quota_only_mentions_unknown_http_status_when_nonzero(monkeypatch):
+@pytest.mark.parametrize("unknown", [0, 1])
+def test_quota_only_mentions_unknown_http_status_when_nonzero(monkeypatch, unknown):
     from telegram_bot import _quota_status
 
     class Store:
@@ -459,12 +474,11 @@ def test_quota_only_mentions_unknown_http_status_when_nonzero(monkeypatch):
             }
 
         @staticmethod
-        def usage_by_purpose():
-            return [{
-                "purpose": "legacy", "http_attempts": 0,
-                "unknown_http_attempts": 1, "observed_queries": 0,
-                "estimated_units": 3,
-            }]
+        def quota_summary():
+            return {
+                "responses": 0, "http_attempts": 0, "http_failed": 0,
+                "unknown_http_attempts": unknown, "search_unconfirmed": 0,
+            }
 
     monkeypatch.setattr(
         "services.llm.usage_ledger.GeminiUsageLedger.from_env", lambda: Store(),
@@ -475,8 +489,8 @@ def test_quota_only_mentions_unknown_http_status_when_nonzero(monkeypatch):
             raise TimeoutError("fixture")
 
     text = _quota_status(UnavailableReader())
-    assert "legacy | 0 (+1 HTTP status nieznany) | 0 | 3" in text
-    assert "historycznych bez statusu HTTP" not in text
+    assert ("HTTP attempt status unknown for 1 event" in text) == bool(unknown)
+    assert "search confirmation missing" not in text
 
 
 def test_concurrent_reservations_cannot_oversubscribe_budget(session_factory, tmp_path):

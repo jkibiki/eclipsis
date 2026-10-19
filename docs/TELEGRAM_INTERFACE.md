@@ -19,9 +19,27 @@ Obsługiwane komendy:
 | `/ask PYTANIE` | Web search → lokalne formatowanie, bez zmian portfela; błędy są natychmiast zgłaszane ([ERROR_HANDLING.md](ERROR_HANDLING.md)) |
 | `/daily [portfolio\|watchlist\|SYMBOL]` | Reczny briefing obu list, wybranej listy lub jednego symbolu z tych list: osobna wiadomosc na instrument, ostrzezenie przy braku Search, na koniec raport `/quota`; bez harmonogramu i automatycznego retry |
 | `/status` | Liczba błędów w ostatniej godzinie, ostatnie błędy i wynik health checku |
-| `/quota` | Wspólny lokalny licznik prób, budżet Search rolling 30 dni (4000) i tekstowa tabelka celów: HTTP, zapytania Search z odpowiedzi Gemini i szacowane jednostki. Bez osobnego wiersza ręcznego baseline'u i powielonych zakresów dat; osobno Cloud Monitoring |
+| `/quota` | Kompaktowy raport Quota status: Search, Gemini, HTTP oraz warunkowe Notes; wspólne okno rolling 30 dni, bez tabeli celów i szczegółów konfiguracji/GCP |
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
+
+Raport `/quota` ma nagłówek `📊 Quota status` i sekcje `🔎 Search`,
+`🤖 Gemini`, `🌐 HTTP`; `⚠️ Notes` pojawia się tylko przy uwagach.
+Wszystkie liczniki obejmują ostatnie 30 dni:
+
+- Search `used` zawiera import billingowy, zapytania z API i szacunki;
+  `remaining` to pozostały lokalny budżet, a `queries` to liczba zapytań
+  z metadanych API, nie liczba odpowiedzi ani potwierdzone saldo GCP.
+- Gemini `responses` liczy zakończone sukcesem zdarzenia API, bez importu
+  billingowego. `estimated units` to wyłącznie szacowana część budżetu Search,
+  nie całe `used` i nie tokeny Gemini.
+- HTTP `attempts` liczy zdarzenia z potwierdzonym wysłaniem HTTP; `failed`
+  to wysłane próby zakończone błędem. Niewysłane i oczekujące rezerwacje
+  nie są automatycznie traktowane jako błędy HTTP.
+- Notes wskazuje udane odpowiedzi z włączonym Search bez dodatniej liczby
+  zapytań w metadanych oraz historycznie nieznany status wysłania HTTP.
+  Niedostępny lub nieaktualny Monitoring daje uwagę, ale nie zastępuje
+  lokalnych liczników. Brak danych rejestru daje `unavailable`, nie zero.
 
 Reczny briefing uruchamia sie komenda `/daily` w prywatnej rozmowie uprawnionego
 uzytkownika. Bez argumentu obejmuje portfolio i watchliste; `/daily portfolio`

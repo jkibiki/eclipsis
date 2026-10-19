@@ -5,6 +5,18 @@ Ostatnia aktualizacja: 2026-10-19.
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
+- 2026-10-19: lokalnie przygotowano kompaktowy `/quota` według wzoru operatora:
+  Quota status, Search (used/remaining/queries), Gemini (responses/estimated
+  units), HTTP (attempts/failed), warunkowe Notes. Ten sam format po `/daily`.
+  Okno wszystkich liczników: 30 dni; bez tabeli celów, konfiguracji i szczegółów
+  GCP. Nowy agregat rejestru odróżnia odpowiedzi success, wysłane próby HTTP,
+  błędy, brak dodatnich Search queries i historycznie nieznane wysłanie HTTP.
+  Brak migracji i zmian naliczania budżetu; estimated units pozostaje wyłącznie
+  częścią szacowaną, nie całym used. Niedostępne dane oznaczane unavailable.
+  Regresja Telegram/ledger/manual: 181 passed; końcowe testy quota: 15 passed.
+  Pełna regresja Windows: 852 passed, 1 deselected (znany test nazwy pliku
+  z newline); backup pominięty przez zależność fcntl. Diagnostyka bez błędów.
+  Bez live Gemini/Telegram, commita, push i wdrożenia; produkcyjna baza bez zmian.
 - 2026-10-18: zdarzenia Gemini mają `purpose` i `http_sent`; `ask` jest
   domyślne, a instrument lookup i daily briefing ustawiają własne etykiety.
   `/quota` pokazuje próby HTTP, Search i szacunki wg purpose za rolling 30 dni;

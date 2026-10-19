@@ -1,6 +1,7 @@
 import logging
 import json
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -282,10 +283,12 @@ def test_daily_uses_real_runner_with_mocked_gemini_and_no_local_llm(
     for index, symbol in enumerate(symbols, 1):
         assert symbol in telegram.messages[index][1]
         assert ("brak potwierdzenia" in telegram.messages[index][1]) == (index == 1)
-    assert "GEMINI / SEARCH" in telegram.messages[-1][1]
-    assert f"Wykorzystanie limitu: {3 + len(symbols) - 1}/4000" in telegram.messages[-1][1]
-    assert f"Search z metadanych odpowiedzi Gemini: {len(symbols) - 1}" in telegram.messages[-1][1]
-    assert "Szacowane jednostki Search: 3" in telegram.messages[-1][1]
+    assert "📊 Quota status" in telegram.messages[-1][1]
+    assert f"- used: {3 + len(symbols) - 1} / 4000" in telegram.messages[-1][1]
+    assert f"- queries: {len(symbols) - 1}" in telegram.messages[-1][1]
+    assert "- estimated units: 3" in telegram.messages[-1][1]
+    assert f"- responses: {len(symbols)}" in telegram.messages[-1][1]
+    assert "search confirmation missing for 1 response" in telegram.messages[-1][1]
     assert telegram.parse_modes[-1] == "HTML"
     db.expire_all()
     records = db.scalars(select(Briefing)).all()
@@ -422,86 +425,42 @@ def test_commands_cover_start_health_portfolio_and_watchlist():
     assert backend.calls == ["health", "portfolio", "watchlist"]
 
 
-@pytest.mark.parametrize(
-    ("router", "search", "router_label", "search_label"),
-    [
-        (None, None, "OFF", "OFF"),
-        ("true", "false", "ON", "OFF"),
-        ("false", "true", "OFF", "ON"),
-        ("1", "yes", "ON", "ON"),
-        ("yes", "1", "ON", "ON"),
-        ("TRUE", "YES", "ON", "ON"),
-        ("no", "0", "OFF", "OFF"),
-    ],
-)
-def test_quota_command_is_private_best_effort_and_keeps_local_count_separate(
-    monkeypatch, router, search, router_label, search_label,
-):
-    import telegram_bot
-
-    for name, value in (
-        ("GEMINI_SEARCH_ROUTER_ENABLED", router),
-        ("GEMINI_API_GOOGLE_SEARCH", search),
-    ):
-        if value is None:
-            monkeypatch.delenv(name, raising=False)
-        else:
-            monkeypatch.setenv(name, value)
-
-    class LocalLimiter:
-        limit = 100
-
-        @staticmethod
-        def clock():
-            return datetime(2026, 10, 15, 12, tzinfo=timezone.utc)
-
-        @staticmethod
-        def current_count():
-            return 3
-
-    class FailingReader:
-        def read(self):
-            raise TimeoutError("monitoring unavailable")
-
-    monkeypatch.setattr(
-        telegram_bot, "DailyUsageLimiter",
-        type("LimiterFactory", (), {"from_env": staticmethod(lambda *args: LocalLimiter())}),
+def test_quota_command_matches_compact_layout_and_requires_private_chat(monkeypatch):
+    ledger = SimpleNamespace(
+        snapshot=lambda: {
+            "used": 229, "limit": 4000, "remaining": 3771,
+            "observed_queries": 44, "estimated_units": 136,
+        },
+        quota_summary=lambda: {
+            "responses": 18, "http_attempts": 19, "http_failed": 1,
+            "search_unconfirmed": 1, "unknown_http_attempts": 0,
+        },
     )
+    monkeypatch.setattr("services.llm.usage_ledger.GeminiUsageLedger.from_env", lambda: ledger)
+    reader = SimpleNamespace(read=lambda: SimpleNamespace(status="stale"))
     telegram, backend = FakeTelegram(), FakeBackend()
     handle_message(
         telegram_message("/quota"), 42, backend, telegram,
-        quota_reader=FailingReader(),
+        quota_reader=reader,
     )
-    assert "Lokalne próby API: 3/100" in telegram.messages[0][1]
-    assert "UNKNOWN" in telegram.messages[0][1]
-    assert "błąd odczytu" in telegram.messages[0][1]
-    assert (
-        f"\n\nKONFIGURACJA\n• Router: {router_label}\n"
-        f"• Google Search: {search_label}\n"
-    ) in telegram.messages[0][1]
+    assert telegram.messages[0][1] == (
+        "📊 Quota status\n\n🔎 Search\n- used: 229 / 4000\n"
+        "- remaining: 3771\n- queries: 44\n\n🤖 Gemini\n"
+        "- responses: 18\n- estimated units: 136\n\n🌐 HTTP\n"
+        "- attempts: 19\n- failed: 1\n\n⚠️ Notes\n"
+        "- search confirmation missing for 1 response\n- monitoring may be delayed"
+    )
+    assert telegram.parse_modes == ["HTML"]
     assert backend.calls == []
 
     handle_message(
         telegram_message("/quota", chat_type="group"), 42, backend, telegram,
-        quota_reader=FailingReader(),
+        quota_reader=reader,
     )
     assert telegram.messages[-1][1] == "Dla bezpieczeństwa użyj bota w prywatnej rozmowie."
 
 
 def test_quota_does_not_reconcile_different_remote_and_local_units(monkeypatch):
-    import telegram_bot
-
-    class LocalLimiter:
-        limit = 100
-
-        @staticmethod
-        def clock():
-            return datetime(2026, 10, 15, 12, tzinfo=timezone.utc)
-
-        @staticmethod
-        def current_count():
-            return 3
-
     observed = datetime(2026, 10, 15, 19, 1, tzinfo=timezone.utc)
     observation = type("Observation", (), {
         "metric_type": "generativelanguage.googleapis.com/quota/search/usage",
@@ -524,44 +483,47 @@ def test_quota_does_not_reconcile_different_remote_and_local_units(monkeypatch):
         "reason": None,
     })()
     reader = type("Reader", (), {"read": lambda self: report})()
-    monkeypatch.setattr(
-        telegram_bot, "DailyUsageLimiter",
-        type("LimiterFactory", (), {"from_env": staticmethod(lambda *args: LocalLimiter())}),
-    )
-
     telegram = FakeTelegram()
     handle_message(
         telegram_message("/quota"), 42, FakeBackend(), telegram, quota_reader=reader,
     )
     text = telegram.messages[0][1]
     assert telegram.parse_modes[0] == "HTML"
-    assert "Lokalne próby API: 3/100" in text
-    assert "CLOUD MONITORING" in text
-    assert "OKNA POMIARU (UTC)" not in text
-    assert "DARMOWY SEARCH" not in text
-    assert "Pozostały darmowy allowance Google Search" not in text
-    assert "SERIE TELEMETRYCZNE" not in text
-    assert "search/usage" not in text
-    assert "Obserwacja UTC" not in text
-    assert "Pokazano 6 z" not in text
-    assert "\n\nKONFIGURACJA\n" in text
-    assert "generativelanguage.googleapis.com/quota/" not in text
-    assert "903" not in text
+    assert "- used: 0 / 4000" in text
+    assert "- responses: 0" in text
+    assert "- attempts: 0" in text
+    assert "Notes" not in text
+    assert "900" not in text
+    assert "fixture-project" not in text
+    assert "KONFIGURACJA" not in text
 
 
-def test_quota_html_uses_pre_for_table_and_escapes_monitoring_values():
+def test_quota_html_escapes_text_without_adding_a_table():
     from telegram_bot import _format_quota_html
 
-    formatted = _format_quota_html(
-        "CLOUD MONITORING\n• Projekt: <private>\n\n"
-        "Cel | HTTP | Search z odpowiedzi | Szacowane\n"
-        "instrument_lookup | 1 | 3 | 0\n\nKONFIGURACJA"
-    )
-    assert "Projekt: &lt;private&gt;" in formatted
-    assert (
-        "<pre>Cel | HTTP | Search z odpowiedzi | Szacowane\n"
-        "instrument_lookup | 1 | 3 | 0</pre>"
-    ) in formatted
+    formatted = _format_quota_html("📊 Quota status\n\n⚠️ Notes\n- <private> & test")
+    assert "&lt;private&gt; &amp; test" in formatted
+    assert "<pre>" not in formatted
+
+
+def test_quota_marks_unavailable_data_instead_of_reporting_zero(monkeypatch):
+    def unavailable():
+        raise ServiceError("fixture", "usage_storage")
+
+    def unavailable_monitoring():
+        raise TimeoutError("fixture")
+
+    monkeypatch.setattr("services.llm.usage_ledger.GeminiUsageLedger.from_env", unavailable)
+    reader = SimpleNamespace(read=unavailable_monitoring)
+    telegram = FakeTelegram()
+    handle_message(telegram_message("/quota"), 42, FakeBackend(), telegram, quota_reader=reader)
+    text = telegram.messages[0][1]
+    assert "- used: unavailable" in text
+    assert "- responses: unavailable" in text
+    assert "- attempts: unavailable" in text
+    assert "usage ledger unavailable (ServiceError)" in text
+    assert "monitoring unavailable" in text
+    assert "- used: 0" not in text
 
 
 def test_quota_splits_long_report_without_losing_tail_or_exceeding_message_limit(monkeypatch):

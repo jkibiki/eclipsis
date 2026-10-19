@@ -226,6 +226,30 @@ class GeminiUsageLedger:
         except SQLAlchemyError as exc:
             self._storage_error(exc)
 
+    def quota_summary(self):
+        now = self._now()
+        event = GeminiUsageEvent
+        conditions = {
+            "responses": event.status == "success",
+            "http_attempts": event.http_sent.is_(True),
+            "http_failed": event.http_sent.is_(True) & (event.status == "error"),
+            "search_unconfirmed": (event.status == "success") & event.search_enabled
+            & (func.coalesce(event.search_queries, 0) == 0),
+            "unknown_http_attempts": event.http_sent.is_(None),
+        }
+        try:
+            with self._factory()() as session:
+                row = session.execute(select(*(
+                    func.coalesce(func.sum(case((condition, 1), else_=0)), 0).label(name)
+                    for name, condition in conditions.items()
+                )).where(
+                    event.source == "api",
+                    event.started_at > now - timedelta(days=30),
+                )).mappings().one()
+                return dict(row)
+        except SQLAlchemyError as exc:
+            self._storage_error(exc)
+
     def usage_by_purpose(self, days=30):
         if not 1 <= days <= 3650:
             raise ValueError("days must be between 1 and 3650")
