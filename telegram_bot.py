@@ -839,8 +839,8 @@ def _quota_status(reader) -> str:
     )
     lines.extend(["", "KONFIGURACJA"])
     lines.append(
-        f"• Router: {'włączony' if router_enabled else 'wyłączony'}\n"
-        f"• Google Search: {'włączony' if search_enabled else 'wyłączony'}\n"
+        f"• Router: {'ON' if router_enabled else 'OFF'}\n"
+        f"• Google Search: {'ON' if search_enabled else 'OFF'}\n"
         "• Model: " + (
             "brak — allowance nie jest zweryfikowane; skonfigurowane modele: "
             f"monthly={os.getenv('GEMINI_SEARCH_MONTHLY_MODEL', '') or 'brak'}"
