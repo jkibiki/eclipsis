@@ -413,8 +413,31 @@ def test_commands_cover_start_health_portfolio_and_watchlist():
     assert backend.calls == ["health", "portfolio", "watchlist"]
 
 
-def test_quota_command_is_private_best_effort_and_keeps_local_count_separate(monkeypatch):
+@pytest.mark.parametrize(
+    ("router", "search", "router_label", "search_label"),
+    [
+        (None, None, "OFF", "OFF"),
+        ("true", "false", "ON", "OFF"),
+        ("false", "true", "OFF", "ON"),
+        ("1", "yes", "ON", "ON"),
+        ("yes", "1", "ON", "ON"),
+        ("TRUE", "YES", "ON", "ON"),
+        ("no", "0", "OFF", "OFF"),
+    ],
+)
+def test_quota_command_is_private_best_effort_and_keeps_local_count_separate(
+    monkeypatch, router, search, router_label, search_label,
+):
     import telegram_bot
+
+    for name, value in (
+        ("GEMINI_SEARCH_ROUTER_ENABLED", router),
+        ("GEMINI_API_GOOGLE_SEARCH", search),
+    ):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
 
     class LocalLimiter:
         limit = 100
@@ -443,6 +466,10 @@ def test_quota_command_is_private_best_effort_and_keeps_local_count_separate(mon
     assert "Lokalne próby API: 3/100" in telegram.messages[0][1]
     assert "UNKNOWN" in telegram.messages[0][1]
     assert "błąd odczytu" in telegram.messages[0][1]
+    assert (
+        f"\n\nKONFIGURACJA\n• Router: {router_label}\n"
+        f"• Google Search: {search_label}\n"
+    ) in telegram.messages[0][1]
     assert backend.calls == []
 
     handle_message(
