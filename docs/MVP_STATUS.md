@@ -2,6 +2,17 @@
 
 Ostatnia aktualizacja: 2026-10-19.
 
+- 2026-10-19,12:34:25Z: FINAL wdrozenia quota/fallback/4miejsca:
+  a818343 wypchniety na main; CI39252754158 SUCCESS deployed dokladnie tenSHA.
+  Powdrozeniowo potwierdzone PostgreSQL:portfolios/transactions quantity13,4,
+  avg_purchase_price/price17,4. API zwraca cztery miejsca; health i db-check200,
+  bot active. Efektywnie tylkoGemini3.1Lite, lokalnyinterpreter15s,
+  cloudintentGemini3.1Lite15s. Quota bez Monitoringu. Kopia przed migracja
+  zweryfikowana; rekordow wymagajacych zaokraglenia0. Brak live wywolan
+  modeli lub testowych zapisow do portfolio/watchlisty w tej zmianie.
+  Testy879Windows/880PiSQLite/235osobnyPostgreSQL; tymczasowe bazy i worktree
+  usuniete. Szczegoly kopii i zakresu ponizej. Produkcyjna migracja zakonczona.
+
 - 2026-10-19: operator zatwierdzil commit/push/CI dla quota bez Monitoringu,
   fallbacku interpretera i precyzji4/4 oraz rezygnacje z Gemini3.8.
   Quota nie tworzy ani nie odczytuje CloudMonitoring. Lokalny interpreter
