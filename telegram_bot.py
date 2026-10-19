@@ -684,7 +684,9 @@ def _search_instrument(
         "symbol (provider-compatible ticker), name (official issuer/fund name), asset_type "
         "(STOCK or ETF), currency (ISO 4217), and exchange. Do not guess a ticker. If the exact "
         "listing cannot be verified, use confidence 0. For Warsaw Stock Exchange (WSE/GPW), "
-        "use the provider suffix .WA, e.g. PZU.WA."
+        "use the provider suffix .WA, e.g. PZU.WA. For XETRA, use the provider suffix .DE, "
+        "e.g. 2B77.DE. For London Stock Exchange (LSE/XLON), use the provider suffix .L, "
+        "e.g. VOD.L. Keep the currency of the specific listing; do not infer it from the exchange."
     )
     from services.llm.usage_ledger import search_purpose
 
@@ -718,6 +720,22 @@ def _search_instrument(
     ):
         suggestion = InstrumentSuggestion.model_validate({
             **suggestion.model_dump(), "symbol": f"{suggestion.symbol}.WA",
+        })
+    elif (
+        "xetra" in exchange_tokens
+        and "." not in suggestion.symbol
+        and "/" not in suggestion.symbol
+    ):
+        suggestion = InstrumentSuggestion.model_validate({
+            **suggestion.model_dump(), "symbol": f"{suggestion.symbol}.DE",
+        })
+    elif (
+        (bool(exchange_tokens & {"lse", "xlon"}) or "london stock exchange" in exchange)
+        and "." not in suggestion.symbol
+        and "/" not in suggestion.symbol
+    ):
+        suggestion = InstrumentSuggestion.model_validate({
+            **suggestion.model_dump(), "symbol": f"{suggestion.symbol}.L",
         })
     checked_sources = tuple(
         {"title": item["title"], "uri": item["uri"]}

@@ -1,5 +1,6 @@
 import json
 from decimal import Decimal
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -271,12 +272,12 @@ def test_unknown_portfolio_instrument_uses_grounded_search_and_confirmation(bot,
     assert holding["avg_purchase_price"] == "51.7000"
 
 
-@pytest.mark.parametrize("symbol", ["7XPS.DE", "BSP"])
+@pytest.mark.parametrize("symbol,exchange", [("7XPS.DE", "XETRA"), ("BSP", "OTHER")])
 @pytest.mark.parametrize("template", ["/watch {}", "dodaj {} do watcha"])
-def test_watchlist_add_registers_search_mapping_before_daily(bot, client, session_factory, symbol, template):
+def test_watchlist_add_registers_search_mapping_before_daily(bot, client, session_factory, symbol, exchange, template):
     search = InstrumentSearch(json.dumps({
         "confidence": 0.99, "symbol": symbol, "name": "Test ETF",
-        "asset_type": "ETF", "currency": "EUR", "exchange": "XETRA",
+        "asset_type": "ETF", "currency": "EUR", "exchange": exchange,
     }))
     send(bot, template.format(symbol.lower()), web_search=search)
     assert len(search.calls) == 1
@@ -295,6 +296,74 @@ def test_watchlist_add_registers_search_mapping_before_daily(bot, client, sessio
         }]
         assert inspect_targets(session, selection=symbol.lower()) == expected
         assert inspect_targets(session, selection="watchlist") == expected
+
+
+@pytest.mark.parametrize("candidate,exchange", [
+    ("2B77", "XETRA"), ("2B77", "Deutsche Boerse Xetra"), ("2B77.DE", "XETRA"),
+])
+def test_xetra_search_candidate_uses_provider_suffix_before_registration(bot, client, monkeypatch, candidate, exchange):
+    from prices.router import PriceProviderRouter
+
+    class Provider:
+        def __init__(self):
+            self.symbols = []
+
+        def get_daily_quote(self, symbol):
+            self.symbols.append(symbol)
+            assert symbol == "2B77.DE"
+            return SimpleNamespace(currency="EUR")
+
+    provider = Provider()
+    monkeypatch.setattr(PriceProviderRouter, "get_daily_quote", provider.get_daily_quote)
+    monkeypatch.setitem(
+        app.dependency_overrides, get_price_provider, lambda: PriceProviderRouter({}),
+    )
+    search = InstrumentSearch(json.dumps({
+        "confidence": 0.99, "symbol": candidate, "name": "iShares Ageing Population UCITS ETF",
+        "asset_type": "ETF", "currency": "EUR", "exchange": exchange,
+    }))
+    model = Model(model_plan(actions=[{
+        "type": "portfolio_add", "instrument_query": "ageging populayion 2b77.de",
+        "quantity": "234.4352", "avg_price": "9.1410", "currency": "EUR",
+    }]))
+    send(
+        bot, "Dodaj do portfolio etf ageging populayion 2b77.de wolumen 234.4352 po cenie 9.1410 euro",
+        llm=model, web_search=search,
+    )
+    assert bot[2].pending.catalog_instrument.symbol == "2B77.DE"
+    assert client.get("/portfolio/2B77.DE").status_code == 404
+    confirm(bot)
+    assert provider.symbols == ["2B77.DE"]
+    holding = client.get("/portfolio/2B77.DE").json()
+    assert holding["quantity"] == "234.4352"
+    assert holding["avg_purchase_price"] == "9.1410"
+    assert holding["currency"] == "EUR"
+
+
+@pytest.mark.parametrize("candidate,exchange,expected", [
+    ("UKTEST", "LSE", "UKTEST.L"),
+    ("UKTEST", "XLON", "UKTEST.L"),
+    ("UKTEST", "London Stock Exchange", "UKTEST.L"),
+    ("UKTEST.L", "LSE", "UKTEST.L"),
+    ("UKTEST.DE", "LSE", "UKTEST.DE"),
+])
+@pytest.mark.parametrize("currency", ["GBP", "USD"])
+def test_london_search_candidate_preserves_listing_currency_and_existing_suffix(
+    bot, client, candidate, exchange, expected, currency,
+):
+    search = InstrumentSearch(json.dumps({
+        "confidence": 0.99, "symbol": candidate, "name": "Example Listed Fund",
+        "asset_type": "ETF", "currency": currency, "exchange": exchange,
+    }))
+    send(bot, f"/watch {expected}", web_search=search)
+    assert bot[2].pending.catalog_instrument.symbol == expected
+    assert bot[2].pending.catalog_instrument.currency == currency
+    assert client.get(f"/instruments/{expected}").status_code == 404
+    assert client.get(f"/watchlist/{expected}").status_code == 404
+    confirm(bot)
+    instrument = client.get(f"/instruments/{expected}").json()
+    assert instrument["currency"] == currency
+    assert client.get(f"/watchlist/{expected}").status_code == 200
 
 
 def test_cancelled_watch_mapping_does_not_create_catalog_or_watchlist_entry(bot, client):
