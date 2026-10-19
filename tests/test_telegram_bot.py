@@ -39,7 +39,7 @@ class FakeBackend:
             "items": [
                 {
                     "symbol": "VWCE",
-                    "quantity": "10.000000",
+                    "quantity": "10.0000",
                     "avg_purchase_price": "108.00",
                     "currency": "EUR",
                 }
@@ -288,7 +288,7 @@ def test_daily_uses_real_runner_with_mocked_gemini_and_no_local_llm(
     assert f"• Zapytania z metadanych Gemini: {len(symbols) - 1}" in telegram.messages[-1][1]
     assert "• Szacowane jednostki: 3" in telegram.messages[-1][1]
     assert "Briefingi" in telegram.messages[-1][1]
-    assert "monitoring może być opóźniony" in telegram.messages[-1][1]
+    assert "Monitoring" not in telegram.messages[-1][1]
     assert telegram.parse_modes[-1] == "HTML"
     db.expire_all()
     records = db.scalars(select(Briefing)).all()
@@ -419,10 +419,24 @@ def test_commands_cover_start_health_portfolio_and_watchlist():
     assert telegram.messages[0][1].startswith("Eclipsis jest gotowy.")
     assert telegram.messages[1][1] == "Backend działa."
     assert telegram.messages[2][1] == (
-        "Portfel (1):\nVWCE: 10.000000, średnia 108.00 EUR\n  cena: brak danych"
+        "Portfel (1):\nVWCE: 10.0000, średnia 108.00 EUR\n  cena: brak danych"
     )
     assert telegram.messages[3][1] == "Watchlista (1):\nVWCE\n  cena: brak danych"
     assert backend.calls == ["health", "portfolio", "watchlist"]
+
+
+def test_quota_never_constructs_or_reads_cloud_monitoring(monkeypatch):
+    def unexpected_monitoring():
+        pytest.fail("Quota must not instantiate Cloud Monitoring")
+
+    monkeypatch.setattr("services.llm.cloud_monitoring.default_monitoring_reader", unexpected_monitoring)
+    telegram = FakeTelegram()
+    handle_message(telegram_message("/quota"), 42, FakeBackend(), telegram)
+    text = telegram.messages[0][1]
+    assert "Monitoring" not in text
+    assert "Ostatnia próbka" not in text
+    assert "Projekt:" not in text
+    assert "Status limitów" in text
 
 
 def test_quota_command_matches_compact_layout_and_requires_private_chat(monkeypatch):
@@ -466,9 +480,7 @@ def test_quota_command_matches_compact_layout_and_requires_private_chat(monkeypa
         f"{'Briefingi':<12} {3:>4} {0:>7} {9:>10}\n"
         f"{'Mapowanie':<12} {1:>4} {0:>7} {3:>10}\n"
         f"{'Historyczne':<12} {17:>4} {12:>7} {33:>10}</pre>\n\n"
-        "⚙️ Konfiguracja\n• Router: OFF\n• Google Search: ON\n\n"
-        "⚠️ Monitoring\n• Dane nieaktualne\n• Ostatnia próbka: około 58 min temu\n"
-        "• Źródło: Google Cloud Monitoring\n• Projekt: fixture-project"
+        "⚙️ Konfiguracja\n• Router: OFF\n• Google Search: ON"
     )
     assert telegram.parse_modes == ["HTML"]
     assert backend.calls == []
@@ -514,8 +526,8 @@ def test_quota_does_not_reconcile_different_remote_and_local_units(monkeypatch):
     assert "Brak danych o wywołaniach API." in text
     assert "⚠️ Uwagi" not in text
     assert "900" not in text
-    assert "📡 Monitoring\n• Dane aktualne" in text
-    assert "fixture-project" in text
+    assert "Monitoring" not in text
+    assert "fixture-project" not in text
     assert "search/usage" not in text
 
 
@@ -545,7 +557,7 @@ def test_quota_marks_unavailable_data_instead_of_reporting_zero(monkeypatch):
     assert "• Wykorzystano: niedostępne" in text
     assert "• Pozostało: niedostępne" in text
     assert "Rejestr zużycia niedostępny (ServiceError)" in text
-    assert "monitoring może być opóźniony" in text
+    assert "Monitoring" not in text
     assert "• Wykorzystano: 0" not in text
 
 

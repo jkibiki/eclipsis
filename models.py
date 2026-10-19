@@ -32,8 +32,8 @@ class Portfolio(Base):
     id = Column(Integer, primary_key=True)
     symbol = Column(String(20), unique=True, index=True, nullable=False)
     name = Column(String(255), nullable=True)
-    quantity = Column(Numeric(15, 6), nullable=False)
-    avg_purchase_price = Column(Numeric(15, 2), nullable=False)
+    quantity = Column(Numeric(13, 4), nullable=False)
+    avg_purchase_price = Column(Numeric(17, 4), nullable=False)
     currency = Column(String(3), default="PLN")
     purchase_date = Column(DateTime, default=datetime.utcnow)
     notes = Column(Text, nullable=True)
@@ -112,8 +112,8 @@ class Transaction(Base):
     portfolio_id = Column(Integer, ForeignKey("portfolios.id"), nullable=False)
     symbol = Column(String(20), nullable=False)
     transaction_type = Column(String(10), nullable=False)  # BUY, SELL, DIVIDEND
-    quantity = Column(Numeric(15, 6), nullable=False)
-    price = Column(Numeric(15, 2), nullable=False)
+    quantity = Column(Numeric(13, 4), nullable=False)
+    price = Column(Numeric(17, 4), nullable=False)
     total = Column(Numeric(18, 2), nullable=False)
     currency = Column(String(3), default="PLN")
     date = Column(DateTime, nullable=False)
@@ -280,9 +280,44 @@ class GeminiUsageEvent(Base):
 def init_db():
     """Utwórz wszystkie tabele"""
     Base.metadata.create_all(bind=engine)
+    upgrade_financial_precision(engine)
     upgrade_price_history(engine)
     upgrade_gemini_usage_events(engine)
     print("✅ Tabele utworzone w PostgreSQL")
+
+
+def upgrade_financial_precision(bind):
+    targets = {
+        "portfolios": {"quantity": Numeric(13, 4), "avg_purchase_price": Numeric(17, 4)},
+        "transactions": {"quantity": Numeric(13, 4), "price": Numeric(17, 4)},
+    }
+    with bind.begin() as connection:
+        changes = []
+        for table, fields in targets.items():
+            columns = {column["name"]: column["type"] for column in inspect(connection).get_columns(table)}
+            for name, target in fields.items():
+                current = columns[name]
+                if (getattr(current, "precision", None), getattr(current, "scale", None)) != (
+                    target.precision, target.scale,
+                ):
+                    changes.append((table, name, target))
+        if not changes:
+            return
+        if bind.dialect.name == "postgresql":
+            connection.execute(text("LOCK TABLE portfolios, transactions IN ACCESS EXCLUSIVE MODE"))
+        for table, name, target in changes:
+            if connection.scalar(text(
+                f"SELECT 1 FROM {table} WHERE {name} <> ROUND({name}, 4) LIMIT 1"
+            )) is not None:
+                raise ValueError(
+                    f"Cannot migrate {table}.{name}: existing values exceed four decimal places; "
+                    "review them explicitly before changing precision"
+                )
+        if bind.dialect.name == "postgresql":
+            for table, name, target in changes:
+                connection.execute(text(
+                    f"ALTER TABLE {table} ALTER COLUMN {name} TYPE NUMERIC({target.precision}, 4)"
+                ))
 
 
 def upgrade_price_history(bind):

@@ -186,7 +186,7 @@ def test_manual_run_records_two_notes_and_digest_without_portfolio_mutation(db, 
     assert "https://example.com/report" in result["preview"]
     db.expire_all()
     assert db.scalar(select(Portfolio.quantity)) == 136
-    assert str(db.scalar(select(Portfolio.avg_purchase_price))) == "38.99"
+    assert str(db.scalar(select(Portfolio.avg_purchase_price))) == "38.9900"
     assert db.scalar(select(WatchedInstrument.symbol)) == "BBB"
     digest = db.get(Briefing, result["daily_digest_id"])
     assert set(digest.payload["source_briefing_ids"]) == set(result["note_ids"])

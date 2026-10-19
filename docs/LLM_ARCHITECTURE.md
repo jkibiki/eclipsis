@@ -30,13 +30,13 @@ imports from environment values.
 | `WEB_SEARCH_ENGINE` | `gemini` (API, default), `gemini_browser` (legacy Selenium), or `copilot` |
 | `GEMINI_API_KEY` | Required Gemini API key, read from the environment |
 | `ECLIPSIS_PROMPTS_FILE` | Optional prompt TOML path; empty uses `config/prompts.toml`. Relative paths resolve from the project root. Content reloads on each query; changing the environment path requires a service restart |
-| `GEMINI_API_MODELS`, `GEMINI_API_TIMEOUT` | Ordered list: `gemini-3.1-flash-lite,gemini-3.8-flash`, selected by the operator on 2026-10-17. First is primary; second is tried on timeout, 5xx, 404 or 429. No quality-based automatic escalation. Router mode uses explicit tier overrides; timeout per model is 30 seconds |
+| `GEMINI_API_MODELS`, `GEMINI_API_TIMEOUT` | Operator configuration: only `gemini-3.1-flash-lite`, no automatic 3.8 backup. The adapter still supports explicitly supplied lists for diagnostics. Router mode uses explicit tier overrides; research timeout per model is 30 seconds |
 | `GEMINI_API_GOOGLE_SEARCH` | Google Search grounding (`false` by default); explicitly enabling Search may incur charges, and token generation may also be billable |
 | `GEMINI_SEARCH_30D_LIMIT` | Local rolling 30-day protection budget: default/max 4000, 20% below the operator's reference 5000; not a verified provider allowance. Cannot be disabled with 0 |
 | `GEMINI_SEARCH_RESERVATION` | Units reserved atomically before each Search-enabled attempt: default 3, between 1 and the local limit |
 | `GEMINI_API_DAILY_LIMIT` | Max Gemini HTTP requests per Pacific day, resetting at midnight `America/Los_Angeles` (PST/PDT, DST-aware), matching [Google RPD limits](https://ai.google.dev/gemini-api/docs/rate-limits). Default `100`, `0` = no limit. Every model attempt and retry counts. Counted atomically in the `api_usage` table (needs `DATABASE_URL` reachable from the bot); if the database is unavailable, requests are rejected |
 | `GEMINI_SEARCH_ROUTER_ENABLED` | Strict search-allowance router (`false` by default). Requires explicit Search opt-in; current Monitoring quota metrics do not prove remaining free Search allowance, so routed `/ask` requests are blocked as UNKNOWN |
-| `GEMINI_MONITORING_PROJECT_ID` | Optional GCP project for read-only `/quota` telemetry; ADC is used, never the Gemini API key |
+| `GEMINI_MONITORING_PROJECT_ID` | Optional GCP project for read-only telemetry used by strict routing; ADC is used, never the Gemini API key. `/quota` does not read or display Monitoring |
 | `GEMINI_MONITORING_CACHE_SECONDS`, `GEMINI_MONITORING_MAX_AGE_SECONDS` | Bounded Monitoring cache (60 s) and freshness threshold (900 s) |
 | `GEMINI_SEARCH_MONTHLY_MODEL` | Operator-selected Gemini 3+ monthly-pool model ID; blank until explicitly configured |
 | `GEMINI_SEARCH_MONTHLY_MARGIN` | Margin in the verified monthly allowance's own units (100); not a hard zero-overage guarantee |
@@ -46,6 +46,8 @@ imports from environment values.
 | `CHROMIUM_BINARY`, `CHROMEDRIVER_PATH` | Optional legacy browser paths; otherwise detected on PATH |
 | `LOCAL_LLM_ENGINE` | `none` (default), `ollama`, or `lm_studio` |
 | `LOCAL_LLM_FALLBACK` | Optional alternative local adapter |
+| `TELEGRAM_INTENT_LOCAL_TIMEOUT` | Local intent interpreter timeout, default 15 seconds; does not change other formatting calls |
+| `TELEGRAM_INTENT_GEMINI_MODEL`, `TELEGRAM_INTENT_GEMINI_TIMEOUT` | One intent-only fallback to `gemini-3.1-flash-lite`, default 15 seconds. Explicitly disables Search/router per instance and records `intent_parse` in the usage ledger |
 | `OLLAMA_HOST`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT` | `http://localhost:11434`, `llama3.1:8b`, 60 seconds |
 | `LM_STUDIO_HOST`, `LM_STUDIO_MODEL`, `LM_STUDIO_TIMEOUT` | `http://localhost:1234`, `local-model`, 60 seconds |
 | `LOG_LEVEL`, `LOG_FORMAT`, `LOG_DIR` | INFO, json (or text), ./logs |
@@ -179,8 +181,9 @@ old 32-unit reservations and the old 20% markup do not inflate the new budget.
 The stored `search_units` field is no longer an authoritative aggregate for
 direct SQL reports; use the ledger report to apply the current policy.
 `/quota` uses Polish sections for Search, the separate Pacific-day API
-counter/model, an HTML monospace purpose table, configuration and Monitoring.
-Monitoring does not replace the local counters or establish the provider's
+counter/model, an HTML monospace purpose table and configuration, without
+constructing or reading Monitoring. Strict routing can still use Monitoring
+independently; it does not replace local counters or establish the provider's
 remaining free allowance. Updating this policy does not reconcile billing.
 
 On Pi, `deploy/92-gemini-usage.conf` is installed as a user-systemd drop-in

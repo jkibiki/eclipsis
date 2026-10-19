@@ -22,7 +22,7 @@ from services.llm.base import (
 from services.error_handling import classify
 from services.llm.usage_limit import DailyLimitExceededError, DailyUsageLimiter
 from sqlalchemy.exc import OperationalError
-from services.llm.factory import LOCAL_LLM_ENGINES, WEB_SEARCH_ENGINES
+from services.llm.factory import GeminiIntentLLM, LOCAL_LLM_ENGINES, WEB_SEARCH_ENGINES
 from services.llm.gemini_service import CopilotWebSearchEngine
 from services.logging_config import ComponentFormatter, get_logger, request_id, setup_logging
 
@@ -81,6 +81,54 @@ def test_ollama_json_output_is_opt_in_through_factory(monkeypatch, json_output):
     assert payload.get("format") == ("json" if json_output else None)
 
 
+def test_gemini_intent_fallback_disables_search_and_records_usage(monkeypatch, session_factory):
+    from models import GeminiUsageEvent
+    from sqlalchemy import select
+
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={
+            "candidates": [{"content": {"parts": [{"text": '{"confidence":1}' }]}}],
+            "usageMetadata": {"promptTokenCount": 12, "candidatesTokenCount": 7},
+        })
+
+    monkeypatch.setenv("GEMINI_API_GOOGLE_SEARCH", "true")
+    monkeypatch.setenv("GEMINI_SEARCH_ROUTER_ENABLED", "true")
+    original = GeminiAPIWebSearchEngine
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr("services.llm.factory.GeminiAPIWebSearchEngine", lambda **options: original(
+            api_key="fixture", client=client, **options,
+        ))
+        assert GeminiIntentLLM().format_response("usun BSP", "Return JSON only") == '{"confidence":1}'
+    assert len(requests) == 1
+    assert "tools" not in json.loads(requests[0].content)
+    assert "gemini-3.1-flash-lite" in requests[0].url.path
+    with session_factory() as session:
+        event = session.scalar(select(GeminiUsageEvent))
+        assert event.purpose == "intent_parse"
+        assert event.http_sent is True
+        assert event.search_enabled is False
+        assert event.search_units == 0
+        assert (event.input_tokens, event.output_tokens) == (12, 7)
+
+
+def test_intent_timeout_does_not_change_general_ollama_timeout(monkeypatch):
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={"response": "{}"})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setitem(LOCAL_LLM_ENGINES, "ollama", lambda: OllamaLLMService(timeout=120, client=client))
+        llm_factory("ollama", timeout=15).format_response("source", "instructions")
+        assert requests[-1].extensions["timeout"]["read"] == 15
+        llm_factory("ollama").format_response("source", "instructions")
+        assert requests[-1].extensions["timeout"]["read"] == 120
+
+
 @pytest.mark.parametrize("response,kind", [
     (httpx.Response(401), "auth"),
     (httpx.Response(403), "auth"),
@@ -133,10 +181,10 @@ def test_local_configuration_and_lm_studio_invalid_content(monkeypatch):
             LMStudioLLMService(client=client).format_response("Source", "Instructions")
 
 
-def test_gemini_default_models_are_cost_ordered(monkeypatch):
+def test_gemini_defaults_to_one_model_without_automatic_backup(monkeypatch):
     monkeypatch.delenv("GEMINI_API_MODELS", raising=False)
     engine = GeminiAPIWebSearchEngine(api_key="test-api-key")
-    assert engine.models == ["gemini-3.1-flash-lite", "gemini-3.8-flash"]
+    assert engine.models == ["gemini-3.1-flash-lite"]
 
 
 def test_gemini_api_sends_key_and_returns_generated_text(monkeypatch, caplog):

@@ -19,7 +19,7 @@ Obsługiwane komendy:
 | `/ask PYTANIE` | Web search → lokalne formatowanie, bez zmian portfela; błędy są natychmiast zgłaszane ([ERROR_HANDLING.md](ERROR_HANDLING.md)) |
 | `/daily [portfolio\|watchlist\|SYMBOL]` | Reczny briefing obu list, wybranej listy lub jednego symbolu z tych list: osobna wiadomosc na instrument, ostrzezenie przy braku Search, na koniec raport `/quota`; bez harmonogramu i automatycznego retry |
 | `/status` | Liczba błędów w ostatniej godzinie, ostatnie błędy i wynik health checku |
-| `/quota` | Polski raport Status limitów: Search, Gemini, tabela wywołań według celu, konfiguracja i monitoring; zużycie bez importów billingowych |
+| `/quota` | Polski raport Status limitów: Search, Gemini, tabela wywołań według celu i konfiguracja; bez monitoringu oraz importów billingowych |
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 
@@ -42,8 +42,8 @@ Raport `/quota` ma nagłówek `📊 Status limitów` i polskie sekcje z ikonami:
   API oznacza potwierdzone wysłanie żądania, nie liczbę wyszukiwań Google.
   Cele są tłumaczone: Pytania, Briefingi, Mapowanie, Historyczne. Escapowane
   HTML `<pre>` zachowuje wyrównanie kolumn w Telegramie.
-- Konfiguracja pokazuje Router i Google Search jako ON/OFF. Monitoring
-  pokazuje aktualność, wiek próbki, źródło i projekt, ale nie zmienia zużycia.
+- Konfiguracja pokazuje Router i Google Search jako ON/OFF. Raport nie
+  tworzy ani nie odpytuje Cloud Monitoring i nie pokazuje tej sekcji.
   Brak danych rejestru oznaczamy jako niedostępne, nie zero. Historycznie
   nieznany status wysłania API jest zgłaszany w dodatkowej sekcji Uwagi.
 
@@ -191,6 +191,18 @@ wyłącznie JSON. Nie otrzymuje narzędzi, klienta backendu ani prawa do zapisu.
 Interpreter intencji nie tworzy ani nie zgaduje tickerów. Rozpoznawanie
 instrumentu jest osobnym krokiem; każdy zapis wymaga potwierdzenia.
 
+Lokalny interpreter ma osobny limit `TELEGRAM_INTENT_LOCAL_TIMEOUT=15` s.
+Po błędzie wywołania, pustym wyniku lub niepoprawnym JSON/schemacie następuje
+jedna próba `TELEGRAM_INTENT_GEMINI_MODEL=gemini-3.1-flash-lite`,
+z limitem `TELEGRAM_INTENT_GEMINI_TIMEOUT=15` s. Search i router Search
+są jawnie wyłączone dla tej próby, niezależnie od ustawień researchu.
+Rejestr zapisuje ją jako `intent_parse`, z tokenami i bez zużycia Search.
+Niska pewność poprawnego planu, brak danych finansowych i niejednoznaczny
+instrument wymagają doprecyzowania, nie kolejnego modelu. Wyłączenie
+`TELEGRAM_INTENT_LLM_ENABLED` wyłącza też fallback. Gemini nie wykonuje planów.
+Ilość i cena zakupu przyjmują najwyżej cztery miejsca po przecinku, również
+w zapisie z przecinkiem, np. `0,1234 sztuki po 51,2345 PLN`.
+
 Jeśli nazwy nie ma w katalogu, bot uruchamia Gemini Google Search i pokazuje
 znaleziony symbol oraz plan. Linki grounding są dołączane, jeśli provider je
 zwróci; ich brak nie blokuje propozycji, ale bot wyświetli ostrzeżenie.
@@ -204,12 +216,13 @@ Plan ma `confidence`, `actions[]`, `missing_fields` i obowiązkowe
 `symbol`, `quantity`, `avg_price`, `currency`. Dozwolone typy:
 `watchlist_add`, `watchlist_remove`, `portfolio_add`, `portfolio_remove`.
 Schemat odrzuca inne pola/typy, niepoprawne liczby i więcej niż 4 akcje.
-Próg pewności to **0.85**, a limit wejścia 1000 znaków. Błędny JSON, za niska
-pewność lub awaria modelu nie tworzą propozycji i nigdy nie zapisują danych.
+Próg pewności to **0.85**, a limit wejścia 1000 znaków. Po wyczerpaniu
+fallbacku błędny JSON lub awaria nie tworzą propozycji. Za niska pewność
+wymaga doprecyzowania. Żadna z tych sytuacji nie zapisuje danych.
 
-MVP nie wysyła poleceń inwestycyjnych automatycznie do Gemini ani wyszukiwarki.
-Zdalny fallback i provider search są świadomie odłożone: wymagają osobnego
-opt-in, kontroli prywatności i weryfikacji kandydatów. Włączony LLM nie
+Zdalny fallback otrzymuje wyłącznie polecenie i kontrakt, bez całego portfela
+lub katalogu. Weryfikacja nieznanego instrumentu przez Search pozostaje osobnym
+krokiem. Włączony LLM nie
 omija lokalnego resolvera ani potwierdzeń.
 
 ### Status cen

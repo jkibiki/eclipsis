@@ -22,7 +22,7 @@ from services.error_handling import (
 )
 from services.llm import LocalLLMService, WebSearchEngine, llm_factory, web_search_factory
 from services.llm.base import ServiceError
-from services.llm.cloud_monitoring import default_monitoring_reader
+from services.llm.factory import GeminiIntentLLM
 from services.llm.usage_limit import DailyUsageLimiter, LIMIT_TIMEZONE
 from services.logging_config import get_logger, request_id, setup_logging
 from services.telegram_actions import (
@@ -589,8 +589,11 @@ def _propose_natural_action(
             intent_llm = None
             if use_llm:
                 engine = os.getenv("TELEGRAM_INTENT_LLM_ENGINE", "ollama").strip().lower()
-                intent_llm = llm or llm_factory(engine=engine, json_output=True)
-            parser = IntentParser(intent_llm)
+                intent_llm = llm or llm_factory(
+                    engine=engine, json_output=True,
+                    timeout=float(os.getenv("TELEGRAM_INTENT_LOCAL_TIMEOUT", "15")),
+                )
+            parser = IntentParser(intent_llm, fallback=GeminiIntentLLM() if use_llm else None)
         plan = parser.parse(text)
         plan = ActionPlan.model_validate_json(plan.model_dump_json())
         if plan.confidence < MIN_CONFIDENCE:
@@ -758,7 +761,7 @@ def _component(service: Any, default: str) -> str:
 
 
 def _send_quota_report(telegram, chat_id, reader=None):
-    report = _quota_status(reader or default_monitoring_reader())
+    report = _quota_status(reader)
     formatted = _format_quota_html(report)
     if len(formatted) <= MAX_MESSAGE_LENGTH:
         telegram.send_message(chat_id, formatted, parse_mode="HTML")
@@ -849,23 +852,6 @@ def _quota_status(reader) -> str:
         f"• Router: {'ON' if router_enabled else 'OFF'}",
         f"• Google Search: {'ON' if search_enabled else 'OFF'}",
     ])
-    try:
-        report = reader.read()
-        status = {"ok": "Dane aktualne", "stale": "Dane nieaktualne"}.get(
-            report.status, "Dane niedostępne",
-        )
-        age = getattr(report, "latest_sample_age_seconds", None)
-        freshness = "brak danych" if age is None else (
-            f"{int(age)} s temu" if age < 60 else f"około {round(age / 60)} min temu"
-        )
-        lines.extend([
-            "", f"{'📡' if report.status == 'ok' else '⚠️'} Monitoring",
-            f"• {status}", f"• Ostatnia próbka: {freshness}",
-            "• Źródło: Google Cloud Monitoring",
-            f"• Projekt: {getattr(report, 'project_id', None) or 'nieustawiony'}",
-        ])
-    except Exception:
-        lines.extend(["", "⚠️ Monitoring", "• Dane niedostępne; monitoring może być opóźniony."])
     if notes:
         lines.extend(["", "⚠️ Uwagi", *notes])
     return "\n".join(lines)

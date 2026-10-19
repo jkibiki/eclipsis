@@ -53,16 +53,16 @@ def test_buy_records_transaction_and_updates_holding(
     assert body["portfolio_id"] == holding["id"]
     assert body["symbol"] == "VWCE"
     assert body["transaction_type"] == "BUY"
-    assert body["quantity"] == "5.000000"
-    assert body["price"] == "130.00"
+    assert body["quantity"] == "5.0000"
+    assert body["price"] == "130.0000"
     assert body["total"] == "650.00"
     assert body["currency"] == "EUR"
     assert body["date"] == "2026-09-30T10:00:00"
 
     updated = get_holding(client)
-    assert updated["quantity"] == "15.000000"
+    assert updated["quantity"] == "15.0000"
     # (10 * 100 + 5 * 130) / 15 = 110
-    assert updated["avg_purchase_price"] == "110.00"
+    assert updated["avg_purchase_price"] == "110.0000"
 
 
 def test_buy_rounds_average_price_half_up(
@@ -72,12 +72,12 @@ def test_buy_rounds_average_price_half_up(
     client.post("/transactions", json=transaction(quantity="1", price="100.01"))
     client.post("/transactions", json=transaction(quantity="1", price="100.01"))
 
-    # (10 * 100 + 2 * 100.01) / 12 = 100.001666... -> 100.00
-    assert get_holding(client)["avg_purchase_price"] == "100.00"
+    # (10 * 100 + 2 * 100.01) / 12 = 100.001666... -> 100.0017
+    assert get_holding(client)["avg_purchase_price"] == "100.0017"
 
     client.post("/transactions", json=transaction(quantity="0.5", price="200.00"))
-    # (12 * 100 + 0.5 * 200) / 12.5 = 104.00
-    assert get_holding(client)["avg_purchase_price"] == "104.00"
+    # The stored four-decimal average is used for the next purchase.
+    assert get_holding(client)["avg_purchase_price"] == "104.0016"
 
 
 def test_total_uses_decimal_rounding(
@@ -86,11 +86,11 @@ def test_total_uses_decimal_rounding(
     del holding
     response = client.post(
         "/transactions",
-        json=transaction(quantity="0.333333", price="0.10"),
+        json=transaction(quantity="0.3333", price="0.10"),
     )
 
     assert response.status_code == 201
-    # 0.0333333 -> 0.03, no binary floating point artefacts.
+    # 0.03333 -> 0.03, no binary floating point artefacts.
     assert response.json()["total"] == "0.03"
 
 
@@ -106,8 +106,8 @@ def test_sell_reduces_quantity_and_keeps_average_price(
     assert response.status_code == 201
     assert response.json()["total"] == "600.00"
     updated = get_holding(client)
-    assert updated["quantity"] == "6.000000"
-    assert updated["avg_purchase_price"] == "100.00"
+    assert updated["quantity"] == "6.0000"
+    assert updated["avg_purchase_price"] == "100.0000"
 
 
 def test_sell_entire_position_keeps_holding_and_history(
@@ -120,7 +120,7 @@ def test_sell_entire_position_keeps_holding_and_history(
     )
 
     assert response.status_code == 201
-    assert get_holding(client)["quantity"] == "0.000000"
+    assert get_holding(client)["quantity"] == "0.0000"
     assert client.delete("/portfolio/VWCE").status_code == 409
     assert client.get("/transactions").json()["total"] == 1
 
@@ -131,11 +131,11 @@ def test_oversell_is_rejected_without_side_effects(
     del holding
     response = client.post(
         "/transactions",
-        json=transaction(transaction_type="SELL", quantity="10.000001"),
+        json=transaction(transaction_type="SELL", quantity="10.0001"),
     )
 
     assert response.status_code == 409
-    assert get_holding(client)["quantity"] == "10.000000"
+    assert get_holding(client)["quantity"] == "10.0000"
     assert client.get("/transactions").json()["total"] == 0
 
 
@@ -151,8 +151,19 @@ def test_dividend_does_not_change_holding(
     assert response.status_code == 201
     assert response.json()["total"] == "4.50"
     updated = get_holding(client)
-    assert updated["quantity"] == "10.000000"
-    assert updated["avg_purchase_price"] == "100.00"
+    assert updated["quantity"] == "10.0000"
+    assert updated["avg_purchase_price"] == "100.0000"
+
+
+def test_fractional_buy_preserves_four_places_and_rounds_money_to_cents(client, holding):
+    response = client.post("/transactions", json=transaction(quantity="0.1234", price="130.5678"))
+    assert response.status_code == 201
+    assert response.json()["quantity"] == "0.1234"
+    assert response.json()["price"] == "130.5678"
+    assert response.json()["total"] == "16.11"
+    updated = get_holding(client)
+    assert updated["quantity"] == "10.1234"
+    assert updated["avg_purchase_price"] == "100.3726"
 
 
 def test_unknown_holding_returns_not_found(client: TestClient) -> None:
@@ -173,7 +184,7 @@ def test_currency_must_match_holding(
     mismatch = client.post("/transactions", json=transaction(currency="PLN"))
     assert mismatch.status_code == 422
     assert "EUR" in mismatch.json()["detail"]
-    assert get_holding(client)["quantity"] == "15.000000"
+    assert get_holding(client)["quantity"] == "15.0000"
 
 
 def test_date_defaults_to_now_and_timezone_is_normalized(
@@ -200,13 +211,13 @@ def test_date_defaults_to_now_and_timezone_is_normalized(
         ("transaction_type", None),
         ("quantity", "0"),
         ("quantity", "-1"),
-        ("quantity", "0.0000001"),
+        ("quantity", "0.00001"),
         ("quantity", "1000000000"),
         ("quantity", "NaN"),
         ("quantity", "Infinity"),
         ("quantity", "abc"),
         ("price", "-0.01"),
-        ("price", "1.001"),
+        ("price", "1.00001"),
         ("price", None),
         ("currency", "EURO"),
         ("currency", "E1R"),
@@ -221,7 +232,7 @@ def test_create_validates_transaction(
 
     assert response.status_code == 422
     assert client.get("/transactions").json()["total"] == 0
-    assert get_holding(client)["quantity"] == "10.000000"
+    assert get_holding(client)["quantity"] == "10.0000"
 
 
 def test_future_date_is_rejected(
@@ -243,7 +254,7 @@ def test_resulting_quantity_overflow_is_rejected(client: TestClient) -> None:
     response = client.post("/transactions", json=transaction(quantity="1"))
 
     assert response.status_code == 422
-    assert get_holding(client)["quantity"] == "999999999.000000"
+    assert get_holding(client)["quantity"] == "999999999.0000"
 
 
 def test_list_filters_and_orders_by_date(

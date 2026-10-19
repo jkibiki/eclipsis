@@ -351,7 +351,10 @@ def test_adapter_timeout_and_fallback_have_separate_reservations(monkeypatch, se
 
     store = ledger(session_factory)
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        engine = GeminiAPIWebSearchEngine(api_key="fixture", client=client, usage_ledger=store)
+        engine = GeminiAPIWebSearchEngine(
+            api_key="fixture", client=client, usage_ledger=store,
+            models=["gemini-3.1-flash-lite", "gemini-3.8-flash"],
+        )
         assert engine.ask("Question") == "Answer"
     assert len(attempts) == 2
     assert store.snapshot()["used"] == 4
@@ -475,7 +478,7 @@ def test_quota_shows_local_budget_even_when_monitoring_is_unavailable(session_fa
     assert "• Pozostało: 3994" in text
     assert "Mapowanie" in text
     assert "Pytania" in text
-    assert "monitoring może być opóźniony" in text
+    assert "Monitoring" not in text
     assert "49" not in text
 
 

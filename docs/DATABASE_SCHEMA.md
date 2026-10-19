@@ -6,6 +6,23 @@
 
 Model wspiera codzienny briefing Telegram, portfolio-aware Q&A oraz pamięć rozmów i tez. Portfel jest źródłem kontekstu. Istniejące `portfolios`, `transactions`, `watched_instruments`, `price_observations`, `price_history`, `reports` i `logs` pozostają bez zmian w tym PR. Nazwy docelowe poniżej wymagają późniejszego mapowania/migracji, a nie równoległego wdrożenia dwóch źródeł prawdy.
 
+## Precyzja finansowa portfela i transakcji
+
+Ilości i ceny jednostkowe przyjmują najwyżej cztery miejsca po przecinku:
+`portfolios.quantity` i `transactions.quantity` to `NUMERIC(13,4)`,
+`portfolios.avg_purchase_price` i `transactions.price` to `NUMERIC(17,4)`.
+Zakres części całkowitej pozostaje bez zmian. API odrzuca piąte istotne
+miejsce zamiast po cichu zaokrąglać. `transactions.total` pozostaje
+`NUMERIC(18,2)`; sumy pieniężne są zaokrąglane do groszy, a średnia cena
+do czterech miejsc. Notowania dostawców zachowują większą precyzję.
+
+`init_db()` uruchamia idempotentne `upgrade_financial_precision`. PostgreSQL
+blokuje obie tabele na czas sprawdzenia i zmiany typów. Jeśli istnieją dane
+z istotnymi cyframi poza czwartym miejscem, migracja przerywa transakcję
+i wymaga jawnej decyzji operatora; nie obcina ich automatycznie. Przed
+wdrożeniem należy wykonać kopię bazy. SQLite nie egzekwuje deklarowanej skali;
+testy migracji muszą dodatkowo przejść na PostgreSQL.
+
 ## Zaimplementowane artefakty briefingów
 
 Oprócz poniższego docelowego szkicu `models.py` definiuje już `briefings` i

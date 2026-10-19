@@ -74,6 +74,7 @@ def model_plan(**overrides):
 def bot(client, monkeypatch):
     monkeypatch.delenv("TELEGRAM_INTENT_LLM_ENABLED", raising=False)
     monkeypatch.delenv("TELEGRAM_INTENT_LLM_ENGINE", raising=False)
+    monkeypatch.setattr("telegram_bot.GeminiIntentLLM", lambda: Model(ServiceError("fixture cloud disabled")))
     monkeypatch.setattr(
         "telegram_bot.web_search_factory",
         lambda: pytest.fail("Unexpected live web search in test"),
@@ -175,7 +176,7 @@ def test_missing_portfolio_fields_asks_followup_without_removing_source(bot, cli
     assert bot[1].messages[-1][1].index("Dodaj nową") < bot[1].messages[-1][1].index("Usuń")
     confirm(bot)
     assert client.get("/watchlist").json()["total"] == 0
-    assert client.get("/portfolio/PKO").json()["quantity"] == "5.000000"
+    assert client.get("/portfolio/PKO").json()["quantity"] == "5.0000"
 
 
 def test_polish_purchase_extracts_decimal_and_uses_catalog_currency(bot, client):
@@ -187,7 +188,7 @@ def test_polish_purchase_extracts_decimal_and_uses_catalog_currency(bot, client)
     assert "51.20 PLN" in bot[1].messages[-1][1]
     confirm(bot)
     holding = client.get("/portfolio/PKO").json()
-    assert holding["avg_purchase_price"] == "51.20"
+    assert holding["avg_purchase_price"] == "51.2000"
     assert holding["currency"] == "PLN"
 
 
@@ -210,15 +211,28 @@ def test_portfolio_wording_proposes_then_persists_real_holding(bot, client, sess
     assert client.get("/portfolio/PZU.WA").status_code == 404
     confirm(bot)
     holding = client.get("/portfolio/PZU.WA").json()
-    assert holding["quantity"] == "144.000000"
-    assert holding["avg_purchase_price"] == "51.70"
+    assert holding["quantity"] == "144.0000"
+    assert holding["avg_purchase_price"] == "51.7000"
     send(bot, "/portfolio")
-    assert "PZU.WA: 144.000000" in bot[1].messages[-1][1]
+    assert "PZU.WA: 144.0000" in bot[1].messages[-1][1]
     with session_factory() as session:
         targets = inspect_targets(session, selection="portfolio")
     assert [(target["symbol"], target["reasons"]) for target in targets] == [
         ("PZU.WA", ["portfolio"]),
     ]
+
+
+def test_fractional_holding_requires_confirmation_and_preserves_four_places(bot, client):
+    send(bot, "dodaj PKO do portfela 0,1234 sztuki po 51,2345 PLN")
+    assert bot[2].pending is not None
+    assert client.get("/portfolio/PKO").status_code == 404
+    confirm(bot)
+    holding = client.get("/portfolio/PKO").json()
+    assert holding["quantity"] == "0.1234"
+    assert holding["avg_purchase_price"] == "51.2345"
+    send(bot, "/portfolio")
+    assert "0.1234" in bot[1].messages[-1][1]
+    assert "51.2345" in bot[1].messages[-1][1]
 
 
 def test_portfolio_without_details_requests_missing_values(bot, client):
@@ -253,8 +267,8 @@ def test_unknown_portfolio_instrument_uses_grounded_search_and_confirmation(bot,
     instrument = client.get("/instruments/PZU.WA").json()
     holding = client.get("/portfolio/PZU.WA").json()
     assert instrument["name"] == "Powszechny Zakład Ubezpieczeń SA"
-    assert holding["quantity"] == "144.000000"
-    assert holding["avg_purchase_price"] == "51.70"
+    assert holding["quantity"] == "144.0000"
+    assert holding["avg_purchase_price"] == "51.7000"
 
 
 @pytest.mark.parametrize("symbol", ["7XPS.DE", "BSP"])
@@ -309,7 +323,7 @@ def test_unknown_instrument_without_grounding_can_be_reviewed_before_write(bot, 
     assert client.get("/portfolio/PZU.WA").status_code == 404
     confirm(bot)
     assert client.get("/instruments/PZU.WA").json()["currency"] == "PLN"
-    assert client.get("/portfolio/PZU.WA").json()["quantity"] == "144.000000"
+    assert client.get("/portfolio/PZU.WA").json()["quantity"] == "144.0000"
 
 
 def test_low_confidence_search_candidate_is_rejected(bot, client):
@@ -424,7 +438,7 @@ def test_local_model_is_default_for_unmatched_intent(bot, monkeypatch):
         lambda engine=None, **options: engines.append((engine, options)) or model,
     )
     send(bot, "proszę obserwować PKO")
-    assert engines == [("ollama", {"json_output": True})]
+    assert engines == [("ollama", {"json_output": True, "timeout": 15.0})]
     assert len(model.calls) == 1
     assert bot[2].pending is not None
 
@@ -440,6 +454,50 @@ def test_local_model_can_be_disabled_and_failures_fail_closed(bot, client, monke
     ))
     assert "Nic nie zapisano" in bot[1].messages[-1][1]
     assert client.get("/watchlist").json()["total"] == 0
+
+
+@pytest.mark.parametrize("reply", [
+    ServiceError("local timeout", "timeout"),
+    "not JSON",
+    model_plan(needs_confirmation=False),
+])
+def test_intent_parser_cloud_fallback_runs_once_for_local_failure(reply):
+    local = Model(reply)
+    cloud = Model(model_plan())
+    plan = IntentParser(local, fallback=cloud).parse("prosze obserwowac PKO")
+    assert plan.actions[0].type == "watchlist_add"
+    assert len(local.calls) == len(cloud.calls) == 1
+
+
+def test_intent_parser_cloud_fallback_is_not_used_for_local_success_or_regex():
+    local = Model(model_plan())
+    cloud = Model(AssertionError("Cloud must not run"))
+    parser = IntentParser(local, fallback=cloud)
+    parser.parse("prosze obserwowac PKO")
+    parser.parse("usun z watchlisty BSP")
+    assert len(local.calls) == 1
+    assert cloud.calls == []
+
+
+@pytest.mark.parametrize("local_reply", [ServiceError("fixture timeout", "timeout"), "not JSON"])
+def test_cloud_fallback_only_proposes_then_requires_confirmation(bot, client, monkeypatch, local_reply):
+    cloud = Model(model_plan())
+    monkeypatch.setattr("telegram_bot.GeminiIntentLLM", lambda: cloud)
+    send(bot, "prosze obserwowac PKO", llm=Model(local_reply))
+    assert len(cloud.calls) == 1
+    assert bot[2].pending is not None
+    assert client.get("/watchlist").json()["total"] == 0
+    confirm(bot)
+    assert client.get("/watchlist/PKO").status_code == 200
+    assert len(cloud.calls) == 1
+
+
+def test_uncertain_but_valid_local_intent_requests_clarification_without_cloud(bot, monkeypatch):
+    cloud = Model(AssertionError("Ambiguity must not trigger another model"))
+    monkeypatch.setattr("telegram_bot.GeminiIntentLLM", lambda: cloud)
+    send(bot, "prosze obserwowac PKO", llm=Model(model_plan(confidence=0.4)))
+    assert bot[2].pending is None
+    assert cloud.calls == []
 
 
 def test_raw_passthrough_after_model_failure_is_not_accepted(bot):
@@ -559,7 +617,7 @@ def test_existing_holding_is_not_silently_overwritten_or_averaged(bot, client):
     send(bot, "kupiłem 10 akcji PKO po 50")
     assert bot[2].pending is None
     assert "już istnieje" in bot[1].messages[-1][1]
-    assert client.get("/portfolio/PKO").json()["quantity"] == "5.000000"
+    assert client.get("/portfolio/PKO").json()["quantity"] == "5.0000"
 
 
 def test_portfolio_remove_deletes_entire_holding_after_confirmation(bot, client):
@@ -579,7 +637,7 @@ def test_portfolio_remove_preserves_backend_transaction_history_guard(bot, clien
     }).status_code == 201
     send(bot, "usuń PKO z portfela")
     confirm(bot)
-    assert client.get("/portfolio/PKO").json()["quantity"] == "6.000000"
+    assert client.get("/portfolio/PKO").json()["quantity"] == "6.0000"
     assert client.get("/transactions").json()["total"] == 1
     assert "Błąd backendu" in bot[1].messages[-1][1]
     assert bot[2].pending is None

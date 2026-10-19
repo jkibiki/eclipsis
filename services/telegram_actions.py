@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from schemas import Currency, Price, Quantity, SYMBOL_PATTERN
 from services.llm.base import LocalLLMService, ServiceError
+from services.logging_config import get_logger
 
 MIN_CONFIDENCE = 0.85
 MAX_INPUT_LENGTH = 1000
@@ -172,8 +173,9 @@ def is_action_request(text: str) -> bool:
 
 
 class IntentParser:
-    def __init__(self, llm: LocalLLMService | None = None):
+    def __init__(self, llm: LocalLLMService | None = None, *, fallback: LocalLLMService | None = None):
         self.llm = llm
+        self.fallback = fallback
 
     def parse(self, text: str) -> ActionPlan:
         if not 0 < len(text) <= MAX_INPUT_LENGTH or text.lstrip().startswith("/"):
@@ -186,12 +188,26 @@ class IntentParser:
                 "Doprecyzuj polecenie, np. „dodaj PKO do watcha” lub "
                 "„kupiłem 5 akcji PKO po 51,20 PLN”. Pytania kieruj przez /ask."
             )
-        raw = self.llm.format_response(text, PROMPT)
+        try:
+            return self._model_plan(self.llm, text)
+        except (ServiceError, ValueError) as error:
+            if self.fallback is None:
+                raise
+            get_logger("llm").warning("Local intent failed; trying cloud interpreter", extra={
+                "action": "fallback", "context": {"error_type": type(error).__name__},
+            })
+            return self._model_plan(self.fallback, text)
+
+    @staticmethod
+    def _model_plan(model, text):
+        raw = model.format_response(text, PROMPT)
         from_model = getattr(
-            self.llm, "last_response_from_model",
-            getattr(self.llm, "last_error", None) is None,
+            model, "last_response_from_model",
+            getattr(model, "last_error", None) is None,
         )
         if not from_model:
+            if isinstance(getattr(model, "last_error", None), ServiceError):
+                raise model.last_error
             raise ServiceError("Intent model failed", "response", component="IntentParser")
         if not isinstance(raw, str) or len(raw) > 16000:
             raise Clarification("Nieprawidłowy plan. Podaj symbol i działanie ponownie.")

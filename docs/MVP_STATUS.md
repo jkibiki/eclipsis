@@ -1,6 +1,23 @@
 # MVP Status
 
 Ostatnia aktualizacja: 2026-10-19.
+
+- 2026-10-19: operator zatwierdzil commit/push/CI dla quota bez Monitoringu,
+  fallbacku interpretera i precyzji4/4 oraz rezygnacje z Gemini3.8.
+  Quota nie tworzy ani nie odczytuje CloudMonitoring. Lokalny interpreter
+  ma15s; po awarii/pustym lub niepoprawnym JSON/schemacie jedna proba
+  Gemini3.1Lite15s bez Search/routera, purpose intent_parse, bez automatycznego
+  wykonania planu. Niepewnosc lub brak danych wymagaja doprecyzowania.
+  QuantityNUMERIC13,4; cena jednostkowa/avgNUMERIC17,4; sumy nadal18,2.
+  Migracja przy init_db jest idempotentna i odmawia utraty precyzji.
+  Testy Windows879passed/1deselected (newline), backupfcntl pominiety.
+  Exact diff Pi SQLite880passed; osobny PostgreSQL235passed, testowa baza
+  i worktree usuniete. Preflight produkcyjny:0wartosci do zaokraglenia.
+  Zweryfikowany dump PostgreSQL16:prywatny pre-precision-migration/
+  20261019T122655107305Z/database.dump,56130bajtow,pg_restore --listOK.
+  Pierwsza kopia hostPG17 nie przeszla weryfikacji PG16, nie zostala uzyta.
+  Prywatny GEMINI_API_MODELS ustawiony tylko na3.1, reszta i tryb pliku
+  zachowane. Kod przygotowany do CI; stan wdrozenia dopisz po sukcesie.
 **Następne zadanie: wywolac recznie `/daily` i ocenic tresc briefingu v2. Komenda prywatnego Telegrama uruchamia ten sam runner, osobne wiadomosci i ostrzezenia Search. Bez schedulera i automatycznego retry; pelna weryfikacja faktow nadal poza zakresem.**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.

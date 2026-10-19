@@ -11,8 +11,8 @@ SYMBOL_PATTERN = r"^(?:[A-Z0-9]+(?:[.-][A-Z0-9]+)*|[A-Z]{3}/[A-Z]{3})$"
 ISIN_PATTERN = r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$"
 
 Currency = Annotated[str, Field(min_length=3, max_length=3, pattern=CURRENCY_PATTERN)]
-Quantity = Annotated[Decimal, Field(gt=0, max_digits=15, decimal_places=6)]
-Price = Annotated[Decimal, Field(ge=0, max_digits=15, decimal_places=2)]
+Quantity = Annotated[Decimal, Field(gt=0, max_digits=13, decimal_places=4)]
+Price = Annotated[Decimal, Field(ge=0, max_digits=17, decimal_places=4)]
 
 
 def _normalize_code(value: object) -> object:

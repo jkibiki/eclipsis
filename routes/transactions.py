@@ -19,9 +19,10 @@ router = APIRouter(prefix="/transactions", tags=["transactions"])
 logger = get_logger("routes.transactions")
 
 CENT = Decimal("0.01")
+UNIT_PRICE = Decimal("0.0001")
 # Upper bounds derived from the Numeric column definitions in models.py.
 MAX_TOTAL = Decimal("10") ** 16  # Numeric(18, 2)
-MAX_QUANTITY = Decimal("10") ** 9  # Numeric(15, 6)
+MAX_QUANTITY = Decimal("10") ** 9  # Numeric(13, 4)
 
 
 def _get_transaction(db: Session, transaction_id: int) -> Transaction:
@@ -128,7 +129,7 @@ def create_transaction(
         holding.avg_purchase_price = (
             (current_quantity * current_price + payload.quantity * payload.price)
             / new_quantity
-        ).quantize(CENT, ROUND_HALF_UP)
+        ).quantize(UNIT_PRICE, ROUND_HALF_UP)
         holding.quantity = new_quantity
     elif payload.transaction_type is TransactionType.SELL:
         if payload.quantity > current_quantity:

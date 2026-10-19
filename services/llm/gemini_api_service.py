@@ -64,11 +64,11 @@ class ServiceOverloadedError(ServiceError):
 
 class GeminiAPIWebSearchEngine(WebSearchEngine):
     engine = "gemini"
-    default_models = "gemini-3.1-flash-lite,gemini-3.8-flash"
+    default_models = "gemini-3.1-flash-lite"
     endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
     def __init__(self, api_key=None, models=None, timeout=None, client=None, limiter=None,
-                 usage_ledger=None):
+                 usage_ledger=None, google_search=None, search_router_enabled=None):
         self.api_key = (api_key if api_key is not None else
                         os.getenv("GEMINI_API_KEY", "")).strip()
         if not self.api_key:
@@ -91,9 +91,9 @@ class GeminiAPIWebSearchEngine(WebSearchEngine):
         if not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("GEMINI_API_TIMEOUT must be positive")
         # Search is opt-in; the strict router never infers a free allowance from 429.
-        self.google_search = os.getenv(
+        self.google_search = google_search if google_search is not None else os.getenv(
             "GEMINI_API_GOOGLE_SEARCH", "false").strip().lower() in {"1", "true", "yes"}
-        self.search_router_enabled = os.getenv(
+        self.search_router_enabled = search_router_enabled if search_router_enabled is not None else os.getenv(
             "GEMINI_SEARCH_ROUTER_ENABLED", "false"
         ).strip().lower() in {"1", "true", "yes"}
         self.search_router = (

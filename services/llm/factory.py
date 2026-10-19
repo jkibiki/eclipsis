@@ -1,12 +1,14 @@
 """Explicit plugin registries; configuration never imports arbitrary modules."""
 
 import os
+import math
 
 from services.logging_config import get_logger
 from .base import LocalLLMService, ServiceError, WebSearchEngine
 from .gemini_service import CopilotWebSearchEngine, GeminiWebSearchEngine
 from .gemini_api_service import GeminiAPIWebSearchEngine
 from .ollama_service import LMStudioLLMService, OllamaLLMService
+from .usage_ledger import search_purpose
 
 
 WEB_SEARCH_ENGINES = {
@@ -92,10 +94,24 @@ class _ConfiguredSearch(WebSearchEngine):
             return {"status": "error", "engine": self.primary, "error": exc.kind}
 
 
+class GeminiIntentLLM(LocalLLMService):
+    def format_response(self, text: str, prompt: str) -> str:
+        engine = GeminiAPIWebSearchEngine(
+            models=[os.getenv("TELEGRAM_INTENT_GEMINI_MODEL", "gemini-3.1-flash-lite")],
+            timeout=float(os.getenv("TELEGRAM_INTENT_GEMINI_TIMEOUT", "15")),
+            google_search=False, search_router_enabled=False,
+        )
+        with search_purpose("intent_parse"):
+            return engine.ask_with_instructions(text, prompt)
+
+
 class _ConfiguredLLM(LocalLLMService):
-    def __init__(self, primary, fallback, json_output=False):
+    def __init__(self, primary, fallback, json_output=False, timeout=None):
         self.primary, self.fallback = primary, fallback
         self.json_output = json_output
+        if timeout is not None and (not math.isfinite(timeout) or timeout <= 0):
+            raise ValueError("LLM timeout must be finite and positive")
+        self.timeout = timeout
 
         # Last formatting failure hidden by the raw-text passthrough, for notifications.
         self.last_error: ServiceError | None = None
@@ -109,6 +125,8 @@ class _ConfiguredLLM(LocalLLMService):
                 continue
             try:
                 adapter = _create(LOCAL_LLM_ENGINES, name)
+                if isinstance(adapter, OllamaLLMService) and self.timeout is not None:
+                    adapter.timeout = self.timeout
                 if isinstance(adapter, OllamaLLMService) and adapter.engine == "ollama":
                     adapter.json_output = self.json_output
                 answer = adapter.format_response(text, prompt)
@@ -140,9 +158,11 @@ def web_search_factory(engine: str | None = None) -> WebSearchEngine:
     )
 
 
-def llm_factory(engine: str | None = None, *, json_output: bool = False) -> LocalLLMService:
+def llm_factory(engine: str | None = None, *, json_output: bool = False,
+                timeout: float | None = None) -> LocalLLMService:
     return _ConfiguredLLM(
         (engine or os.getenv("LOCAL_LLM_ENGINE", "none")).strip().lower(),
         os.getenv("LOCAL_LLM_FALLBACK", "").strip().lower(),
         json_output=json_output,
+        timeout=timeout,
     )
