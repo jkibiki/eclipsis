@@ -163,21 +163,25 @@ Read metadata without generating an answer:
 .venv/bin/python -m scripts.llm_usage_report --days 30
 ```
 
-JSON contains the rolling budget and daily UTC aggregates by model, source
-and status. Token sums cover known values only; `*_known_events` exposes
-metadata coverage. `billing_baseline` rows must not be interpreted as API
-requests. The rolling snapshot, daily aggregates and `/quota` distinguish
-`billed_units` (explicitly imported billing), `observed_queries` (API metadata,
-not billing) and `estimated_units` (unknown outcomes and outstanding reserves).
-Their sum is `used` in the snapshot and `search_units` in daily aggregates.
+JSON contains the rolling budget and daily UTC aggregates of API events by
+model, source and status. Token sums cover known values only;
+`*_known_events` exposes metadata coverage. `billing_baseline` rows are
+archival only: excluded from the budget, admission checks and daily reports,
+without deleting their history. The operator supplies billing periodically
+to Copilot for comparison, not for adding to the application counters.
+`observed_queries` (API metadata, not billing) plus `estimated_units`
+(unknown outcomes and outstanding reserves) is `used` in the snapshot and
+`search_units` in daily aggregates. There is no `billed_units` report field.
 Raw `search_queries` and token metadata remain unchanged in daily reports.
 Existing rows are evaluated using the current reservation and raw query counts
 when reporting and admitting calls, without rewriting historical evidence:
 old 32-unit reservations and the old 20% markup do not inflate the new budget.
 The stored `search_units` field is no longer an authoritative aggregate for
 direct SQL reports; use the ledger report to apply the current policy.
-`/quota` keeps Monitoring separate and the provider's remaining free allowance
-UNKNOWN. Updating this policy does not automatically reconcile billing.
+`/quota` uses Polish sections for Search, the separate Pacific-day API
+counter/model, an HTML monospace purpose table, configuration and Monitoring.
+Monitoring does not replace the local counters or establish the provider's
+remaining free allowance. Updating this policy does not reconcile billing.
 
 On Pi, `deploy/92-gemini-usage.conf` is installed as a user-systemd drop-in
 with mode 0600. It selects the two models, disables cross-provider fallback,

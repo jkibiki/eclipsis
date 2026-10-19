@@ -178,15 +178,20 @@ def test_no_search_still_records_tokens_without_budget_charge(session_factory):
     assert store.daily_report()[0]["input_tokens"] == 83
 
 
-def test_baseline_is_idempotent_and_counts_billing_without_fabricated_tokens(session_factory):
+def test_baseline_is_archival_and_does_not_consume_search_budget(session_factory):
     store = ledger(session_factory)
     assert store.import_search_baseline("20261015-16", 49, NOW)
     assert not store.import_search_baseline("20261015-16", 49, NOW)
-    assert store.snapshot()["used"] == 49
-    assert store.snapshot()["billed_units"] == 49
+    assert store.snapshot()["used"] == 0
+    assert store.snapshot()["remaining"] == 4000
     assert store.snapshot()["observed_queries"] == 0
     assert store.snapshot()["estimated_units"] == 0
-    assert store.daily_report()[0]["input_tokens"] is None
+    assert store.daily_report() == []
+    small_budget = ledger(session_factory, limit=3)
+    small_budget.reserve("lite", True)
+    assert small_budget.snapshot()["used"] == 3
+    with session_factory() as session:
+        assert session.get(GeminiUsageEvent, "baseline-20261015-16").search_queries == 49
     with pytest.raises(ValueError, match="different values"):
         store.import_search_baseline("20261015-16", 50, NOW)
 
@@ -209,14 +214,28 @@ def test_legacy_units_are_recalculated_without_rewriting_evidence(session_factor
                 32 if event.search_queries is None else (event.search_queries * 120 + 99) // 100
             )
     snapshot = store.snapshot()
-    assert snapshot["used"] == 77
-    assert snapshot["billed_units"] == 49
+    assert snapshot["used"] == 28
+    assert "billed_units" not in snapshot
     assert snapshot["observed_queries"] == 7
     assert snapshot["estimated_units"] == 21
-    assert sum(row["search_units"] for row in store.daily_report()) == 77
+    assert sum(row["search_units"] for row in store.daily_report()) == 28
     with session_factory() as session:
         assert session.get(GeminiUsageEvent, "baseline-history").search_units == 59
         assert session.get(GeminiUsageEvent, measured_id).search_units == 4
+
+
+@pytest.mark.parametrize("factor", [1, 3, 5])
+def test_budget_uses_metadata_plus_unknown_calls_times_current_factor(session_factory, factor):
+    store = ledger(session_factory)
+    store.import_search_baseline("comparison-only", 49, NOW)
+    complete(store, store.reserve("lite", True), grounding={"queries": 12})
+    for number in range(15):
+        complete(store, store.reserve(f"unknown-{number}", True), grounding={})
+    snapshot = ledger(session_factory, reservation=factor).snapshot()
+    assert snapshot["used"] == 12 + 15 * factor
+    assert snapshot["estimated_units"] == 15 * factor
+    assert snapshot["observed_queries"] == 12
+    assert snapshot["remaining"] == 4000 - (12 + 15 * factor)
 
 
 def test_known_zero_queries_are_not_estimated(session_factory):
@@ -450,15 +469,14 @@ def test_quota_shows_local_budget_even_when_monitoring_is_unavailable(session_fa
     lookup_id = store.reserve("gemini-3.1-flash-lite", True, purpose="instrument_lookup")
     complete(store, lookup_id)
     text = _quota_status(UnavailableReader())
-    assert "- used: 55 / 4000" in text
-    assert "- queries: 3" in text
-    assert "- estimated units: 3" in text
-    assert "- remaining: 3945" in text
-    assert "- responses: 1" in text
-    assert "- attempts: 1" in text
-    assert "- failed: 0" in text
-    assert "monitoring unavailable" in text
-    assert "Cel | HTTP" not in text
+    assert "• Wykorzystano: 6 / 4000" in text
+    assert "• Zapytania z metadanych Gemini: 3" in text
+    assert "• Szacowane jednostki: 3" in text
+    assert "• Pozostało: 3994" in text
+    assert "Mapowanie" in text
+    assert "Pytania" in text
+    assert "monitoring może być opóźniony" in text
+    assert "49" not in text
 
 
 @pytest.mark.parametrize("unknown", [0, 1])
@@ -474,11 +492,12 @@ def test_quota_only_mentions_unknown_http_status_when_nonzero(monkeypatch, unkno
             }
 
         @staticmethod
-        def quota_summary():
-            return {
-                "responses": 0, "http_attempts": 0, "http_failed": 0,
-                "unknown_http_attempts": unknown, "search_unconfirmed": 0,
-            }
+        def usage_by_purpose():
+            return [{
+                "purpose": "legacy", "http_attempts": 0,
+                "unknown_http_attempts": unknown, "observed_queries": 0,
+                "estimated_units": 3,
+            }]
 
     monkeypatch.setattr(
         "services.llm.usage_ledger.GeminiUsageLedger.from_env", lambda: Store(),
@@ -489,8 +508,7 @@ def test_quota_only_mentions_unknown_http_status_when_nonzero(monkeypatch, unkno
             raise TimeoutError("fixture")
 
     text = _quota_status(UnavailableReader())
-    assert ("HTTP attempt status unknown for 1 event" in text) == bool(unknown)
-    assert "search confirmation missing" not in text
+    assert ("Wywołania z nieznanym statusem wysłania API: 1" in text) == bool(unknown)
 
 
 def test_concurrent_reservations_cannot_oversubscribe_budget(session_factory, tmp_path):

@@ -129,17 +129,16 @@ class GeminiUsageLedger:
         active = ((event.source == "api") & event.search_enabled
                   & (event.search_units > 0))
         queries = func.coalesce(event.search_queries, 0)
-        billed = case((event.source == "billing_baseline", queries), else_=0)
         observed = case((active, queries), else_=0)
         estimated = case((
             active & ((event.status != "success") | event.search_queries.is_(None))
             & (queries < self.reservation), self.reservation - queries,
         ), else_=0)
-        return billed, observed, estimated
+        return observed, estimated
 
     def _used(self, session, now):
-        billed, observed, estimated = self._unit_expressions()
-        return session.scalar(select(func.coalesce(func.sum(billed + observed + estimated), 0)).where(
+        observed, estimated = self._unit_expressions()
+        return session.scalar(select(func.coalesce(func.sum(observed + estimated), 0)).where(
             GeminiUsageEvent.started_at > now - timedelta(days=30),
         ))
 
@@ -206,22 +205,22 @@ class GeminiUsageLedger:
 
     def snapshot(self):
         now = self._now()
-        billed, observed, estimated = self._unit_expressions()
+        observed, estimated = self._unit_expressions()
         try:
             with self._factory()() as session:
-                billed_units, queries, estimated_units = session.execute(select(*(
+                queries, estimated_units = session.execute(select(*(
                     func.coalesce(func.sum(expression), 0)
-                    for expression in (billed, observed, estimated)
+                    for expression in (observed, estimated)
                 )).where(
                     GeminiUsageEvent.started_at > now - timedelta(days=30),
                 )).one()
-                used = billed_units + queries + estimated_units
+                used = queries + estimated_units
                 return {
                     "window_start": (now - timedelta(days=30)).isoformat() + "Z",
                     "window_end": now.isoformat() + "Z", "limit": self.limit,
                     "used": used, "remaining": max(0, self.limit - used),
                     "reservation": self.reservation, "observed_queries": queries,
-                    "billed_units": billed_units, "estimated_units": estimated_units,
+                    "estimated_units": estimated_units,
                 }
         except SQLAlchemyError as exc:
             self._storage_error(exc)
@@ -255,7 +254,7 @@ class GeminiUsageLedger:
             raise ValueError("days must be between 1 and 3650")
         now = self._now()
         event = GeminiUsageEvent
-        _, observed, estimated = self._unit_expressions()
+        observed, estimated = self._unit_expressions()
         http_attempts = func.coalesce(func.sum(case(
             (event.http_sent.is_(True), 1), else_=0,
         )), 0)
@@ -296,10 +295,9 @@ class GeminiUsageLedger:
             "input_tokens", "output_tokens", "thinking_tokens", "total_tokens",
             "cached_tokens", "search_queries",
         ))
-        billed, observed, estimated = self._unit_expressions()
+        observed, estimated = self._unit_expressions()
         columns.extend([
-            func.sum(billed + observed + estimated).label("search_units"),
-            func.sum(billed).label("billed_units"),
+            func.sum(observed + estimated).label("search_units"),
             func.sum(observed).label("observed_queries"),
             func.sum(estimated).label("estimated_units"),
         ])
@@ -309,6 +307,7 @@ class GeminiUsageLedger:
         try:
             with self._factory()() as session:
                 rows = session.execute(select(*columns).where(
+                    event.source == "api",
                     event.started_at > now - timedelta(days=days),
                 ).group_by(
                     func.date(event.started_at), event.model, event.source,

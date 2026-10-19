@@ -19,27 +19,33 @@ Obsługiwane komendy:
 | `/ask PYTANIE` | Web search → lokalne formatowanie, bez zmian portfela; błędy są natychmiast zgłaszane ([ERROR_HANDLING.md](ERROR_HANDLING.md)) |
 | `/daily [portfolio\|watchlist\|SYMBOL]` | Reczny briefing obu list, wybranej listy lub jednego symbolu z tych list: osobna wiadomosc na instrument, ostrzezenie przy braku Search, na koniec raport `/quota`; bez harmonogramu i automatycznego retry |
 | `/status` | Liczba błędów w ostatniej godzinie, ostatnie błędy i wynik health checku |
-| `/quota` | Kompaktowy raport Quota status: Search, Gemini, HTTP oraz warunkowe Notes; wspólne okno rolling 30 dni, bez tabeli celów i szczegółów konfiguracji/GCP |
+| `/quota` | Polski raport Status limitów: Search, Gemini, tabela wywołań według celu, konfiguracja i monitoring; zużycie bez importów billingowych |
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 
-Raport `/quota` ma nagłówek `📊 Quota status` i sekcje `🔎 Search`,
-`🤖 Gemini`, `🌐 HTTP`; `⚠️ Notes` pojawia się tylko przy uwagach.
-Wszystkie liczniki obejmują ostatnie 30 dni:
+Raport `/quota` ma nagłówek `📊 Status limitów` i polskie sekcje z ikonami:
 
-- Search `used` zawiera import billingowy, zapytania z API i szacunki;
-  `remaining` to pozostały lokalny budżet, a `queries` to liczba zapytań
-  z metadanych API, nie liczba odpowiedzi ani potwierdzone saldo GCP.
-- Gemini `responses` liczy zakończone sukcesem zdarzenia API, bez importu
-  billingowego. `estimated units` to wyłącznie szacowana część budżetu Search,
-  nie całe `used` i nie tokeny Gemini.
-- HTTP `attempts` liczy zdarzenia z potwierdzonym wysłaniem HTTP; `failed`
-  to wysłane próby zakończone błędem. Niewysłane i oczekujące rezerwacje
-  nie są automatycznie traktowane jako błędy HTTP.
-- Notes wskazuje udane odpowiedzi z włączonym Search bez dodatniej liczby
-  zapytań w metadanych oraz historycznie nieznany status wysłania HTTP.
-  Niedostępny lub nieaktualny Monitoring daje uwagę, ale nie zastępuje
-  lokalnych liczników. Brak danych rejestru daje `unavailable`, nie zero.
+- Search obejmuje ostatnie 30 dni: wykorzystano, pozostało, zapytania
+  z metadanych Gemini, szacowane jednostki i rezerwę na próbę.
+  Wykorzystano = zapytania wykazane w metadanych + szacunki. Przy braku danych
+  szacunek to liczba takich wywołań pomnożona przez bieżący faktor
+  (`GEMINI_SEARCH_RESERVATION`, domyślnie 3). Znanych zapytań nie mnożymy.
+  Przy błędzie z częściowymi danymi szacujemy tylko brak do rezerwy,
+  bez podwójnego liczenia. Niewysłana próba zwalnia rezerwę.
+- Importy billingowe nie wpływają na wykorzystanie, pozostały limit,
+  kontrolę budżetu ani domyślne raporty CLI. Historyczne wpisy pozostają
+  w bazie jako archiwum. Operator przekazuje billing do Copilota okresowo,
+  wyłącznie do porównań, bez automatycznego doliczania do zużycia.
+- Gemini pokazuje dzienny licznik prób API, limit, dzień według czasu Pacific
+  i model główny. Ten licznik jest niezależny od okna 30 dni Search.
+- Tabela wywołań według celu obejmuje 30 dni; kolumny API, Search i Szacowane.
+  API oznacza potwierdzone wysłanie żądania, nie liczbę wyszukiwań Google.
+  Cele są tłumaczone: Pytania, Briefingi, Mapowanie, Historyczne. Escapowane
+  HTML `<pre>` zachowuje wyrównanie kolumn w Telegramie.
+- Konfiguracja pokazuje Router i Google Search jako ON/OFF. Monitoring
+  pokazuje aktualność, wiek próbki, źródło i projekt, ale nie zmienia zużycia.
+  Brak danych rejestru oznaczamy jako niedostępne, nie zero. Historycznie
+  nieznany status wysłania API jest zgłaszany w dodatkowej sekcji Uwagi.
 
 Reczny briefing uruchamia sie komenda `/daily` w prywatnej rozmowie uprawnionego
 uzytkownika. Bez argumentu obejmuje portfolio i watchliste; `/daily portfolio`

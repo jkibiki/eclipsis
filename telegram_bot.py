@@ -23,6 +23,7 @@ from services.error_handling import (
 from services.llm import LocalLLMService, WebSearchEngine, llm_factory, web_search_factory
 from services.llm.base import ServiceError
 from services.llm.cloud_monitoring import default_monitoring_reader
+from services.llm.usage_limit import DailyUsageLimiter, LIMIT_TIMEZONE
 from services.logging_config import get_logger, request_id, setup_logging
 from services.telegram_actions import (
     ActionPlan, Clarification, InstrumentSuggestion, IntentParser,
@@ -767,55 +768,106 @@ def _send_quota_report(telegram, chat_id, reader=None):
 
 
 def _format_quota_html(report: str) -> str:
-    return escape_html(report)
+    section = "🌐 Wywołania według celu · ostatnie 30 dni\n"
+    start = report.find(section)
+    if start < 0:
+        return escape_html(report)
+    start += len(section)
+    end = report.find("\n\n", start)
+    if end < 0:
+        end = len(report)
+    return (
+        escape_html(report[:start]) + "<pre>" + escape_html(report[start:end])
+        + "</pre>" + escape_html(report[end:])
+    )
 
 
 def _quota_status(reader) -> str:
     """Summarize local rolling 30-day usage without mixing in remote telemetry."""
-    lines = ["📊 Quota status"]
+    lines = ["📊 Status limitów"]
     notes = []
+    by_purpose = []
     try:
         from services.llm.usage_ledger import GeminiUsageLedger
 
         ledger = GeminiUsageLedger.from_env()
         budget = ledger.snapshot()
-        usage = ledger.quota_summary()
+        by_purpose = ledger.usage_by_purpose()
         lines.extend([
-            "", "🔎 Search",
-            f"- used: {budget['used']} / {budget['limit']}",
-            f"- remaining: {budget['remaining']}",
-            f"- queries: {budget['observed_queries']}",
-            "", "🤖 Gemini",
-            f"- responses: {usage['responses']}",
-            f"- estimated units: {budget['estimated_units']}",
-            "", "🌐 HTTP",
-            f"- attempts: {usage['http_attempts']}",
-            f"- failed: {usage['http_failed']}",
+            "", "🔎 Search · ostatnie 30 dni",
+            f"• Wykorzystano: {budget['used']} / {budget['limit']}",
+            f"• Pozostało: {budget['remaining']}",
+            f"• Zapytania z metadanych Gemini: {budget['observed_queries']}",
+            f"• Szacowane jednostki: {budget['estimated_units']}",
+            f"• Rezerwa na próbę: {budget['reservation']}",
         ])
-        if usage["search_unconfirmed"]:
-            count = usage["search_unconfirmed"]
-            notes.append(
-                f"search confirmation missing for {count} response{'s' if count != 1 else ''}"
-            )
-        if usage["unknown_http_attempts"]:
-            count = usage["unknown_http_attempts"]
-            notes.append(f"HTTP attempt status unknown for {count} event{'s' if count != 1 else ''}")
+        unknown_http = sum(row["unknown_http_attempts"] for row in by_purpose)
+        if unknown_http:
+            notes.append(f"• Wywołania z nieznanym statusem wysłania API: {unknown_http}")
     except Exception as exc:
         lines.extend([
-            "", "🔎 Search", "- used: unavailable", "- remaining: unavailable",
-            "- queries: unavailable", "", "🤖 Gemini", "- responses: unavailable",
-            "- estimated units: unavailable", "", "🌐 HTTP",
-            "- attempts: unavailable", "- failed: unavailable",
+            "", "🔎 Search · ostatnie 30 dni",
+            "• Wykorzystano: niedostępne", "• Pozostało: niedostępne",
+            "• Zapytania z metadanych Gemini: niedostępne",
+            "• Szacowane jednostki: niedostępne", "• Rezerwa na próbę: niedostępna",
         ])
-        notes.append(f"usage ledger unavailable ({type(exc).__name__}); Gemini requests are blocked")
+        notes.append(f"• Rejestr zużycia niedostępny ({type(exc).__name__}); wywołania Gemini są blokowane.")
+    lines.extend(["", "🤖 Gemini"])
+    try:
+        limiter = DailyUsageLimiter.from_env("gemini", "GEMINI_API_DAILY_LIMIT")
+        count = limiter.current_count()
+        current = "niedostępne" if count is None else str(count)
+        limit = "bez limitu" if limiter.limit == 0 else str(limiter.limit)
+        day = limiter.clock().astimezone(LIMIT_TIMEZONE).strftime("%d.%m.%Y")
+        lines.extend([
+            f"• Próby API: {current} / {limit}",
+            f"• Dzień rozliczeniowy: {day} (Pacific)",
+        ])
+    except Exception as exc:
+        lines.append(f"• Próby API: niedostępne ({type(exc).__name__})")
+    primary = next((model.strip() for model in os.getenv("GEMINI_API_MODELS", "").split(",")
+                    if model.strip()), "domyślny")
+    lines.append(f"• Model: {primary}")
+    lines.extend(["", "🌐 Wywołania według celu · ostatnie 30 dni"])
+    if by_purpose:
+        labels = {"ask": "Pytania", "daily_briefing": "Briefingi",
+                  "instrument_lookup": "Mapowanie", "legacy": "Historyczne"}
+        width = max(12, *(len(labels.get(row["purpose"], row["purpose"])) for row in by_purpose))
+        lines.append(f"{'Cel':<{width}} {'API':>4} {'Search':>7} {'Szacowane':>10}")
+        for row in by_purpose:
+            label = labels.get(row["purpose"], row["purpose"])
+            lines.append(
+                f"{label:<{width}} {row['http_attempts']:>4} "
+                f"{row['observed_queries']:>7} {row['estimated_units']:>10}"
+            )
+    else:
+        lines.append("Brak danych o wywołaniach API.")
+    router_enabled = os.getenv("GEMINI_SEARCH_ROUTER_ENABLED", "false").lower() in {"1", "true", "yes"}
+    search_enabled = os.getenv("GEMINI_API_GOOGLE_SEARCH", "false").lower() in {"1", "true", "yes"}
+    lines.extend([
+        "", "⚙️ Konfiguracja",
+        f"• Router: {'ON' if router_enabled else 'OFF'}",
+        f"• Google Search: {'ON' if search_enabled else 'OFF'}",
+    ])
     try:
         report = reader.read()
-        if report.status != "ok":
-            notes.append("monitoring may be delayed")
+        status = {"ok": "Dane aktualne", "stale": "Dane nieaktualne"}.get(
+            report.status, "Dane niedostępne",
+        )
+        age = getattr(report, "latest_sample_age_seconds", None)
+        freshness = "brak danych" if age is None else (
+            f"{int(age)} s temu" if age < 60 else f"około {round(age / 60)} min temu"
+        )
+        lines.extend([
+            "", f"{'📡' if report.status == 'ok' else '⚠️'} Monitoring",
+            f"• {status}", f"• Ostatnia próbka: {freshness}",
+            "• Źródło: Google Cloud Monitoring",
+            f"• Projekt: {getattr(report, 'project_id', None) or 'nieustawiony'}",
+        ])
     except Exception:
-        notes.append("monitoring unavailable; monitoring may be delayed")
+        lines.extend(["", "⚠️ Monitoring", "• Dane niedostępne; monitoring może być opóźniony."])
     if notes:
-        lines.extend(["", "⚠️ Notes", *(f"- {note}" for note in notes)])
+        lines.extend(["", "⚠️ Uwagi", *notes])
     return "\n".join(lines)
 
 

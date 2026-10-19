@@ -5,6 +5,20 @@ Ostatnia aktualizacja: 2026-10-19.
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
+- 2026-10-19: po korekcie operatora połączono polskie formatowanie `/quota`
+  z nowym naliczaniem: metadane API + szacunki, bez importu billingowego.
+  Historyczny billing pozostaje w bazie, ale nie wpływa na snapshot, limit,
+  rezerwacje ani domyślne raporty CLI. Operator przekazuje billing do Copilota
+  okresowo wyłącznie do porównań. Przykład: 12 + 15 * 3 = 57/4000,
+  pozostało 3943; faktor nadal GEMINI_SEARCH_RESERVATION=3. Znane zapytania
+  nie są mnożone. Bez migracji i przepisywania historycznych rekordów.
+  Polski układ: Status limitów, Search, Gemini (licznik dzienny Pacific/model),
+  tabela celów API/Search/Szacowane, konfiguracja ON/OFF i monitoring.
+  Ten sam format po daily. Testy Telegram/ledger/manual: 184 passed;
+  pełna regresja Windows: 855 passed, 1 deselected (znany test nazwy pliku
+  z newline), backup pominięty przez fcntl. Diagnostyka bez błędów.
+  Lokalnie, bez commita/push/wdrożenia i bez live API. Produkcyjna baza bez zmian.
+  Poniższy angielski szkic jest historyczny i został zastąpiony tą wersją.
 - 2026-10-19: lokalnie przygotowano kompaktowy `/quota` według wzoru operatora:
   Quota status, Search (used/remaining/queries), Gemini (responses/estimated
   units), HTTP (attempts/failed), warunkowe Notes. Ten sam format po `/daily`.
