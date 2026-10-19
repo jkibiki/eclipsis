@@ -5,6 +5,18 @@ Ostatnia aktualizacja: 2026-10-19.
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
+- 2026-10-19,11:22:16Z: FINAL wymiany Bielika: commit23de89a wypchniety
+  do main za zgoda operatora; CI39243806585 zakonczone SUCCESS deployed23de89a.
+  Zarzadzany drop-in93-local-model.conf wybiera qwen2.5:1.5b, bot active.
+  Prywatny OLLAMA_MODEL zmieniony na ten sam tag; inne klucze i uprawnienia
+  zachowane, kopia prywatna w artefaktach model-replacement. Po weryfikacji
+  usunieto Bielika i testowego Qwena0.5b. ollama list zawiera tylko1.5b986MB;
+  dostepny RAM1.9GiB z3.7GiB. Powdrozeniowa rzeczywista fabryka Ollama JSON
+  poprawnie rozpoznala usun z watchlisty BSP w82.414s. To dzialajacy,
+  ale nadal wolny fallback dla swobodnego NL; typowe komendy obsluguja regexy.
+  Gemini i dane portfolio/watchlisty/briefingow bez zmian. Artefakty prywatne
+  model-replacement/qwen-swap-20261019T110258194655Z zawieraja konfiguracje,
+  weryfikacje i post-deployment-smoke.json. Brak preloadu i zmian keep_alive.
 - 2026-10-19: operator zatwierdzil wymiane Bielika oraz dopasowanie promptu
   i wdrozenie przez commit/push/CI. Pi ma3.7GiB RAM. Pobrano oficjalnego
   Qwen2.5:1.5b Q4_K_M986MB, runtime1.17GB. Minimalne powiedz ok zwrocilo

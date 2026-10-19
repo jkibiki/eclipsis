@@ -301,6 +301,44 @@ Dla dwoch porownawczych pytan 3.8 kosztowal ok. 8.22 razy wiecej niz 3.1 Lite.
 To mala probka i ocena operatora, nie niezalezny benchmark poprawnosci.
 Wdrozenie telemetrii i ochronnego budzetu: [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md).
 
+## Wymiana Bielika na oficjalnego Qwena, 2026-10-19
+
+Operator zatwierdzil instalacje innego modelu oraz, po testach, skrocenie
+promptu i commit/push/CI. Pi ma3.7GiB RAM, poczatkowo1.2GiB dostepne.
+Oficjalny qwen2.5:1.5b Q4_K_M986MB odpowiedzial na minimalne powiedz ok
+tekstem Ok, czemu?;11.374s lacznie z ladowaniem5.174s. Pelny stary prompt
+IntentParser nadal przekraczal120s, mimo niepustej odpowiedzi prostej.
+
+Sprawdzono tez oficjalny0.5b398MB/runtime484MB: zadania ukonczone, ale
+niepoprawna semantyka i schema (pomylona watchlista z portfolio, przekrecony
+ticker, brak ceny). Nie wybrano tego wariantu. Dla1.5b skrocono prompt,
+zostawiono ActionPlan/prepare_plan/potwierdzenia i wlaczono natywne format=json
+wylacznie dla interpretera Ollamy. Bez tego model opakowywal JSON Markdownem.
+
+Ostatnie trzy proby izolowanego kandydata1.5b: remove-original54.851s,
+add-etf29.080s, portfolio-details33.746s;3/3 poprawny JSON, schema i semantyka.
+Nie wykonano zadnej zaproponowanej operacji. Regresja lokalna862passed,
+1deselected Windows newline; exact diff w worktree na Pi863passed.
+Backup pomijany w obu zestawach. Bez Gemini we wszystkich probach lokalnych.
+
+Runtime commit23de89a wdrozony przez CI39243806585, SUCCESS11:22:16Z.
+Bot active i efektywny OLLAMA_MODEL=qwen2.5:1.5b, zarzadzany drop-in93.
+Prywatny plik srodowiska zaktualizowany tylko w kluczu modelu z zachowaniem
+reszty i uprawnien; prywatna kopia nie trafila do repozytorium.
+Usunieto Bielika i utworzony w tym tescie wariant0.5b; zostal tylko1.5b.
+Dostepna pamiec1.9GiB. Po wdrozeniu faktyczna llm_factory(ollama,json_output=True)
+zwrocila poprawny plan dla usun z watchlisty BSP w82.414s. Brak zmian
+danych aplikacji i zdarzen Gemini. To nie jest dowod ogolnej jakosci lub
+responsywnosci: trzy proby i jeden smoke, swobodny NL pozostaje wolny.
+Komenda usun z watchlisty BSP ma tez lokalny regex i nie musi wywolywac LLM.
+
+Prywatne artefakty pod ~/.local/state/eclipsis/model-replacement/:
+qwen-swap-20261019T104627203137Z (1.5b stary prompt),
+qwen-swap-20261019T105055763342Z (0.5b),
+qwen-swap-20261019T105845743352Z (krotki prompt bez JSON),
+qwen-swap-20261019T110258194655Z (wybrany kandydat i weryfikacja wdrozenia).
+Usunieto tymczasowy worktree; nie dodano startup preload ani zmian keep_alive.
+
 ## Bielik: minimalne powiedz ok i tryb raw, 2026-10-19
 
 Na polecenie operatora wyslano bezposrednio do Ollamy dwa osobno zatwierdzone
