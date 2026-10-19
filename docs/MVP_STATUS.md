@@ -1,6 +1,6 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-10-18.
+Ostatnia aktualizacja: 2026-10-19.
 **Następne zadanie: wywolac recznie `/daily` i ocenic tresc briefingu v2. Komenda prywatnego Telegrama uruchamia ten sam runner, osobne wiadomosci i ostrzezenia Search. Bez schedulera i automatycznego retry; pelna weryfikacja faktow nadal poza zakresem.**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
@@ -43,6 +43,20 @@ cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
   Bez live Gemini/Telegram; zmiana jeszcze przed commit/push/deploy.
 
 ## Decyzje
+
+- 2026-10-19: lokalna poprawka `/watch SYMBOL`: wspólne mapowanie z tekstowym
+  dodawaniem do watchlisty i portfela zamiast zapisu samego symbolu.
+  Nieznany instrument jest wyszukiwany przez istniejący Google Search;
+  po Zatwierdź bot rejestruje go w `instruments`, następnie dodaje do watchlisty.
+  Testy z fikcyjnymi metadanymi `7XPS.DE`/`BSP` potwierdzają wybór dla
+  `/daily SYMBOL` i `/daily watchlist`; anulowanie nie zapisuje obu tabel.
+  Regresja Telegram/manual: 226 passed przed rozszerzeniem przypadków;
+  finalne przypadki mapowania/anulowania: 5 passed. Pełna lokalna regresja
+  Windows: 855 passed, 1 failed (znany test deploy workflow tworzy nazwę
+  pliku z newline, niedozwoloną na Windows); backup pominięty przez `fcntl`.
+  Diagnostyka zmienionych plików Python bez błędów. Bez live Gemini/Telegram,
+  wdrożenia, commita i zmian produkcyjnej bazy. Starsze wpisy watchlisty bez
+  katalogu nadal wymagają uzupełnienia; niskopoziomowe API list bez zmian.
 
 - 2026-10-18: lokalna poprawka NL po zgloszeniu PZU: kazdy tekst bez `/`
   trafia najpierw do interpretatora; slash pozostaje sciezka komend.

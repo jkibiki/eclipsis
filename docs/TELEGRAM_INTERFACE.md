@@ -85,7 +85,8 @@ synchronicznie; w tym czasie inne komendy czekają.
 - Jedna propozycja jest przechowywana w pamięci procesu przez **5 minut**. Nowa poprawna propozycja zastępuje poprzednią. Restart bota unieważnia wszystkie propozycje.
 - Potwierdzenie jest związane z losowym identyfikatorem, właścicielem i prywatnym czatem. Powtórne, wygasłe, zastąpione lub nieprawidłowe callbacki nie zapisują danych. Stare przyciski mogą pozostać widoczne, ale są nieaktywne po stronie bota.
 - Bot ponownie sprawdza watchlistę przed zapisem. Duplikat, brak wpisu i błędy backendu są jawne. Każdy callback zużywa propozycję przed próbą zapisu, również przy błędzie. Przy niepewnym wyniku (np. timeout) sprawdź `/watchlist` przed nową próbą; bot nie ponawia mutacji automatycznie.
-- Dodanie do watchlisty nie tworzy instrumentu ani nie weryfikuje pokrycia przez providerów. Syntaktycznie poprawny symbol może nie mieć cen.
+- `/watch` korzysta z tego samego mapowania co dodawanie do portfela: znany instrument jest wybierany z katalogu, a nieznany wyszukiwany przez Google Search. Bot pokazuje kandydata i po zatwierdzeniu najpierw rejestruje go przez `POST /instruments`, a dopiero potem dodaje do watchlisty. Błąd rejestracji blokuje dodanie; anulowanie nic nie zapisuje. Zarejestrowany instrument nadal może nie mieć aktualnej ceny.
+- Zmiana nie uzupełnia automatycznie starszych wpisów watchlisty bez katalogu. Bezpośredni `POST /watchlist`, podobnie jak `POST /portfolio`, pozostaje niskopoziomowym API bez wyszukiwania i rejestracji instrumentu.
 
 ### Polecenia naturalnym językiem (zaimplementowany MVP)
 
@@ -118,10 +119,10 @@ Reguły bezpieczeństwa:
   Częściowa nazwa daje wyłącznie sugestie; kilka dopasowań lub brak wyniku
   wymaga ponownego polecenia z dokładnym symbolem. „Bending spoons” nie
   otrzyma wymyślonego tickera, jeśli nie ma jednoznacznego lokalnego wpisu.
-- Dodawany instrument musi już być w katalogu. Rejestracja przez
-  `POST /instruments` w API pozostaje osobną operacją; bot nie tworzy metadanych
-  na podstawie wiedzy modelu. Starszy wpis spoza katalogu można usunąć z listy.
-  Zachowanie `/watch` i `/unwatch` nie zmienia się.
+- Dodawany instrument jest rozpoznawany z katalogu lub wyszukiwany przez
+  Google Search. Po zatwierdzeniu kandydata bot najpierw rejestruje instrument
+  przez `POST /instruments`, potem dodaje pozycję. `/watch` używa tej samej
+  ścieżki co tekstowe dodawanie do watchlisty i portfela; `/unwatch` bez zmian.
 - Waluta pochodzi z polecenia lub, przy jej braku, z katalogu. Ilość i średnia
   cena nigdy nie są domyślane. Braki są sprawdzane w kodzie niezależnie od
   modelu. Odpowiedź na pytanie uzupełniające to **całe polecenie ponownie**,
@@ -156,8 +157,8 @@ od `LOCAL_LLM_ENGINE`, używanego do formatowania odpowiedzi `/ask`.
 
 Model otrzymuje tylko bieżący tekst i schemat, **nie cały portfel**, i zwraca
 wyłącznie JSON. Nie otrzymuje narzędzi, klienta backendu ani prawa do zapisu.
-Instrument nadal musi istnieć w katalogu `/instruments`; model nie tworzy ani
-nie zgaduje tickerów. Każdy zapis wymaga potwierdzenia.
+Interpreter intencji nie tworzy ani nie zgaduje tickerów. Rozpoznawanie
+instrumentu jest osobnym krokiem; każdy zapis wymaga potwierdzenia.
 
 Jeśli nazwy nie ma w katalogu, bot uruchamia Gemini Google Search i pokazuje
 znaleziony symbol oraz plan. Linki grounding są dołączane, jeśli provider je

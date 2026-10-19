@@ -227,6 +227,43 @@ def test_unknown_portfolio_instrument_uses_grounded_search_and_confirmation(bot,
     assert holding["avg_purchase_price"] == "51.70"
 
 
+@pytest.mark.parametrize("symbol", ["7XPS.DE", "BSP"])
+@pytest.mark.parametrize("template", ["/watch {}", "dodaj {} do watcha"])
+def test_watchlist_add_registers_search_mapping_before_daily(bot, client, session_factory, symbol, template):
+    search = InstrumentSearch(json.dumps({
+        "confidence": 0.99, "symbol": symbol, "name": "Test ETF",
+        "asset_type": "ETF", "currency": "EUR", "exchange": "XETRA",
+    }))
+    send(bot, template.format(symbol.lower()), web_search=search)
+    assert len(search.calls) == 1
+    assert bot[2].pending.catalog_instrument.symbol == symbol
+    assert client.get(f"/instruments/{symbol}").status_code == 404
+    assert client.get(f"/watchlist/{symbol}").status_code == 404
+    confirm(bot)
+    instrument = client.get(f"/instruments/{symbol}").json()
+    assert instrument["asset_type"] == "ETF"
+    assert instrument["currency"] == "EUR"
+    assert client.get(f"/watchlist/{symbol}").status_code == 200
+    with session_factory() as session:
+        expected = [{
+            "symbol": symbol, "reasons": ["watchlist"],
+            "instrument_id": instrument["id"],
+        }]
+        assert inspect_targets(session, selection=symbol.lower()) == expected
+        assert inspect_targets(session, selection="watchlist") == expected
+
+
+def test_cancelled_watch_mapping_does_not_create_catalog_or_watchlist_entry(bot, client):
+    search = InstrumentSearch(json.dumps({
+        "confidence": 0.99, "symbol": "7XPS.DE", "name": "Test ETF",
+        "asset_type": "ETF", "currency": "EUR", "exchange": "XETRA",
+    }))
+    send(bot, "/watch 7xps.de", web_search=search)
+    confirm(bot, "cancel")
+    assert client.get("/instruments/7XPS.DE").status_code == 404
+    assert client.get("/watchlist/7XPS.DE").status_code == 404
+
+
 def test_unknown_instrument_without_grounding_can_be_reviewed_before_write(bot, client):
     search = InstrumentSearch(json.dumps({
         "confidence": 1, "symbol": "PZU", "name": "Powszechny Zakład Ubezpieczeń S.A.",

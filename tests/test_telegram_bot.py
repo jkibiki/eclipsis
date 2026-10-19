@@ -5,10 +5,11 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-from models import PriceHistory
+from models import Instrument, PriceHistory
 from services.llm import GeminiAPIWebSearchEngine, OllamaLLMService
 from services.error_handling import RetryPolicy
 from services.llm.base import ServiceError, ServiceTimeoutError
+from services.telegram_actions import prepare_plan
 from telegram_bot import (
     BackendClient, BackendError, Confirmations, Settings, TelegramApiError, TelegramClient,
     _ask_question, _format_list, _format_price, handle_callback, handle_message, main,
@@ -52,6 +53,14 @@ class FakeBackend:
 
     def prices(self, symbol):
         return {"latest": None}
+
+    def prepare_action_plan(self, plan):
+        catalog = [{"symbol": action.instrument_query.upper()} for action in plan.actions]
+        return prepare_plan(plan, catalog, self.watchlist()["items"], [])
+
+    def execute_action_plan(self, plan):
+        for action in plan.actions:
+            self.mutate_watchlist("watch", action.symbol)
 
     def mutate_watchlist(self, action, symbol):
         self.calls.append((action, symbol))
@@ -682,7 +691,7 @@ def test_mutations_require_confirmation_and_execute_only_once(command, items, ac
     handle_callback(callback, 42, backend, telegram, confirmations)
     handle_callback(callback, 42, backend, telegram, confirmations)
     assert backend.calls == ["watchlist", "watchlist", (action, symbol)]
-    assert "watchlisty." in telegram.messages[-1][1]
+    assert ("Wykonano potwierdzony plan" if action == "watch" else "watchlisty.") in telegram.messages[-1][1]
     assert "już obsłużona" in telegram.callbacks[-1][1]
 
 
@@ -698,7 +707,7 @@ def test_invalid_mutation_arguments_do_not_call_backend(command):
 @pytest.mark.parametrize(
     ("command", "response", "error"),
     [
-        ("/watch VWCE", {"total": 1, "items": [{"symbol": "VWCE"}]}, "już na watchliście"),
+        ("/watch VWCE", {"total": 1, "items": [{"symbol": "VWCE"}]}, "już istnieje"),
         ("/unwatch VWCE", {"total": 0, "items": []}, "nie ma na watchliście"),
     ],
 )
@@ -947,6 +956,8 @@ def test_timeout_after_mutation_does_not_retry_or_report_success():
 
 
 def test_bot_watchlist_and_prices_with_real_backend(client, db):
+    db.add(Instrument(symbol="EUR/PLN", name="Euro / PLN", asset_type="FOREX", currency="PLN"))
+    db.commit()
     backend = BackendClient("http://backend", client=client)
     telegram, confirmations = FakeTelegram(), Confirmations()
     handle_message(telegram_message("/watch eur/pln"), 42, backend, telegram, confirmations)

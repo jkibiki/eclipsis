@@ -537,6 +537,13 @@ def handle_message(
                 answer = f"Użycie: {command} SYMBOL (np. VWCE.DE lub EUR/PLN)."
             elif confirmations is None:
                 answer = "Potwierdzenia niedostępne; zmiana nie została wykonana."
+            elif command == "/watch":
+                _propose_natural_action(
+                    f"dodaj {symbol} do watcha", allowed_user_id, chat_id,
+                    backend, telegram, confirmations, IntentParser(), llm, monitor,
+                    web_search,
+                )
+                return
             else:
                 action = command[1:]
                 _check_watchlist(backend, action, symbol)
