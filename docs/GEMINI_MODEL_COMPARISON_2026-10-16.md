@@ -301,6 +301,142 @@ Dla dwoch porownawczych pytan 3.8 kosztowal ok. 8.22 razy wiecej niz 3.1 Lite.
 To mala probka i ocena operatora, nie niezalezny benchmark poprawnosci.
 Wdrozenie telemetrii i ochronnego budzetu: [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md).
 
+## Bielik: minimalne powiedz ok i tryb raw, 2026-10-19
+
+Na polecenie operatora wyslano bezposrednio do Ollamy dwa osobno zatwierdzone
+requesty /api/generate, oba na juz zaladowanym modelu
+`SpeakLeash/bielik-1.5b-v3.0-instruct:Q8_0`. Bez system promptu aplikacji,
+options, num_predict, zmian modelu/szablonu lub Gemini. Wspolne body:
+`{"model":"SpeakLeash/bielik-1.5b-v3.0-instruct:Q8_0","prompt":"powiedz ok","stream":false}`.
+
+- Domyslny tryb, 10:32:41Z: HTTP200, response pusty, done=true,
+  done_reason=stop. Czas10.391701662s, load4.716968ms,
+  prompt_eval_count66/cached28, eval_count10. Pelny request nie zawieral raw.
+- Dodatkowe raw=true, 10:36:04Z: HTTP500,
+  `{"error":"prediction aborted, token repeat limit reached"}`.
+  To jedyna celowa zmiana w body; odziedziczonych parametrow stop nie zmieniano.
+  Log ollama.service: task.n_tokens4, generowanie okolo1.9tokena/s,
+  n_gen130 przed przerwaniem; zadanie trwalo okolo1m9s, runner wrocil do idle.
+
+Wniosek: pustej odpowiedzi nie usuwa nasz parser, bo wystepuje bezposrednio
+w odpowiedzi Ollamy. Samo raw=true nie naprawia generowania. Nie ustalono
+przyczyny zapetlenia; plain prompt w raw nie zapewnia natywnego formatu
+rozmowy, a parametry stop nadal pochodza z modelu. Nie dowodzi to uszkodzonych
+wag ani nie rozstrzyga zgodnosci template. Nastepna proba powinna korzystac
+ze zweryfikowanego formatu modelu, nie z kolejnych losowych zmian parametrow.
+W obu probach brak wywolan Gemini, modyfikacji katalogu/list, wysylek Telegram
+i trwalej zmiany konfiguracji. Wyniki surowe odczytano z curl/journalu;
+nie wykonywano automatycznego retry po HTTP500.
+
+## Bielik: jawny preload i rozgrzewka, 2026-10-19
+
+Po uwadze operatora o zimnym starcie powtorzono wylacznie przygotowanie
+Bielika, bez Gemini. Cel: osobno zaladowac model, potwierdzic rezydencje
+przez /api/ps i uzyskac krotka odpowiedz przed powtorzeniem 12 komend.
+Nie oceniano jakosci ani szybkosci gotowego interpretera na podstawie cold start.
+Brak zmian konfiguracji, restartu, instalacji lub zmiany modelu i danych bota.
+
+Stan poczatkowy: model niezaladowany. Jawny pusty request /api/generate
+z keep_alive15m zaladowal Bielika w41.472s; /api/ps potwierdzil model,
+rozmiar1904927046bajtow, size_vram0 i context_length4096.
+Pierwsza rozgrzewka `Napisz tylko slowo OK.` miala zbyt niski limit8tokenow:
+13.803s,71tokenow wejscia,8generowanych, response pusty, done_reason=length.
+To nie jest miarodajny dowod niezdolnosci modelu do odpowiedzi.
+
+W drugiej, osobno zapisanej probie model byl juz zaladowany. Preload0.344s,
+rozgrzewka z limitem64tokenow trwala4.853s. Faktyczne load_duration4.739ms,
+prompt_eval_count71/cached70, prompt_eval_duration0.500267s,
+eval_count10/eval_duration4.273572s. Odpowiedz nadal pusta, lecz tym razem
+done=true/done_reason=stop, NIE length. Rezydencje potwierdzono po obu fazach.
+Kontrola gotowosci zatrzymala benchmark przed pierwsza mierzona komenda.
+Nie ma nowego wyniku 0/12: nie wykonano zadnej z 12 komend.
+
+Odczyt /api/show bez generowania: template zaczyna sie od <s>, uzywa
+start_header_id/end_header_id/eot_id i ma stop na kazdym z tych znacznikow;
+temperature0.1. Tokenizer ma add_bos_token=true, BOSid1/EOSid4. Wczesniejszy
+log ostrzegal o podwojnym BOS. To podejrzenie problemu szablonu/stop tokenow,
+nie potwierdzona przyczyna pustej odpowiedzi. Proba odczytu oryginalnego
+tokenizer_config z HF zwrocila401; zgodnosci z konfiguracja autorow nie
+potwierdzono. Nie zmieniano template ani parametrow produkcyjnego modelu.
+
+Tymczasowe keep_alive15m dotyczylo requestow testu. W finally wyslano pusty
+request bez override keep_alive, bez trwawej zmiany plikow/uslug; koncowe
+expires_at12:40:10CEST zapisane w artefaktach. Model pozostal zaladowany.
+Gemini_calls0, liczba zdarzen Gemini39 i dzienny licznik17 bez zmian.
+Fingerprint portfolio/watchlisty i liczba briefingow14/maxid14 bez zmian.
+Wniosek: samo zaladowanie zostalo zweryfikowane; gotowosci do poprawnej
+odpowiedzi nie udalo sie potwierdzic. Najpierw zweryfikowac lokalna integracje
+modelu i szablon, potem ponawiac porownanie interpretera. Wczesniejsza
+rekomendacja zastapienia Bielika na podstawie timeoutow byla przedwczesna.
+
+Prywatne artefakty:
+`~/.local/state/eclipsis/bielik-warm-probe/bielik-warm-20261019T102235326165Z/`
+oraz `bielik-warm-20261019T102456750244Z/` w tym samym katalogu nadrzednym.
+Zawieraja plan, preload, warmup, restore, summary i model-inspection.json
+(w drugiej probie). Nie wykonano kolejnych generacji po inspekcji metadanych.
+
+## Interpreter intencji: Bielik vs Gemini bez Search, 2026-10-19
+
+Na polecenie operatora przygotowano 12 polecen z oczekiwanymi planami:
+warianty usuwania BSP/VWCE.DE, dodawanie do obserwowanych po symbolu i nazwie,
+portfolio z iloscia/cena, usuniecie calej pozycji, brak danych i dwa dzialania.
+Celowo pominieto regexy i wykonawce akcji. Oba modele otrzymaly aktualny
+prompt IntentParser (2248 znakow) i to samo polecenie; adaptery zachowaly swoje
+zwykle opakowanie tekstu. To porownanie dostepnych adapterow, nie izolowany
+ranking samych wag modeli. Brak zmian portfolio/watchlisty/briefingow i wysylek.
+
+Ollama: `SpeakLeash/bielik-1.5b-v3.0-instruct:Q8_0`, produkcyjny timeout120s,
+health200, na poczatku brak zaladowanego modelu. Pierwsze dwa polecenia:
+`usun z watchlisty BSP` oraz `Z watchlisty prosze usun BSP.`. Oba zakonczone
+ServiceTimeoutError po 120.399 i 120.233 s. Bezpiecznik przerwal dalsze
+generacje lokalne: pozostale10 pominiete. Nie oceniamy ich jako bledow modelu.
+Log ollama.service: zimny start llama-server42.09s; wejscia1276/1279tokenow,
+przerwane przetwarzanie na512/1024tokenach po anulowaniu klienta. Nie uzyskano
+odpowiedzi, wiec test nie mierzy rozumienia Bielika. Drugie zadanie korzystalo
+z cache512tokenow, ale rowniez nie ukonczylo przetwarzania wejscia.
+Log ostrzegal tez o podwojnym BOS; jego wplywu nie izolowano ani nie naprawiano.
+
+Gemini: `gemini-3.1-flash-lite`, timeout30s, Search/routing wylaczone jedynie
+w procesie testu. Normalny adapter Gemini z instrukcjami IntentParser, bez
+wymuszenia response schema w HTTP. Hook sprawdzal brak tools w requestach.
+Dokladnie12 HTTP200, bez retry/fallbacku. Wszystkie12 odpowiedzi to poprawny
+JSON zgodny z ActionPlan; 9/12 przeszlo dodatkowo pelna ocene semantyki,
+symbolu, progu pewnosci i sciezek missing_fields. Mediana1.039s,
+zakres0.843-1.876s. Pierwotna komenda BSP poprawna w1.876s.
+
+Trzy odstepstwa od scislego kontraktu:
+
+- `Dopisz VWCE.DE do obserwowanych.`: prawidlowe instrument_query VWCE.DE,
+  ale symbol VWCE bez sufiksu. Istniejacy resolver odrzucil rozbieznosc.
+- `Dodaj bending spoons do obserwowanych.`: prawidlowy typ i nazwa, lecz
+  confidence0 i missing_fields=[symbol]. Zbedna odmowa przed lokalnym
+  mapowaniem nazwy; niski prog pewnosci zostal prawidlowo zablokowany.
+- `Dodaj PZU do portfela.`: poprawnie brak ilosci/ceny/waluty, lecz
+  missing_fields bez wymaganych sciezek actions[0].*. To odstepstwo formalne,
+  nie wymyslenie danych; runtime prawidlowo poprosil o brakujaca ilosc/cene.
+
+Offline wykonano prepare_plan na wszystkich zapisanych odpowiedziach i
+fikcyjnym katalogu:9 gotowych planow przyjetych do propozycji,3 powyzsze
+zatrzymane doprecyzowaniem. Samo prepare_plan niczego nie zapisuje i nadal
+wymagaloby potwierdzenia. To mala pozytywna probka; nie testowano odpornosci
+na prompt injection ani wszystkich blednych i nieobslugiwanych polecen.
+
+Ledger:12 success/HTTP200, purpose `intent_parse`, search_enabled=false,
+search_units=0. Dzienny licznik5->17; budzet Search pozostal70/4000
+(19metadane+51szacowane), pozostalo3930. Tokeny input9154/output970/total10124;
+to nie koszt pieniezny. Fingerprint memberships i liczniki briefingow bez zmian.
+
+Wniosek: obecna lokalna konfiguracja nie daje responsywnego interpretera dla
+tego promptu; nie udowodniono slabej jakosci odpowiedzi Bielika. Gemini jest
+kandydatem na glowny interpreter NL albo fallback po krotkim limicie, nie po
+120s. Przed integracja doprecyzowac, ze symbol ustala resolver, confidence
+dotyczy intencji, a missing_fields ma ustalony format. Nie wdrozono adaptera
+cloudowego w fabryce lokalnych LLM ani nie zmieniano konfiguracji bota.
+
+Prywatne artefakty: `~/.local/state/eclipsis/intent-model-probe/intent-probe-20261019T100803895824Z/`.
+Plan, surowe odpowiedzi, oceny, podsumowanie i guards.json zachowane.
+Tryb execute jest jednokrotny; guards jest offline, bez nowych generacji.
+
 ## Identyczny prompt daily dla ETF z watchlisty, 2026-10-19
 
 Na polecenie operatora wykonano dokladnie 2 wywolania: 3.1 Flash-Lite

@@ -111,6 +111,36 @@ def test_successful_watchlist_parse(text, query):
     assert plan.actions[0].symbol is None
 
 
+@pytest.mark.parametrize("text", [
+    "usun z watchlisty BSP",
+    "usuń z watchlisty BSP",
+    "zdejmij z watcha BSP",
+    "  USUN  Z  WATCHLISTY  BSP  ",
+])
+def test_watchlist_remove_accepts_symbol_last_without_calling_model(text):
+    model = Model(AssertionError("Deterministic removal must not call the intent model"))
+    plan = IntentParser(model).parse(text)
+    assert plan.actions[0].type == "watchlist_remove"
+    assert plan.actions[0].instrument_query == "BSP"
+    assert plan.needs_confirmation is True
+    assert model.calls == []
+
+
+def test_intent_prompt_is_compact_and_keeps_validated_output_contract():
+    model = Model(model_plan())
+    IntentParser(model).parse("prosze obserwowac PKO")
+    prompt = model.calls[0][1]
+    assert len(prompt) < 1100
+    assert '"$defs"' not in prompt
+    assert "Omit symbol" in prompt
+    assert "never invent" in prompt
+    assert "actions[0].quantity" in prompt
+    example = ActionPlan.model_validate_json(prompt.split("Output: ", 1)[1])
+    assert example.needs_confirmation is True
+    assert example.actions[0].type == "portfolio_add"
+    assert example.actions[0].symbol is None
+
+
 def test_multi_action_parse_and_missing_fields():
     plan = IntentParser().parse("zdejmij bending spoons z watch i dodaj do portfela")
     assert [action.type for action in plan.actions] == ["watchlist_remove", "portfolio_add"]
@@ -391,10 +421,10 @@ def test_local_model_is_default_for_unmatched_intent(bot, monkeypatch):
     engines = []
     monkeypatch.setattr(
         "telegram_bot.llm_factory",
-        lambda engine=None: engines.append(engine) or model,
+        lambda engine=None, **options: engines.append((engine, options)) or model,
     )
     send(bot, "proszę obserwować PKO")
-    assert engines == ["ollama"]
+    assert engines == [("ollama", {"json_output": True})]
     assert len(model.calls) == 1
     assert bot[2].pending is not None
 

@@ -179,7 +179,14 @@ Konfiguracja hosta, timeoutu i lokalnego fallbacku pozostaje zgodna z
 [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md). Silnik interpretera jest niezależny
 od `LOCAL_LLM_ENGINE`, używanego do formatowania odpowiedzi `/ask`.
 
-Model otrzymuje tylko bieżący tekst i schemat, **nie cały portfel**, i zwraca
+Zarządzany `deploy/93-local-model.conf` wybiera `qwen2.5:1.5b`. Dla interpretera
+Ollamy fabryka jawnie włącza `format: "json"`; nie zmienia to pozostałych
+zadań formatowania. Krótki prompt podaje dozwolone akcje i przykłady zamiast
+pełnego schematu generowanego przez Pydantic. Pełna walidacja Pydantic nadal
+działa po odpowiedzi. Zwykłe usuwanie obsługuje oba szyki:
+`usuń BSP z watchlisty` oraz `usuń z watchlisty BSP`, bez wywołania modelu.
+
+Model otrzymuje tylko bieżący tekst i kontrakt, **nie cały portfel**, i zwraca
 wyłącznie JSON. Nie otrzymuje narzędzi, klienta backendu ani prawa do zapisu.
 Interpreter intencji nie tworzy ani nie zgaduje tickerów. Rozpoznawanie
 instrumentu jest osobnym krokiem; każdy zapis wymaga potwierdzenia.

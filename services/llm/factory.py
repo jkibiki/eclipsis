@@ -93,8 +93,9 @@ class _ConfiguredSearch(WebSearchEngine):
 
 
 class _ConfiguredLLM(LocalLLMService):
-    def __init__(self, primary, fallback):
+    def __init__(self, primary, fallback, json_output=False):
         self.primary, self.fallback = primary, fallback
+        self.json_output = json_output
 
         # Last formatting failure hidden by the raw-text passthrough, for notifications.
         self.last_error: ServiceError | None = None
@@ -107,7 +108,10 @@ class _ConfiguredLLM(LocalLLMService):
             if not name or name == "none":
                 continue
             try:
-                answer = _create(LOCAL_LLM_ENGINES, name).format_response(text, prompt)
+                adapter = _create(LOCAL_LLM_ENGINES, name)
+                if isinstance(adapter, OllamaLLMService) and adapter.engine == "ollama":
+                    adapter.json_output = self.json_output
+                answer = adapter.format_response(text, prompt)
                 self.last_response_from_model = True
                 return answer
             except ServiceError as exc:
@@ -136,8 +140,9 @@ def web_search_factory(engine: str | None = None) -> WebSearchEngine:
     )
 
 
-def llm_factory(engine: str | None = None) -> LocalLLMService:
+def llm_factory(engine: str | None = None, *, json_output: bool = False) -> LocalLLMService:
     return _ConfiguredLLM(
         (engine or os.getenv("LOCAL_LLM_ENGINE", "none")).strip().lower(),
         os.getenv("LOCAL_LLM_FALLBACK", "").strip().lower(),
+        json_output=json_output,
     )

@@ -65,6 +65,22 @@ def test_local_adapters_send_model_instructions_and_source(service, body, path, 
     assert records[-1].latency_ms >= 0
 
 
+@pytest.mark.parametrize("json_output", [False, True])
+def test_ollama_json_output_is_opt_in_through_factory(monkeypatch, json_output):
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        return httpx.Response(200, json={"response": "{}"})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        service = OllamaLLMService(model="qwen2.5:1.5b", client=client)
+        monkeypatch.setitem(LOCAL_LLM_ENGINES, "ollama", lambda: service)
+        assert llm_factory("ollama", json_output=json_output).format_response("Source", "Instructions") == "{}"
+    payload = json.loads(calls[-1].content)
+    assert payload.get("format") == ("json" if json_output else None)
+
+
 @pytest.mark.parametrize("response,kind", [
     (httpx.Response(401), "auth"),
     (httpx.Response(403), "auth"),

@@ -71,14 +71,21 @@ class InstrumentSuggestion(BaseModel):
 
 
 PROMPT = (
-    "Extract a Polish portfolio/watchlist instruction as JSON only. "
-    "Do not execute anything. Never invent symbols, quantities, prices or currencies. "
-    "instrument_query must preserve the user's instrument reference. "
-    "Only portfolio_add (a NEW holding, not a trade/order), portfolio_remove "
-    "(entire holding), watchlist_add and watchlist_remove are supported. "
-    "For unsupported requests use confidence 0. Missing values must be null and "
-    "listed in missing_fields. needs_confirmation must always be true. Schema:\n"
-    + json.dumps(ActionPlan.model_json_schema(), ensure_ascii=False)
+    "Polish command -> JSON only, no Markdown. Do not execute.\n"
+    "Types: watchlist_add, watchlist_remove, portfolio_add (new holding, not a trade), "
+    "portfolio_remove (entire holding).\n"
+    "Preserve instrument_query. Omit symbol; Python resolves it. Confidence is clarity "
+    "of intent, not ticker knowledge; unsupported intent => 0.\n"
+    "Every action requires type and instrument_query. "
+    "Only portfolio_add has quantity, avg_price, currency. Copy supplied values; never invent them. "
+    "Missing values=null; list paths like actions[0].quantity in missing_fields "
+    "using the correct index.\n"
+    'usun z watchlisty BSP -> {"confidence":1.0,"actions":[{"type":"watchlist_remove",'
+    '"instrument_query":"BSP"}],"missing_fields":[],"needs_confirmation":true}\n'
+    'dodaj PZU do portfela 144 akcje po 51.70 PLN -> '
+    'Output: {"confidence":1.0,"actions":[{"type":"portfolio_add","instrument_query":"PZU",'
+    '"quantity":144,"avg_price":51.70,"currency":"PLN"}],'
+    '"missing_fields":[],"needs_confirmation":true}'
 )
 
 _QUERY = r"(?P<query>[\w .&/-]{1,255}?)"
@@ -148,6 +155,7 @@ def deterministic_plan(text: str) -> ActionPlan | None:
     for pattern, action_type in (
         (rf"dodaj (?:mi )?{_QUERY} do {_WATCH}", "watchlist_add"),
         (rf"(?:zdejmij|usuń|usun) {_QUERY} z {_WATCH}", "watchlist_remove"),
+        (rf"(?:zdejmij|usuń|usun) z {_WATCH} {_QUERY}", "watchlist_remove"),
         (rf"(?:usuń|usun) {_QUERY} z {_PORTFOLIO}", "portfolio_remove"),
     ):
         match = re.fullmatch(pattern, text, re.IGNORECASE)

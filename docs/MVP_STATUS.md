@@ -5,6 +5,60 @@ Ostatnia aktualizacja: 2026-10-19.
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
+- 2026-10-19: operator zatwierdzil wymiane Bielika oraz dopasowanie promptu
+  i wdrozenie przez commit/push/CI. Pi ma3.7GiB RAM. Pobrano oficjalnego
+  Qwen2.5:1.5b Q4_K_M986MB, runtime1.17GB. Minimalne powiedz ok zwrocilo
+  niepusty tekst w11.374s lacznie z ladowaniem5.174s. Stary prompt nadal
+  timeout120s. Testowany0.5b398MB miesci sie, ale popelnial bledy semantyczne
+  i schematu; nie jest wybranym modelem produkcyjnym.
+  Po zatwierdzeniu skrocono PROMPT, zachowujac ActionPlan i potwierdzenia,
+  a JSON wlaczono tylko w interpreterze Ollamy. Trzy live proby Qwena1.5b
+  z krotkim promptem i format=json:3/3 poprawne,54.851/29.080/33.746s,
+  bez Gemini i mutacji danych. Prywatne artefakty model-replacement/
+  qwen-swap-20261019T110258194655Z. Zarzadzany drop-in93-local-model.conf
+  wybiera nowy model. Regresja uslug/parsera/Telegram255passed; pelna Windows
+  862passed,1deselected(nazwa newline),backup pominiety przez fcntl.
+  Exact diff wzgledem produkcji43aede4 przetestowany w osobnym worktree
+  na Pi:863passed (backup pominiety); worktree usuniety. Diagnostyka bez bledow.
+  To stan przygotowania: wdrozenie i usuniecie Bielika wymagaja jeszcze
+  potwierdzenia CI, efektywnej konfiguracji i stanu modeli.
+- 2026-10-19: dwie osobno zatwierdzone proby minimalnego powiedz ok na juz
+  zaladowanym Bieliku. Bez raw:HTTP200,responsepusty,stop,10.392s,66input/10eval.
+  Z raw=true:HTTP500 prediction aborted, token repeat limit reached.
+  Ollama log:4tokeny wejscia,okolo130generowanych/1.9tokena/s,czasokolo69s.
+  Brak ponowienia po bledzie. Raw nie naprawil generowania; plain prompt nie
+  gwarantuje natywnego formatu rozmowy, odziedziczone stop bez zmian.
+  Bez Gemini i trwalych zmian konfiguracji/modelu. Szczegoly w porownaniu.
+- 2026-10-19: po uwadze o cold start wykonano tylko Bielika z jawnym
+  preloadem41.472s i potwierdzeniem /api/ps. Rozgrzewka8tokenow dala pusty
+  tekst/length (limit diagnostyczny zbyt niski). Druga proba na juz zaladowanym
+  modelu:preload0.344s,rozgrzewka64tokeny4.853s,rzeczywiste eval10tokenow,
+  responsepusty/done_reasonstop; load4.739ms,cache70/71tokenow. Brak gotowosci,
+  wiec NIE uruchomiono12komend i nie oceniamy jakosci interpretera.
+  /api/show ujawnia template ze znacznikami Llama3 i stopami na naglowkach,
+  jawne<s> i add_bos_tokentrue (wczesniej ostrzezenie doubleBOS). Zgodnosc
+  z oryginalem niepotwierdzona, HF401. Podejrzenie integracji, nie rozstrzygniecie.
+  Bez Gemini i zmian licznikow (dzienny17), danych, konfiguracji, modelu
+  lub restartu. Tymczasowe keep_alive15m, finalny pusty request bez override.
+  Prywatne bielik-warm-probe/bielik-warm-20261019T102235326165Z oraz
+  bielik-warm-20261019T102456750244Z. Szczegoly w porownaniu modeli.
+  Rekomendacja zamiany lokalnego modelu na podstawie cold testu przedwczesna;
+  nastepny krok to weryfikacja szablonu i poprawnej krotkiej odpowiedzi.
+- 2026-10-19: zatwierdzony test interpretera na12 poleceniach z pominieciem
+  regexow i bez wykonania akcji. Bielik1.5bQ8:2 timeouty120s,10 pominietych
+  przez bezpiecznik. Ollama health200, zimne ladowanie42.09s, zadania przerwane
+  w trakcie przetwarzania wejsc1276/1279tokenow; jakosc odpowiedzi niezmierzona.
+  Gemini3.1Lite bez Search:12/12 JSON i schema,9/12 pelnego kontraktu,
+  mediana1.039s, oryginalne usun z watchlisty BSP poprawnie w1.876s.
+  Odstepstwa: zgubiony sufiks symbolu ETF, zbedna odmowa nazwy i format
+  missing_fields przy poprawnie wykrytych brakach. Offline prepare_plan na
+  fikcyjnym katalogu zaakceptowal9 propozycji i zatrzymal3 do doprecyzowania.
+  Ledger intent_parse:12 HTTP200,9154input+970output=10124tokeny,Search0.
+  Dzienny5->17, Search pozostalo70/4000 (19+51), memberships/briefingi bez zmian.
+  Prywatne artefakty intent-model-probe/intent-probe-20261019T100803895824Z;
+  szczegoly w GEMINI_MODEL_COMPARISON_2026-10-16.md. Brak wdrozenia fallbacku,
+  konfiguracji, restartu i wysylek Telegram. Pozostaje decyzja o glownym
+  interpreterze lub krotkim timeout lokalnym i doprecyzowaniu kontraktu.
 - 2026-10-19: zatwierdzony test fazy research daily dla VWCE.DE z watchlisty:
   po jednym wywolaniu 3.1 Lite i 3.8, identyczny produkcyjny prompt i wrapper,
   as_of09:46:01Z, poprzedni briefing8, raportowany18.10 bez przesuwania sesji.

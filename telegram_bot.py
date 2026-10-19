@@ -589,7 +589,7 @@ def _propose_natural_action(
             intent_llm = None
             if use_llm:
                 engine = os.getenv("TELEGRAM_INTENT_LLM_ENGINE", "ollama").strip().lower()
-                intent_llm = llm or llm_factory(engine=engine)
+                intent_llm = llm or llm_factory(engine=engine, json_output=True)
             parser = IntentParser(intent_llm)
         plan = parser.parse(text)
         plan = ActionPlan.model_validate_json(plan.model_dump_json())

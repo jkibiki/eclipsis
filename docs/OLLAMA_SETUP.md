@@ -1,8 +1,10 @@
-# Ollama + Llama 8B na Raspberry Pi
+# Ollama + Qwen2.5 na Raspberry Pi
 
 **Status: instrukcja do wykonania przez operatora, nie potwierdzenie instalacji.**
 Wyniki zapisuj w [MVP_STATUS.md](MVP_STATUS.md).
-Model eksperymentu: `llama3.1:8b`. Lokalne formatowanie nie pobiera newsów.
+Model interpretera: `qwen2.5:1.5b` (oficjalny Q4_K_M, 986 MB na dysku).
+Lokalny model nie pobiera newsów. Interpreter używa krótkiego promptu i
+natywnego `format: "json"`; pozostałe użycia LLM zachowują format tekstowy.
 
 ## 1. Sprawdź sprzęt
 
@@ -18,10 +20,13 @@ df -h "$HOME"
 Zapisz model Pi, system, architekturę, RAM i wolne miejsce. Sprawdź wsparcie
 64-bitowego systemu ARM w aktualnej dokumentacji
 [Ollama Linux](https://docs.ollama.com/linux).
-Llama 8B wymaga kilku GB na wagi oraz dodatkowego RAM na kontekst i runtime;
+Qwen 1.5B Q4 zajmował około 1.17 GB RAM na testowanym Pi 4 GB;
 Chromium również zużywa pamięć. Nie zakładaj, że Pi z 8 GB RAM wystarczy
 przy dowolnym kontekście. Monitoruj pamięć, temperaturę i czas odpowiedzi.
 Jeśli model się nie mieści, zapisz bloker; nie zmieniaj modelu bez uzgodnienia.
+Na tym sprzęcie pełny schemat interpretera przekraczał timeout 120 s.
+Po skróceniu promptu i włączeniu JSON trzy próby zajęły 29-55 s, bez
+wykonywania operacji portfela. Nie jest to gwarancja szybkości ani jakości.
 
 ## 2. Zainstaluj i uruchom
 
@@ -50,16 +55,16 @@ Nie konfiguruj `OLLAMA_HOST=0.0.0.0` jako obejścia problemu z połączeniem.
 ## 3. Pobierz model i sprawdź API
 
 Zapoznaj się z licencją modelu przed pobraniem:
-[llama3.1](https://ollama.com/library/llama3.1).
+[qwen2.5:1.5b](https://ollama.com/library/qwen2.5:1.5b).
 
 ```bash
-ollama pull llama3.1:8b
+ollama pull qwen2.5:1.5b
 ollama list
 curl --fail --show-error http://localhost:11434/api/tags
 curl --fail --show-error --max-time 300 \
   http://localhost:11434/api/generate \
   -H 'Content-Type: application/json' \
-  -d '{"model":"llama3.1:8b","prompt":"Odpowiedz po polsku jednym zdaniem: do czego służy dywersyfikacja?","stream":false}'
+  -d '{"model":"qwen2.5:1.5b","prompt":"Odpowiedz po polsku jednym zdaniem: do czego służy dywersyfikacja?","stream":false}'
 ```
 
 Sukces: model jest widoczny, `/api/generate` zwraca JSON z niepustym
@@ -70,6 +75,13 @@ obietnica wydajności. Zapisz czas pierwszego i kolejnego zapytania oraz RAM.
 Przetestuj formatowanie przykładowego tekstu bez danych prywatnych:
 zachowanie dat/źródeł, brak dopisanych faktów, zwięzły język polski.
 Docelowy klient będzie używał `httpx`, jawnych timeoutów i `stream: false`.
+
+`deploy/93-local-model.conf` ustawia `OLLAMA_MODEL=qwen2.5:1.5b` dla bota
+hostowego; workflow instaluje zarządzany drop-in. Prywatny plik środowiska
+powinien wskazywać ten sam model dla CLI. Zmiana modelu wymaga restartu bota.
+Samo `ollama serve` nie ładuje modelu do RAM; pierwsza generacja może go
+załadować, a czas utrzymania określa Ollama. Nie dodano preloadu ani zmiany
+serwerowego keep_alive w ramach tej wymiany.
 
 ## 4. GUI Pi a Docker
 
