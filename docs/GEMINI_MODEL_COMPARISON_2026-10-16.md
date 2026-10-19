@@ -301,6 +301,102 @@ Dla dwoch porownawczych pytan 3.8 kosztowal ok. 8.22 razy wiecej niz 3.1 Lite.
 To mala probka i ocena operatora, nie niezalezny benchmark poprawnosci.
 Wdrozenie telemetrii i ochronnego budzetu: [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md).
 
+## Identyczny prompt daily dla ETF z watchlisty, 2026-10-19
+
+Na polecenie operatora wykonano dokladnie 2 wywolania: 3.1 Flash-Lite
+i 3.8 Flash dla zarejestrowanego ETF `VWCE.DE` (Vanguard FTSE All-World
+UCITS ETF, EUR, instrument_id=2), obecnego na watchliscie. Nie zgadywano
+metadanych brakujacych wpisow. Bez retry, fallbacku, zmiany produkcyjnego
+modelu i wysylek Telegram. Testowano faze research, nie dostarczenie /daily.
+
+Prompt zostal przechwycony przez produkcyjny ManualInstrumentResearch.generate
+z silnikiem offline, bez zapisu briefingu. Poprzedni kontekst z normalnego
+BriefingRepository.previous_context: briefing_id=8. Wspolny as_of:
+2026-10-19T09:46:01.668706Z. Zachowano obecna logike: yesterday_start
+2026-10-18T00:00:00+02:00, today_end 2026-10-20T00:00:00+02:00; nie przesuwano
+raportu na ostatnia sesje. Pytanie research ma 3891 znakow. Wspolny wrapper
+Gemini i body obu requestow byly identyczne; roznil sie tylko model w URL.
+SHA256 body: `923f0c59cb625f43dd9708db89dd3111f854f98b48728a3dfa142b37b6d79b89`.
+Przed wyslaniem kazdego zadania hook sprawdzil zgodnosc z zamrozonym body.
+
+| Model | HTTP | Czas s | Input | Odpowiedz | Myslenie | Razem | Search/grounding |
+|---|---:|---:|---:|---:|---|---:|---|
+| gemini-3.1-flash-lite | 200 | 2.835 | 1318 | 303 | brak pola | 1621 | brak metadanych |
+| gemini-3.8-flash | 200 | 31.525 | 2877 | 201 | 3196 | 6274 | brak metadanych |
+
+Oba requesty zawieraly tools.google_search, ale w obu surowych odpowiedziach
+brak groundingMetadata/searchEntryPoint. To nie utrata danych przez parser;
+brak metadanych nie dowodzi braku wywolania Search ani braku oplaty.
+Oba modele wywolalyby obecne ostrzezenie briefingu. Lite zmienil date raportu
+na 16.10 i podal konkretne ceny oraz przyblizony wynik PLN bez potwierdzenia
+zrodlem. 3.8 zachowal 18.10, nie wyliczyl wyniku, ale dodal niepotwierdzone
+twierdzenie o braku wydarzen. Tych twierdzen rynkowych nie weryfikowano
+niezaleznie i nie nalezy ich traktowac jako zweryfikowanego briefingu.
+
+W ledgerze zapisano 2 zdarzenia success/HTTP 200, purpose `daily_model_probe`,
+run_id `daily-probe-20261019T094601668706Z`. Dzienny licznik 3 -> 5.
+Budzet metadane + szacunki 64 -> 70/4000, metadane pozostaly 19,
+szacunki 45 -> 51 (2 * 3); pozostalo 3930. Import billingowy nie doliczany.
+Fingerprint portfolio/watchlisty bez zmian. Briefings: nadal 14 rekordow,
+max id=14; zadnych nowych notatek, digestow ani prob wysylki.
+
+W zestawieniu z potwierdzonym Search na prostym pytaniu NBP dla obu modeli
+wynik wskazuje na potrzebe zbadania promptu/kontekstu daily, nie uzasadnia
+samej zamiany Lite na 3.8. Jedna para nie izoluje przyczyny. Kandydaci do
+osobnego testu: rozbudowane instrukcje, zakaz linkow/zrodel, poprzedni kontekst
+i data raportu przypadajaca na niedziele. Nie wykonywano dodatkowych prob.
+
+Prywatne artefakty: `~/.local/state/eclipsis/daily-model-probe/daily-probe-20261019T094601668706Z/`.
+Plan zawiera pelny prompt, generation_input, zamrozone body, fingerprint
+stanu i poczatkowe liczniki; pliki modeli zawieraja surowe odpowiedzi,
+tekst i metadane; summary zawiera dowody zgodnosci body i zapisu do ledgeru.
+
+## Kontrola Search na swiezych danych NBP, 2026-10-19
+
+Na polecenie operatora wykonano dokladnie 3 wywolania: po jednym na
+3.1 Flash-Lite, 3.6 Flash i 3.8 Flash. Bez retry, fallbacku, zmian modelu
+produkcyjnego, zatrzymywania bota i testowych wiadomosci Telegram.
+Ten sam adapter, wspolny prompt i wlaczony Google Search; timeout 90 s.
+Konfiguracja zostala przejeta wewnatrz skryptu ze srodowiska dzialajacego
+bota, bez wyswietlania sekretow. Zapis przez normalny ledger i dzienny limiter.
+
+Pytanie wymagalo sprawdzenia najnowszej tabeli A NBP dostepnej do
+2026-10-19T11:38:19.046141+02:00: numeru, daty, kursow EUR/PLN, USD/PLN
+i GBP/PLN do czterech miejsc oraz oficjalnego adresu zrodla. Jezeli dzisiejsza
+tabela nie byla dostepna, nalezalo wskazac ostatnia dostepna; zakaz zgadywania
+i odpowiedzi z pamieci. Zwykly tekst do 140 slow, bez JSON. Pelny prompt
+i requesty sa w prywatnych artefaktach. Bylo to pytanie kontrolne, NIE /daily.
+
+| Model | HTTP | Czas s | Input | Odpowiedz | Myslenie | Razem | Search | Chunks | Supports |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| gemini-3.1-flash-lite | 200 | 3.106 | 328 | 183 | brak pola | 511 | 2 | 4 | 6 |
+| gemini-3.6-flash | 200 | 11.875 | 704 | 227 | 1563 | 2494 | 3 | 3 | 6 |
+| gemini-3.8-flash | 200 | 19.758 | 832 | 200 | 1569 | 2601 | 2 | 2 | 4 |
+
+Wersje modeli w odpowiedziach zgadzaly sie z zadanymi. Trzy odpowiedzi
+spelniaja warunek briefingu: dodatnie queries i chunks. 3.6 dodatkowo
+raportowal 235 cached tokens, nie doliczamy ich ponownie do total.
+Suma: input 1864, odpowiedz 610, jawne myslenie 3132, total 5606, Search 7.
+To jedna proba na model, nie reprezentatywny ranking ani pomiar kosztu PLN.
+
+Wszystkie modele podaly tabele 202/A/NBP/2026 z 16.10.2026 i kursy
+EUR 4.3661, USD 3.8827, GBP 5.1746. Numer, data i te trzy kursy zostaly
+niezaleznie porownane z oficjalnym archiwum API NBP dla 2026-10-16.
+Jakosc linkow jest ograniczona: Lite podal strone glowna NBP, pozostale
+modele dynamiczny endpoint najnowszej tabeli zamiast datowanego archiwum.
+
+W ledgerze zapisano 3 zdarzenia success/HTTP 200, purpose `search_model_probe`,
+run_id `search-probe-20261019T093819046141Z`. Dzienny licznik wzrosl 0 -> 3.
+Wedlug reguly metadane + szacunki: 57 -> 64/4000, metadane 12 -> 19,
+szacunki pozostaly 45; pozostalo 3936. Nie doliczano importu billingowego.
+Wniosek: Lite potrafi obecnie uruchomic potwierdzony Search. Wynik nie
+rozstrzyga przyczyny brakujacego grounding w /daily; wymaga to osobnego
+porownania na identycznym promptcie i kontekscie briefingu, bez slepych rerunow.
+
+Prywatne artefakty: `~/.local/state/eclipsis/search-model-probe/search-probe-20261019T093819046141Z/`.
+Zawieraja plan, pelne request body bez naglowkow autoryzacji, surowe odpowiedzi,
+tekst modeli, metadane, identyfikatory zapisanych zdarzen i podsumowanie.
+
 ## Kontrola tekst vs JSON briefingu, 2026-10-17
 
 Na polecenie operatora wykonano dokladnie dwa wywolania tego samego

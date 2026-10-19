@@ -5,6 +5,30 @@ Ostatnia aktualizacja: 2026-10-19.
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
 
+- 2026-10-19: zatwierdzony test fazy research daily dla VWCE.DE z watchlisty:
+  po jednym wywolaniu 3.1 Lite i 3.8, identyczny produkcyjny prompt i wrapper,
+  as_of09:46:01Z, poprzedni briefing8, raportowany18.10 bez przesuwania sesji.
+  Dokladnie2 HTTP200, brak groundingMetadata w obu surowych odpowiedziach,
+  mimo tools.google_search w obu requestach. Body identyczne (SHA w porownaniu).
+  Lite2.835s/1621tokenow, 3.8 31.525s/6274tokenow. Lite zmienil date na16.10
+  i podal niepotwierdzone ceny; 3.8 utrzymal18.10, ale brak zrodel nadal.
+  Brak niezaleznej weryfikacji tresci rynkowych. Cel ledgeru daily_model_probe,
+  2 zdarzenia, dzienny3->5, budzet64->70/4000 (19metadane+51szacowane),
+  pozostalo3930. Watchlista/portfolio bez zmian; briefingi nadal14, maxid14.
+  Bez retry/fallbacku, modelu produkcyjnego, wdrozenia i wysylek Telegram.
+  Prywatne artefakty daily-model-probe/daily-probe-20261019T094601668706Z.
+  Szczegoly w GEMINI_MODEL_COMPARISON_2026-10-16.md. Oba modele umieja Search
+  w pytaniu NBP; nastepna diagnoza musi izolowac prompt/kontekst daily.
+- 2026-10-19: zatwierdzony live test Search: jedno identyczne pytanie o swieza
+  tabele A NBP na 3.1 Lite, 3.6 i 3.8. Dokladnie 3 HTTP 200, bez retry/fallbacku
+  i bez zmiany produkcyjnego modelu lub wysylek Telegram. Search potwierdzony
+  we wszystkich trzech: queries/chunks 2/4, 3/3, 2/2. Czas 3.106/11.875/19.758 s,
+  total tokens 511/2494/2601. Dane tabeli i trzy kursy zgodne z archiwum NBP.
+  Zapisano 3 zdarzenia celu search_model_probe, dzienny licznik 0 -> 3,
+  budzet metadane + szacunki 57 -> 64/4000 (19 + 45); pozostalo 3936.
+  Artefakty prywatne: search-model-probe/search-probe-20261019T093819046141Z.
+  Lite potrafi uruchomic Search; to nie byl prompt daily i nie rozstrzyga
+  przyczyny jego ostrzezen. Wyniki w GEMINI_MODEL_COMPARISON_2026-10-16.md.
 - 2026-10-19: po korekcie operatora połączono polskie formatowanie `/quota`
   z nowym naliczaniem: metadane API + szacunki, bez importu billingowego.
   Historyczny billing pozostaje w bazie, ale nie wpływa na snapshot, limit,
