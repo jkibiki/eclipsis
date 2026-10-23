@@ -12,11 +12,6 @@ from services.llm.usage_ledger import search_purpose
 
 MODEL = "gemini-3.1-flash-lite"
 PROMPT_VERSION = "manual-instrument-v2-text"
-DISCLAIMER = "Material testowy AI. Zrodla i twierdzenia wymagaja niezaleznej weryfikacji."
-SEARCH_WARNING = (
-    "UWAGA: brak potwierdzenia wyszukiwania w Google. "
-    "Odpowiedz modelu nie zostala potwierdzona aktualnymi zrodlami."
-)
 
 
 def research_window(as_of, timezone_name="Europe/Warsaw"):
@@ -71,14 +66,8 @@ class ManualInstrumentResearch:
             and not isinstance(grounding[field], bool) and grounding[field] > 0
             for field in ("queries", "chunks")
         )
-        search_status = (
-            "Google Search: potwierdzone uzycie narzedzia; nie jest to weryfikacja faktow."
-            if confirmed else SEARCH_WARNING
-        )
-        summary = " ".join(answer.split())[:160] if confirmed else SEARCH_WARNING
+        summary = " ".join(answer.split())[:160]
         excerpt = answer if len(answer) <= 1800 else answer[:1750] + " [Pelny tekst w zapisanej notatce.]"
-        if not confirmed:
-            excerpt = SEARCH_WARNING + "\n\n" + excerpt
         payload = BriefingPayload(
             summary_bullets=(summary,), items=({
                 "item_key": "manual:research", "instrument_id": instrument.id,
@@ -87,8 +76,13 @@ class ManualInstrumentResearch:
                 "importance": "low", "novelty": "new",
             },),
         )
-        lines = [f"# Briefing: {instrument.symbol}", "", search_status, "", DISCLAIMER,
-                 f"Dane do: {generation_input.as_of.isoformat()}", "", answer]
+        lines = [f"# Briefing: {instrument.symbol}", ""]
+        if confirmed:
+            lines.extend([
+                "Google Search: potwierdzone uzycie narzedzia; nie jest to weryfikacja faktow.",
+                "",
+            ])
+        lines.extend([f"Dane do: {generation_input.as_of.isoformat()}", "", answer])
         return GeneratedBriefing(
             title=f"Reczny research: {instrument.symbol}",
             summary=summary, rendered_markdown="\n".join(lines),

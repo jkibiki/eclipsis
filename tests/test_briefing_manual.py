@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import httpx
 
-from briefing.manual_research import MODEL, SEARCH_WARNING, ManualInstrumentResearch, research_window
+from briefing.manual_research import MODEL, ManualInstrumentResearch, research_window
 from briefing.manual_run import deliver_manual_digest, inspect_targets, run_manual_briefing
 from briefing.storage_schemas import IncludedInstrument, InstrumentGenerationInput
 from services.llm.base import ServiceError
@@ -20,6 +20,13 @@ AS_OF = datetime(2026, 10, 17, 15, tzinfo=timezone.utc)
 
 def content():
     return "Test fact, not verified. Source: https://example.com/report"
+
+
+def assert_no_removed_notices(text):
+    assert "Material testowy AI." not in text
+    assert "Zrodla i twierdzenia wymagaja niezaleznej weryfikacji." not in text
+    assert "UWAGA: brak potwierdzenia wyszukiwania w Google." not in text
+    assert "Odpowiedz modelu nie zostala potwierdzona aktualnymi zrodlami." not in text
 
 
 class Engine:
@@ -96,10 +103,39 @@ def test_manual_research_preserves_raw_answer_and_labels_unconfirmed_search():
         inclusions=(IncludedInstrument(instrument_id=1, included_reason="portfolio"),),
     ))
     assert captured == [(1, "Unverified answer")]
-    assert result.summary == SEARCH_WARNING
+    assert result.summary == "Unverified answer"
     assert result.payload.items[0].item_type == "research_unconfirmed"
-    assert SEARCH_WARNING in result.payload.items[0].fact_summary
+    assert result.payload.items[0].fact_summary == "Unverified answer"
     assert len(engine.questions) == 1
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+@pytest.mark.parametrize("answer", [
+    "  Research text\n with\twhitespace.  ",
+    "Research text\n" * 20,
+    "A" * 1800,
+    "B" * 1801,
+])
+def test_manual_research_outputs_actual_text_without_removed_notices(confirmed, answer):
+    engine = Engine(answer)
+    if not confirmed:
+        engine.last_response_metadata = None
+    result = generate(engine)
+    normalized_answer = answer.strip()
+    summary = " ".join(normalized_answer.split())[:160]
+    excerpt = (normalized_answer if len(normalized_answer) <= 1800
+               else normalized_answer[:1750] + " [Pelny tekst w zapisanej notatce.]")
+    assert result.summary == summary
+    assert result.payload.summary_bullets == (summary,)
+    assert result.payload.items[0].fact_summary == excerpt
+    assert result.payload.items[0].item_type == (
+        "research_text" if confirmed else "research_unconfirmed"
+    )
+    assert result.rendered_markdown.endswith(normalized_answer)
+    assert ("Google Search:" in result.rendered_markdown) is confirmed
+    for text in (result.summary, *result.payload.summary_bullets,
+                 result.payload.items[0].fact_summary, result.rendered_markdown):
+        assert_no_removed_notices(text)
 
 
 @pytest.mark.parametrize("metadata", [
@@ -107,11 +143,14 @@ def test_manual_research_preserves_raw_answer_and_labels_unconfirmed_search():
     {"grounding": {"queries": 1, "chunks": 0}},
     {"grounding": {"queries": True, "chunks": 1}},
 ])
-def test_manual_research_warns_about_unconfirmed_search_without_retry(metadata):
+def test_manual_research_omits_search_status_when_unconfirmed_without_retry(metadata):
     engine = Engine(content())
     engine.last_response_metadata = metadata
     result = generate(engine)
-    assert SEARCH_WARNING in result.rendered_markdown
+    assert "Google Search:" not in result.rendered_markdown
+    assert result.summary == content()
+    assert result.payload.items[0].item_type == "research_unconfirmed"
+    assert_no_removed_notices(result.rendered_markdown)
     assert result.status == "partial"
     assert len(engine.questions) == 1
 
@@ -428,12 +467,15 @@ def test_missing_search_for_first_instrument_does_not_block_second_or_delivery(d
     messages = []
     assert deliver_manual_digest(session_factory, result["daily_digest_id"], messages.append) == 2
     assert len(fake.questions) == 2
-    assert "AAA" in messages[0] and SEARCH_WARNING in messages[0]
-    assert "BBB" in messages[1] and SEARCH_WARNING not in messages[1]
+    assert "AAA" in messages[0] and "Google Search:" not in messages[0]
+    assert "BBB" in messages[1] and "Google Search:" in messages[1]
+    for text in (*messages, result["preview"]):
+        assert_no_removed_notices(text)
     db.expire_all()
     first = db.get(Briefing, result["note_ids"][0])
-    assert first.summary == SEARCH_WARNING
-    assert first.payload["summary_bullets"] == [SEARCH_WARNING]
+    assert first.summary == "Research for AAA. Source: https://example.com/report"
+    assert first.payload["summary_bullets"] == [first.summary]
+    assert first.payload["items"][0]["item_type"] == "research_unconfirmed"
 
 
 def test_failed_second_telegram_send_does_not_erase_first_delivery(db, session_factory):
@@ -463,7 +505,7 @@ def test_empty_research_is_not_presented_as_a_report(answer):
     assert len(engine.questions) == 1
 
 
-def test_long_unconfirmed_research_preserves_full_text_and_warns_on_all_parts(db, session_factory):
+def test_long_unconfirmed_research_preserves_full_text_without_notices_on_any_part(db, session_factory):
     seed_targets(db, same_symbol=True)
 
     class LongResearch(Engine):
@@ -475,10 +517,12 @@ def test_long_unconfirmed_research_preserves_full_text_and_warns_on_all_parts(db
                                  registrations={"AAA": ("STOCK", "PLN")})
     messages = []
     assert deliver_manual_digest(session_factory, result["daily_digest_id"], messages.append) > 1
-    assert all(SEARCH_WARNING in message for message in messages)
+    for message in messages:
+        assert_no_removed_notices(message)
+        assert "Google Search:" not in message
     assert all("AAA" in message for message in messages)
     assert all(len(message.encode("utf-16-le")) // 2 <= 3900 for message in messages)
     assert answer.strip() in result["preview"]
     db.expire_all()
     note = db.get(Briefing, result["note_ids"][0])
-    assert len(note.payload["items"][0]["fact_summary"]) <= 2000
+    assert note.payload["items"][0]["fact_summary"] == answer.strip()[:1750] + " [Pelny tekst w zapisanej notatce.]"

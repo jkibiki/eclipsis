@@ -7,7 +7,7 @@ from html import escape
 
 from sqlalchemy import select
 
-from briefing.manual_research import DISCLAIMER, MODEL, PROMPT_VERSION, SEARCH_WARNING, ManualInstrumentResearch
+from briefing.manual_research import MODEL, PROMPT_VERSION, ManualInstrumentResearch
 from briefing.pipeline import BriefingPipeline
 from briefing.repository import BriefingRepository, utc_naive
 from briefing.storage_schemas import BriefingPayload, IncludedInstrument
@@ -123,7 +123,7 @@ def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations
         digest.prompt_template_version = "manual-digest-v2-per-instrument"
         digest.payload = {**digest.payload, "source_briefing_ids": [note.id for note in notes]}
         digest.rendered_markdown = "\n\n".join([
-            "# Reczny briefing TESTOWY", DISCLAIMER,
+            "# Reczny briefing TESTOWY",
             f"Dane do: {as_of.astimezone(timezone.utc).isoformat()} (UTC)",
             "Bez wag portfela, pelnego skladu ETF i niezaleznej weryfikacji faktow.",
             *(note.rendered_markdown for note in notes),
@@ -182,13 +182,7 @@ def deliver_manual_digest(session_factory, digest_id, send_message):
         message_count = 0
         for note in notes:
             messages = format_ask_messages(note.rendered_markdown, limit=3500)
-            unconfirmed = any(
-                item.item_type == "research_unconfirmed"
-                for item in BriefingPayload.model_validate(note.payload).items
-            )
             continuation = f"<b>{escape(note.title)}</b>\n"
-            if unconfirmed:
-                continuation += escape(SEARCH_WARNING) + "\n"
             note.delivery_channel, note.delivery_status = "telegram", "sending"
             session.commit()
             try:

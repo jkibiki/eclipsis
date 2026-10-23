@@ -282,7 +282,13 @@ def test_daily_uses_real_runner_with_mocked_gemini_and_no_local_llm(
     assert len(telegram.messages) == len(symbols) + 2
     for index, symbol in enumerate(symbols, 1):
         assert symbol in telegram.messages[index][1]
-        assert ("brak potwierdzenia" in telegram.messages[index][1]) == (index == 1)
+        assert f"Research {symbol}" in telegram.messages[index][1]
+        assert ("Google Search:" in telegram.messages[index][1]) == (index == 2)
+    for _, message in telegram.messages:
+        assert "Material testowy AI." not in message
+        assert "Zrodla i twierdzenia wymagaja niezaleznej weryfikacji." not in message
+        assert "brak potwierdzenia" not in message
+        assert "Odpowiedz modelu nie zostala potwierdzona aktualnymi zrodlami." not in message
     assert "📊 Status limitów" in telegram.messages[-1][1]
     assert f"• Wykorzystano: {3 + len(symbols) - 1} / 4000" in telegram.messages[-1][1]
     assert f"• Zapytania z metadanych Gemini: {len(symbols) - 1}" in telegram.messages[-1][1]
@@ -296,6 +302,16 @@ def test_daily_uses_real_runner_with_mocked_gemini_and_no_local_llm(
     assert all(record.delivery_status == "sent" for record in records)
     assert {db.get(Instrument, record.instrument_id).symbol for record in records
             if record.report_type == "instrument_note"} == set(symbols)
+    notes = {db.get(Instrument, record.instrument_id).symbol: record for record in records
+             if record.report_type == "instrument_note"}
+    for index, symbol in enumerate(symbols, 1):
+        note = notes[symbol]
+        assert note.summary == f"Research {symbol}"
+        assert note.payload["summary_bullets"] == [f"Research {symbol}"]
+        assert note.payload["items"][0]["fact_summary"] == f"Research {symbol}"
+        assert note.payload["items"][0]["item_type"] == (
+            "research_text" if index == 2 else "research_unconfirmed"
+        )
 
 
 def test_ask_runs_gemini_then_ollama_end_to_end(monkeypatch):
