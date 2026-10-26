@@ -1,0 +1,20 @@
+name: CI full
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+  # Nightly UTC; also validates docs-only revisions skipped on push.
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full-tests:
+    # Preserve the PostgreSQL matrix, coverage summary, and diagnostic artifacts.
+    uses: ./.github/workflows/tests.yml

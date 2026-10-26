@@ -64,7 +64,24 @@ pytest tests/
 
 Opcjonalne `TEST_DATABASE_URL` musi wskazywać **osobną bazę z `test` w nazwie**.
 Każdy test usuwa i odtwarza jej tabele. Nigdy nie używaj bazy portfela.
-CI uruchamia testy na PostgreSQL oraz Pythonie 3.11/3.12.
+
+## Szybki i pełny CI
+
+- `ci-fast.yml`: PR i push na gałęzie inne niż `main`; Python 3.11, SQLite,
+  testy API portfela/instrumentów/transakcji/watchlisty, formatowania Telegram
+  i konfiguracji CI. Ruff sprawdza lint/format tylko, jeśli jest zainstalowany.
+  Bez macierzy, PostgreSQL i pełnego pokrycia — krótka pętla informacji zwrotnej.
+- `ci-full.yml`: push na `main`, codziennie o 02:23 UTC i ręcznie.
+  Wywołuje istniejący `tests.yml`: pełny zestaw na PostgreSQL oraz Pythonie
+  3.11/3.12, podsumowanie pokrycia i artefakty coverage/JUnit przez 14 dni.
+- Zmiany wyłącznie w Markdown lub `docs/` pomijają CI na push/PR; pełny
+  harmonogram i ręczne uruchomienie nadal działają. Wdrożenie pozostaje bez zmian.
+
+Podczas pracy wybieraj pojedynczy przypadek lub moduł z poleceń powyżej.
+Nie powtarzaj pełnego zestawu po każdej edycji; rozszerz sprawdzanie przy
+zmianach współdzielonych interfejsów, konfiguracji lub modeli danych.
+Na końcu zadania uruchom pełny zestaw, jeśli uzasadnia to ryzyko, i podaj
+w podsumowaniu wykonane oraz pominięte sprawdzenia.
 
 ## Testy na fizycznym Pi
 

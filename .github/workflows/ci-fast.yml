@@ -1,0 +1,76 @@
+name: CI fast
+
+on:
+  pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+  push:
+    branches-ignore: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-fast-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Use the offline SQLite fixtures, not a PostgreSQL service.
+      ENVIRONMENT: development
+      LOG_TO_DB: "false"
+      LOG_FILE: ""
+      DATABASE_URL: "sqlite://"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements*.txt
+            pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Development requirements already include application requirements.
+          if [ -f requirements-dev.txt ]; then
+            python -m pip install -r requirements-dev.txt
+          elif [ -f requirements.txt ]; then
+            python -m pip install -r requirements.txt
+          fi
+          if [ -f pyproject.toml ]; then
+            python -m pip install .
+          fi
+
+      - name: Ruff checks when installed
+        run: |
+          if python -m pip show ruff > /dev/null 2>&1; then
+            python -m ruff check .
+            python -m ruff format --check .
+          else
+            echo "Ruff is not a project dependency; skipping lint/format checks."
+          fi
+
+      - name: Run quick tests
+        # Explicit smoke subset: API contracts, formatting, and CI configuration.
+        # Full pricing, LLM, Telegram, and deployment suites run in CI full.
+        run: >-
+          python -m pytest -q --tb=short
+          tests/test_portfolio.py
+          tests/test_instruments.py
+          tests/test_transactions.py
+          tests/test_watchlist.py
+          tests/test_telegram_formatting.py
+          tests/test_ci_workflows.py
