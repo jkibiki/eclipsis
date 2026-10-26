@@ -1,6 +1,6 @@
 from html.parser import HTMLParser
 
-from services.telegram_formatting import format_ask_messages
+from services.telegram_formatting import escape_markdown, format_ask_messages
 
 
 def test_markdown_is_rendered_and_arbitrary_html_escaped():
@@ -47,3 +47,27 @@ def test_code_blocks_keep_markdown_literal_and_unsafe_links_are_not_links():
     assert "<code># heading</code>" in result
     assert "<code>* x &lt; y</code>" in result
     assert "<a " not in result
+
+
+def test_escaped_metadata_stays_literal_across_message_boundaries():
+    text = ("`*[x](https://example.com)<b>&\\😀" * 80)
+    messages = format_ask_messages(escape_markdown(text), limit=100)
+
+    class Parser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.text = ""
+
+        def handle_starttag(self, tag, attrs):
+            raise AssertionError(f"Unexpected markup: {tag}")
+
+        def handle_data(self, data):
+            self.text += data
+
+    restored = []
+    for message in messages:
+        assert len(message.encode("utf-16-le")) // 2 <= 100
+        parser = Parser()
+        parser.feed(message)
+        restored.append(parser.text)
+    assert "".join(restored) == text

@@ -2,11 +2,18 @@
 
 import html
 import re
+import string
 
 
 _INLINE = re.compile(
+    r"\\([" + re.escape(string.punctuation) + r"])|"
     r"`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?://[^\s)]+)\)|\*([^*\n]+)\*"
 )
+
+
+def escape_markdown(text: str) -> str:
+    """Keep display metadata literal in Markdown and the Telegram renderer."""
+    return re.sub(r"([\\`*_{}\[\]()<>#+!|~&-])", r"\\\1", text)
 
 
 def _length(text: str) -> int:
@@ -18,8 +25,10 @@ def _inline(text: str) -> str:
     start = 0
     for match in _INLINE.finditer(text):
         parts.append(html.escape(text[start:match.start()]))
-        code, bold, label, url, italic = match.groups()
-        if code is not None:
+        literal, code, bold, label, url, italic = match.groups()
+        if literal is not None:
+            parts.append(html.escape(literal))
+        elif code is not None:
             parts.append(f"<code>{html.escape(code)}</code>")
         elif bold is not None:
             parts.append(f"<b>{html.escape(bold)}</b>")
@@ -59,6 +68,9 @@ def format_ask_messages(text: str, limit: int = 3900) -> list[str]:
                 boundary = line.rfind(" ", 0, size)
                 if boundary > 0:
                     size = boundary + 1
+                # Do not separate a Markdown escape from its literal character.
+                if (size - len(line[:size].rstrip("\\"))) % 2:
+                    size -= 1
             segment, line = line[:size], line[size:]
             rendered = (
                 f"<code>{html.escape(segment)}</code>" if in_code

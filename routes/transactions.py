@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from logging_config import get_logger
+from instrument_logging import catalog_label
 from models import Portfolio, Transaction, get_db
 from schemas import (
     TransactionCreate,
@@ -38,10 +39,11 @@ def _get_transaction(db: Session, transaction_id: int) -> Transaction:
 
 # Early errors raise without explicit rollback: get_db closes the session,
 # which rolls back and releases the row lock.
-def _unprocessable(detail: str) -> HTTPException:
+def _unprocessable(detail: str, label: str) -> HTTPException:
     logger.warning(
-        "Transaction rejected: %s",
+        "Transaction rejected: %s symbol=%s",
         detail,
+        label,
         extra={"user_action": "transaction.create"},
     )
     return HTTPException(
@@ -57,7 +59,7 @@ def list_transactions(
 ) -> TransactionListResponse:
     logger.debug(
         "Listing transactions: symbol=%s transaction_type=%s",
-        symbol,
+        catalog_label(db, symbol) if symbol is not None else symbol,
         transaction_type,
     )
     query = select(Transaction).order_by(Transaction.date, Transaction.id)
@@ -74,8 +76,12 @@ def list_transactions(
 def get_transaction(
     transaction_id: int, db: Session = Depends(get_db)
 ) -> Transaction:
-    logger.debug("Fetching transaction: id=%s", transaction_id)
-    return _get_transaction(db, transaction_id)
+    transaction = _get_transaction(db, transaction_id)
+    logger.debug(
+        "Fetching transaction: id=%s symbol=%s",
+        transaction_id, catalog_label(db, transaction.symbol),
+    )
+    return transaction
 
 
 @router.post(
@@ -86,9 +92,10 @@ def get_transaction(
 def create_transaction(
     payload: TransactionCreate, db: Session = Depends(get_db)
 ) -> Transaction:
+    label = catalog_label(db, payload.symbol)
     logger.debug(
         "Creating transaction: symbol=%s type=%s",
-        payload.symbol,
+        label,
         payload.transaction_type.value,
     )
     # Lock the holding row so concurrent BUY/SELL requests cannot oversell
@@ -101,7 +108,7 @@ def create_transaction(
     if holding is None:
         logger.warning(
             "Transaction rejected, portfolio holding not found: symbol=%s",
-            payload.symbol,
+            label,
             extra={"user_action": "transaction.create"},
         )
         raise HTTPException(
@@ -113,19 +120,19 @@ def create_transaction(
     if currency != holding.currency:
         raise _unprocessable(
             "Transaction currency must match the holding currency "
-            f"({holding.currency})"
+            f"({holding.currency})", label,
         )
 
     total = (payload.quantity * payload.price).quantize(CENT, ROUND_HALF_UP)
     if total >= MAX_TOTAL:
-        raise _unprocessable("Transaction total is too large")
+        raise _unprocessable("Transaction total is too large", label)
 
     current_quantity = Decimal(holding.quantity)
     current_price = Decimal(holding.avg_purchase_price)
     if payload.transaction_type is TransactionType.BUY:
         new_quantity = current_quantity + payload.quantity
         if new_quantity >= MAX_QUANTITY:
-            raise _unprocessable("Resulting holding quantity is too large")
+            raise _unprocessable("Resulting holding quantity is too large", label)
         holding.avg_purchase_price = (
             (current_quantity * current_price + payload.quantity * payload.price)
             / new_quantity
@@ -136,7 +143,7 @@ def create_transaction(
             logger.warning(
                 "Transaction rejected, cannot sell more than held: "
                 "symbol=%s requested=%s held=%s",
-                holding.symbol,
+                label,
                 payload.quantity,
                 current_quantity,
                 extra={"user_action": "transaction.create"},
@@ -168,7 +175,7 @@ def create_transaction(
         "Transaction created: id=%s symbol=%s type=%s quantity=%s price=%s "
         "portfolio_id=%s",
         transaction.id,
-        transaction.symbol,
+        label,
         transaction.transaction_type,
         transaction.quantity,
         transaction.price,
@@ -184,14 +191,16 @@ def update_transaction(
     payload: TransactionUpdate,
     db: Session = Depends(get_db),
 ) -> Transaction:
-    logger.debug("Updating transaction: id=%s", transaction_id)
     transaction = _get_transaction(db, transaction_id)
+    label = catalog_label(db, transaction.symbol)
+    logger.debug("Updating transaction: id=%s symbol=%s", transaction_id, label)
     transaction.notes = payload.notes
     db.commit()
     db.refresh(transaction)
     logger.info(
-        "Transaction updated: id=%s fields=notes",
+        "Transaction updated: id=%s fields=notes symbol=%s",
         transaction.id,
+        label,
         extra={"user_action": "transaction.update"},
     )
     return transaction

@@ -120,8 +120,18 @@ ale NIE jest wysylany jako jedna wspolna wiadomosc. Kazdy unikalny instrument
 dostaje osobna wiadomosc w kolejnosci portfolio, potem watchlista. Jeden symbol
 w obu zakresach oznacza jedno zapytanie i jedna notatke. Przy przekroczeniu
 limitu dluga notatka jest dzielona tylko w ramach tego instrumentu; kolejne
-czesci powtarzaja symbol i ewentualne ostrzezenie Search. Tresc jest escapowana
+czesci powtarzaja tytul instrumentu i ewentualne ostrzezenie Search. Tresc jest escapowana
 przez istniejacy renderer HTML. Nie laczymy fragmentow roznych instrumentow.
+Tytul i pierwszy naglowek notatki maja format `Briefing <nazwa> <ticker>`,
+np. `Briefing Apple Inc. AAPL`, z metadanych `Instrument.name` i `Instrument.symbol`.
+Pusta nazwa lub nazwa rowna tickerowi daje `Briefing <ticker>`. Nazwa jest
+literalnymi, escapowanymi danymi, rowniez w kontynuacjach i pozycjach digestu.
+Log rozpoczecia researchu zawiera nazwe, ticker i ID, bez promptu ani odpowiedzi.
+Brakujaca nazwe istniejacego wpisu katalogowego mozna uzupelnic przez
+`PATCH /instruments/AAPL` z JSON `{"name":"Apple Inc."}`. Nie zmienia to tickera,
+portfela ani historycznych raportow; nowe notatki korzystaja z aktualnej nazwy.
+Symbol tylko w portfolio/watchliscie wymaga najpierw `POST /instruments`
+z jawna nazwa i typem aktywa. Nazwy nie sa automatycznie pobierane z sieci.
 Pelny strukturyzowany kontrakt `BriefOutput` ponizej nadal nie jest wdrozony.
 
 Raport jest zapisany przed dostarczeniem. Kazda notatka i nadrzedny digest maja

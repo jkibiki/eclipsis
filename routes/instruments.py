@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from logging_config import get_logger
+from instrument_logging import instrument_label, instrument_log_context
 from models import Instrument, PriceHistory, PriceObservation, get_db
 from prices.providers import (
     TWELVE_DATA_SOURCE,
@@ -67,6 +68,7 @@ def _ensure_isin_available(
     db: Session,
     isin: str | None,
     user_action: str,
+    label: str,
     instrument_id: int | None = None,
 ) -> None:
     if isin is None:
@@ -76,8 +78,9 @@ def _ensure_isin_available(
         query = query.where(Instrument.id != instrument_id)
     if db.scalar(query) is not None:
         logger.warning(
-            "Instrument rejected, ISIN already exists: isin=%s",
+            "Instrument rejected, ISIN already exists: isin=%s symbol=%s",
             isin,
+            label,
             extra={"user_action": user_action},
         )
         raise HTTPException(
@@ -98,11 +101,12 @@ def _verify_symbol(
         return None
     provider_name = "configured providers" if isinstance(provider, PriceProviderRouter) else "Twelve Data"
     try:
-        quote = provider.get_daily_quote(payload.symbol)
+        with instrument_log_context(payload.symbol, payload.name):
+            quote = provider.get_daily_quote(payload.symbol)
     except SymbolNotFoundError as exc:
         logger.warning(
             "Instrument rejected, symbol unknown to providers: symbol=%s (%s)",
-            payload.symbol,
+            instrument_label(payload.symbol, payload.name),
             exc,
             extra={"user_action": "instrument.create"},
         )
@@ -120,7 +124,7 @@ def _verify_symbol(
     except PriceProviderError as exc:
         logger.warning(
             "Instrument not created, symbol could not be verified: symbol=%s (%s)",
-            payload.symbol,
+            instrument_label(payload.symbol, payload.name),
             exc,
             extra={"user_action": "instrument.create"},
         )
@@ -136,7 +140,7 @@ def _verify_symbol(
         logger.warning(
             "Instrument currency differs from provider: symbol=%s "
             "currency=%s provider_currency=%s",
-            payload.symbol,
+            instrument_label(payload.symbol, payload.name),
             payload.currency,
             quote.currency,
             extra={"user_action": "instrument.create"},
@@ -144,13 +148,14 @@ def _verify_symbol(
     return None
 
 
-def _commit(db: Session, user_action: str) -> None:
+def _commit(db: Session, user_action: str, label: str) -> None:
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         logger.warning(
-            "Instrument not saved, symbol or ISIN already exists",
+            "Instrument not saved, symbol or ISIN already exists: symbol=%s",
+            label,
             extra={"user_action": user_action},
             exc_info=True,
         )
@@ -182,10 +187,13 @@ def get_instrument_prices(
     the latest price converted to ``BASE_CURRENCY``. Forex pairs use a
     slash, e.g. ``/instruments/EUR/PLN/prices``."""
     symbol = _normalize_symbol(symbol)
-    logger.debug("Fetching price history: symbol=%s limit=%d", symbol, limit)
     query = select(PriceHistory).where(PriceHistory.symbol == symbol)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     instrument = db.scalar(select(Instrument).where(Instrument.symbol == symbol))
+    logger.debug(
+        "Fetching price history: symbol=%s limit=%d",
+        instrument_label(symbol, instrument.name if instrument else None), limit,
+    )
     if not total and instrument is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -229,8 +237,9 @@ def get_instrument_prices(
 @router.get("/{symbol:path}", response_model=InstrumentResponse)
 def get_instrument(symbol: str, db: Session = Depends(get_db)) -> Instrument:
     symbol = _normalize_symbol(symbol)
-    logger.debug("Fetching instrument: symbol=%s", symbol)
-    return _get_instrument(db, symbol)
+    instrument = _get_instrument(db, symbol)
+    logger.debug("Fetching instrument: symbol=%s", instrument_label(symbol, instrument.name))
+    return instrument
 
 
 @router.post(
@@ -243,17 +252,18 @@ def create_instrument(
     db: Session = Depends(get_db),
     provider: TwelveDataProvider | PriceProviderRouter | None = Depends(get_price_provider),
 ) -> Instrument:
-    logger.debug("Creating instrument: symbol=%s", payload.symbol)
+    label = instrument_label(payload.symbol, payload.name)
+    logger.debug("Creating instrument: symbol=%s", label)
     if db.scalar(select(Instrument.id).where(Instrument.symbol == payload.symbol)):
         logger.warning(
             "Instrument not created, symbol already exists: symbol=%s",
-            payload.symbol,
+            label,
             extra={"user_action": "instrument.create"},
         )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_DETAIL
         )
-    _ensure_isin_available(db, payload.isin, "instrument.create")
+    _ensure_isin_available(db, payload.isin, "instrument.create", label)
     provider_currency = _verify_symbol(provider, payload)
 
     data = payload.model_dump()
@@ -272,12 +282,12 @@ def create_instrument(
         .where(PriceHistory.symbol == instrument.symbol, PriceHistory.instrument_id.is_(None))
         .values(instrument_id=instrument.id)
     )
-    _commit(db, "instrument.create")
+    _commit(db, "instrument.create", label)
     db.refresh(instrument)
     logger.info(
         "Instrument created: id=%s symbol=%s",
         instrument.id,
-        instrument.symbol,
+        instrument_label(instrument.symbol, instrument.name),
         extra={"user_action": "instrument.create"},
     )
     return instrument
@@ -290,23 +300,24 @@ def update_instrument(
     db: Session = Depends(get_db),
 ) -> Instrument:
     symbol = _normalize_symbol(symbol)
-    logger.debug("Updating instrument: symbol=%s", symbol)
     instrument = _get_instrument(db, symbol)
+    label = instrument_label(symbol, instrument.name)
+    logger.debug("Updating instrument: symbol=%s", label)
     changes = payload.model_dump(exclude_unset=True)
     if "isin" in changes:
         _ensure_isin_available(
-            db, changes["isin"], "instrument.update", instrument.id
+            db, changes["isin"], "instrument.update", label, instrument.id
         )
     if "asset_type" in changes:
         changes["asset_type"] = changes["asset_type"].value
     for field, value in changes.items():
         setattr(instrument, field, value)
-    _commit(db, "instrument.update")
+    _commit(db, "instrument.update", instrument_label(symbol, instrument.name))
     db.refresh(instrument)
     logger.info(
         "Instrument updated: id=%s symbol=%s fields=%s",
         instrument.id,
-        instrument.symbol,
+        instrument_label(instrument.symbol, instrument.name),
         sorted(changes),
         extra={"user_action": "instrument.update"},
     )
@@ -316,8 +327,9 @@ def update_instrument(
 @router.delete("/{symbol:path}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_instrument(symbol: str, db: Session = Depends(get_db)) -> Response:
     symbol = _normalize_symbol(symbol)
-    logger.debug("Deleting instrument: symbol=%s", symbol)
     instrument = _get_instrument(db, symbol)
+    label = instrument_label(symbol, instrument.name)
+    logger.debug("Deleting instrument: symbol=%s", label)
     price_count = db.scalar(
         select(func.count())
         .select_from(PriceObservation)
@@ -331,7 +343,7 @@ def delete_instrument(symbol: str, db: Session = Depends(get_db)) -> Response:
         logger.warning(
             "Instrument not deleted, price history exists: id=%s symbol=%s",
             instrument.id,
-            instrument.symbol,
+            label,
             extra={"user_action": "instrument.delete"},
         )
         raise HTTPException(
@@ -339,7 +351,7 @@ def delete_instrument(symbol: str, db: Session = Depends(get_db)) -> Response:
             detail=PRICE_HISTORY_DETAIL,
         )
 
-    instrument_id, instrument_symbol = instrument.id, instrument.symbol
+    instrument_id = instrument.id
     db.delete(instrument)
     try:
         db.commit()
@@ -348,7 +360,7 @@ def delete_instrument(symbol: str, db: Session = Depends(get_db)) -> Response:
         logger.warning(
             "Instrument not deleted, price history exists: id=%s symbol=%s",
             instrument_id,
-            instrument_symbol,
+            label,
             extra={"user_action": "instrument.delete"},
             exc_info=True,
         )
@@ -359,7 +371,7 @@ def delete_instrument(symbol: str, db: Session = Depends(get_db)) -> Response:
     logger.info(
         "Instrument deleted: id=%s symbol=%s",
         instrument_id,
-        instrument_symbol,
+        label,
         extra={"user_action": "instrument.delete"},
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

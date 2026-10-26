@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from logging_config import get_logger
+from instrument_logging import instrument_label, instrument_log_context
 from models import Instrument, Portfolio, PriceHistory, WatchedInstrument
 from prices.providers import (
     TWELVE_DATA_FREE_REQUESTS_PER_MINUTE,
@@ -231,6 +232,7 @@ def _refresh(
     summary = RefreshSummary(base_currency=base_currency, started_at=_utcnow())
     summary.requested = symbols if symbols is not None else tracked_symbols(db)
     known_currencies = _known_currencies(db)
+    names = dict(db.execute(select(Instrument.symbol, Instrument.name)).all())
     logger.info(
         "Price refresh started: symbols=%d base_currency=%s",
         len(summary.requested),
@@ -243,16 +245,18 @@ def _refresh(
 
     def fetch(symbol: str, fetcher, fallback_currency: str | None) -> None:
         nonlocal rate_limited
+        label = instrument_label(symbol, names.get(symbol))
         if rate_limited:
             summary.failed.append(RefreshFailure(symbol, RATE_LIMIT_SKIPPED))
             return
         try:
-            quote = fetcher()
+            with instrument_log_context(symbol, names.get(symbol)):
+                quote = fetcher()
         except RateLimitError as exc:
             rate_limited = True
             logger.warning(
                 "Price refresh stopped by rate limit at %s: %s",
-                symbol,
+                label,
                 exc,
                 extra={"user_action": "prices.refresh"},
             )
@@ -263,7 +267,7 @@ def _refresh(
         except PriceProviderError as exc:
             logger.warning(
                 "Price not refreshed: symbol=%s error=%s %s",
-                symbol,
+                label,
                 type(exc).__name__,
                 exc,
                 extra={"user_action": "prices.refresh"},
@@ -283,7 +287,7 @@ def _refresh(
             needed_currencies.add(currency)
         logger.debug(
             "Price refreshed: symbol=%s price=%s currency=%s timestamp=%s",
-            quote.symbol,
+            instrument_label(quote.symbol, names.get(quote.symbol)),
             quote.price,
             currency,
             quote.timestamp,

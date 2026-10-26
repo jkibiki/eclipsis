@@ -5,6 +5,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from logging_config import get_logger
+from instrument_logging import instrument_label
 from prices.providers import (
     EXCHANGE_CURRENCIES,
     ISO_CURRENCIES,
@@ -96,24 +97,25 @@ class PriceProviderRouter:
 
     def get_daily_quote(self, symbol: str) -> PriceQuote:
         symbol = validate_symbol(symbol)
+        label = instrument_label(symbol)
         errors: list[PriceProviderError] = []
         for source in self._routes(symbol):
             provider = self.providers.get(source)
             if provider is None:
                 error = ProviderConfigurationError("Provider is not configured")
                 errors.append(error)
-                logger.warning("Price fallback provider=%s symbol=%s reason=configuration", source, symbol)
+                logger.warning("Price fallback provider=%s symbol=%s reason=configuration", source, label)
                 continue
             if self._cooldowns.get(source, 0) > self._clock():
                 errors.append(RateLimitError("Provider cooling down"))
-                logger.warning("Price fallback provider=%s symbol=%s reason=rate_limited", source, symbol)
+                logger.warning("Price fallback provider=%s symbol=%s reason=rate_limited", source, label)
                 continue
             for attempt in range(self.max_retries + 1):
                 try:
                     quote = self._validate(provider.get_daily_quote(symbol), symbol, source)
                     logger.info(
                         "Price quote provider=%s source=%s symbol=%s trading_date=%s",
-                        source, quote.source, symbol, quote.trading_date.isoformat(),
+                        source, quote.source, label, quote.trading_date.isoformat(),
                     )
                     return quote
                 except PriceProviderError as exc:
@@ -127,7 +129,7 @@ class PriceProviderRouter:
                     self._cooldowns[source] = self._clock() + max(delay, 0.0)
                 logger.warning(
                     "Price fallback provider=%s symbol=%s reason=%s",
-                    source, symbol, self._reason(error),
+                    source, label, self._reason(error),
                 )
                 if isinstance(error, ProviderNetworkError) and attempt < self.max_retries:
                     self._sleep(min(2 ** attempt, 4))

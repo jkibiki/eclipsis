@@ -4,6 +4,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from logging_config import get_logger
+from instrument_logging import catalog_label
 from models import Portfolio, Transaction, get_db
 from schemas import (
     PortfolioCreate,
@@ -25,7 +26,7 @@ def _get_holding(db: Session, symbol: str) -> Portfolio:
         select(Portfolio).where(Portfolio.symbol == _normalize_symbol(symbol))
     )
     if holding is None:
-        logger.debug("Portfolio holding not found: symbol=%s", symbol)
+        logger.debug("Portfolio holding not found: symbol=%s", catalog_label(db, symbol))
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Portfolio holding not found",
@@ -45,7 +46,7 @@ def list_portfolio(db: Session = Depends(get_db)) -> PortfolioListResponse:
 def get_portfolio_holding(
     symbol: str, db: Session = Depends(get_db)
 ) -> Portfolio:
-    logger.debug("Fetching portfolio holding: symbol=%s", symbol)
+    logger.debug("Fetching portfolio holding: symbol=%s", catalog_label(db, symbol))
     return _get_holding(db, symbol)
 
 
@@ -57,11 +58,12 @@ def get_portfolio_holding(
 def create_portfolio_holding(
     payload: PortfolioCreate, db: Session = Depends(get_db)
 ) -> Portfolio:
-    logger.debug("Creating portfolio holding: symbol=%s", payload.symbol)
+    label = catalog_label(db, payload.symbol)
+    logger.debug("Creating portfolio holding: symbol=%s", label)
     if db.scalar(select(Portfolio.id).where(Portfolio.symbol == payload.symbol)):
         logger.warning(
             "Portfolio holding not created, symbol already exists: symbol=%s",
-            payload.symbol,
+            label,
             extra={"user_action": "portfolio.create"},
         )
         raise HTTPException(
@@ -77,7 +79,7 @@ def create_portfolio_holding(
         db.rollback()
         logger.warning(
             "Portfolio holding not created, symbol already exists: symbol=%s",
-            payload.symbol,
+            label,
             extra={"user_action": "portfolio.create"},
             exc_info=True,
         )
@@ -89,7 +91,7 @@ def create_portfolio_holding(
     logger.info(
         "Portfolio holding created: id=%s symbol=%s",
         holding.id,
-        holding.symbol,
+        label,
         extra={"user_action": "portfolio.create"},
     )
     return holding
@@ -101,7 +103,9 @@ def update_portfolio_holding(
     payload: PortfolioUpdate,
     db: Session = Depends(get_db),
 ) -> Portfolio:
-    logger.debug("Updating portfolio holding: symbol=%s", symbol)
+    symbol = _normalize_symbol(symbol)
+    label = catalog_label(db, symbol)
+    logger.debug("Updating portfolio holding: symbol=%s", label)
     holding = _get_holding(db, symbol)
     holding.quantity = payload.quantity
     holding.avg_purchase_price = payload.avg_purchase_price
@@ -112,7 +116,7 @@ def update_portfolio_holding(
     logger.info(
         "Portfolio holding updated: id=%s symbol=%s",
         holding.id,
-        holding.symbol,
+        label,
         extra={"user_action": "portfolio.update"},
     )
     return holding
@@ -122,7 +126,9 @@ def update_portfolio_holding(
 def delete_portfolio_holding(
     symbol: str, db: Session = Depends(get_db)
 ) -> Response:
-    logger.debug("Deleting portfolio holding: symbol=%s", symbol)
+    symbol = _normalize_symbol(symbol)
+    label = catalog_label(db, symbol)
+    logger.debug("Deleting portfolio holding: symbol=%s", label)
     holding = _get_holding(db, symbol)
     transaction_count = db.scalar(
         select(func.count())
@@ -134,7 +140,7 @@ def delete_portfolio_holding(
             "Portfolio holding not deleted, transaction history exists: "
             "id=%s symbol=%s",
             holding.id,
-            holding.symbol,
+            label,
             extra={"user_action": "portfolio.delete"},
         )
         raise HTTPException(
@@ -142,7 +148,7 @@ def delete_portfolio_holding(
             detail="Holding cannot be deleted while transaction history exists",
         )
 
-    holding_id, holding_symbol = holding.id, holding.symbol
+    holding_id = holding.id
     db.delete(holding)
     try:
         db.commit()
@@ -152,7 +158,7 @@ def delete_portfolio_holding(
             "Portfolio holding not deleted, transaction history exists: "
             "id=%s symbol=%s",
             holding_id,
-            holding_symbol,
+            label,
             extra={"user_action": "portfolio.delete"},
             exc_info=True,
         )
@@ -163,7 +169,7 @@ def delete_portfolio_holding(
     logger.info(
         "Portfolio holding deleted: id=%s symbol=%s",
         holding_id,
-        holding_symbol,
+        label,
         extra={"user_action": "portfolio.delete"},
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

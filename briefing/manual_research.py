@@ -5,13 +5,17 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from briefing.storage_schemas import BriefingPayload, GeneratedBriefing
+from instrument_logging import single_line
 from services.llm.base import ServiceError
 from services.llm.prompts import render_prompt
 from services.llm.usage_ledger import search_purpose
+from services.logging_config import get_logger
+from services.telegram_formatting import escape_markdown
 
 
 MODEL = "gemini-3.1-flash-lite"
 PROMPT_VERSION = "manual-instrument-v2-text"
+logger = get_logger("bot")
 
 
 def research_window(as_of, timezone_name="Europe/Warsaw"):
@@ -34,6 +38,13 @@ class ManualInstrumentResearch:
 
     def generate(self, generation_input):
         instrument = self.instruments[generation_input.instrument_id]
+        name = single_line(instrument.name or "")
+        label = (
+            f"{name} {instrument.symbol}"
+            if name and name.casefold() != instrument.symbol.casefold()
+            else instrument.symbol
+        )
+        title = f"Briefing {label}"
         start, end = research_window(generation_input.as_of, self.timezone_name)
         previous = (
             generation_input.previous.model_dump(mode="json")
@@ -51,6 +62,11 @@ class ManualInstrumentResearch:
         prompt = render_prompt(
             "daily_research", context_json=json.dumps({"context": context}, ensure_ascii=True),
         )
+        logger.info("Instrument research started: %s", label, extra={
+            "action": "research_start",
+            "context": {"instrument_id": instrument.id, "symbol": instrument.symbol,
+                        "name": name},
+        })
         with search_purpose("daily_briefing"):
             answer = self.engine.ask(prompt)
         if self.answer_sink is not None:
@@ -72,11 +88,11 @@ class ManualInstrumentResearch:
             summary_bullets=(summary,), items=({
                 "item_key": "manual:research", "instrument_id": instrument.id,
                 "item_type": "research_text" if confirmed else "research_unconfirmed",
-                "headline": f"Research: {instrument.symbol}", "fact_summary": excerpt,
+                "headline": f"Research: {label}", "fact_summary": excerpt,
                 "importance": "low", "novelty": "new",
             },),
         )
-        lines = [f"# Briefing: {instrument.symbol}", ""]
+        lines = [f"# {escape_markdown(title)}", ""]
         if confirmed:
             lines.extend([
                 "Google Search: potwierdzone uzycie narzedzia; nie jest to weryfikacja faktow.",
@@ -84,7 +100,7 @@ class ManualInstrumentResearch:
             ])
         lines.extend([f"Dane do: {generation_input.as_of.isoformat()}", "", answer])
         return GeneratedBriefing(
-            title=f"Reczny research: {instrument.symbol}",
+            title=title,
             summary=summary, rendered_markdown="\n".join(lines),
             payload=payload, status="partial", model_name=MODEL,
             prompt_template_version=PROMPT_VERSION,

@@ -19,8 +19,9 @@ from logging_config import (
     get_logger,
     redact,
 )
+from instrument_logging import instrument_label, instrument_log_context
 from main import app
-from models import Log, get_db
+from models import Instrument, Log, get_db
 
 
 SECRET = "hunter2-SuperSecret"
@@ -351,6 +352,132 @@ def test_routes_log_instrument_and_transaction_actions(
         message.startswith(f"Transaction created: id={created.json()['id']} symbol=VWCE")
         for message in messages
     )
+    relevant = [
+        record for record in collected.records
+        if record.user_action in {"instrument.create", "transaction.create"}
+    ]
+    assert all("symbol=VWCE (Vanguard)" in record.getMessage() for record in relevant)
+    assert relevant[-1].endpoint == "POST /transactions"
+    assert client.patch(
+        f"/transactions/{created.json()['id']}", json={"notes": "private notes"},
+    ).status_code == 200
+    updated = next(
+        record for record in collected.records
+        if record.user_action == "transaction.update"
+    )
+    assert "symbol=VWCE (Vanguard)" in updated.getMessage()
+    assert updated.levelname == "INFO"
+    assert "private notes" not in updated.getMessage()
+
+
+@pytest.mark.parametrize("name", [None, "", " \r\n\t", "VWCE", "vwce"])
+def test_instrument_log_label_without_useful_name(name: str | None) -> None:
+    assert instrument_label("VWCE", name) == "VWCE"
+
+
+def test_instrument_log_labels_are_single_line_and_context_is_scoped() -> None:
+    name = "Vanguard\nETF\r\t\x1b[31m\u202e\u2028Fund"
+    with instrument_log_context("VWCE", name):
+        assert instrument_label("VWCE") == "VWCE (Vanguard ETF [31m Fund)"
+        assert instrument_label("OTHER") == "OTHER"
+        with instrument_log_context("VWCE", "Other fund"):
+            assert instrument_label("VWCE") == "VWCE (Other fund)"
+        assert "Vanguard" in instrument_label("VWCE")
+    assert instrument_label("VWCE") == "VWCE"
+    with pytest.raises(RuntimeError), instrument_log_context("VWCE", "Not leaked"):
+        raise RuntimeError("provider failure")
+    assert instrument_label("VWCE") == "VWCE"
+
+
+@pytest.mark.parametrize("route_symbol", ["VWCE", "vwce"])
+def test_portfolio_and_watchlist_logs_use_local_catalog(
+    client: TestClient, db: Session, collected: CollectingHandler, route_symbol: str
+) -> None:
+    db.add(Instrument(symbol="VWCE", name="Vanguard\nETF", asset_type="ETF"))
+    db.commit()
+    holding = {"symbol": "VWCE", "quantity": "1", "avg_purchase_price": "100"}
+    assert client.post("/portfolio", json=holding).status_code == 201
+    assert client.post("/portfolio", json=holding).status_code == 409
+    assert client.put(f"/portfolio/{route_symbol}", json={
+        "quantity": "2", "avg_purchase_price": "100",
+    }).status_code == 200
+    assert client.post("/watchlist", json={"symbol": "VWCE"}).status_code == 201
+    assert client.get(f"/watchlist/{route_symbol}").status_code == 200
+    assert client.patch(f"/watchlist/{route_symbol}", json={"reason": "private notes"}).status_code == 200
+    assert client.delete(f"/watchlist/{route_symbol}").status_code == 204
+    assert client.delete(f"/portfolio/{route_symbol}").status_code == 204
+    assert any(
+        record.getMessage() == "Fetching watched instrument: symbol=VWCE (Vanguard ETF)"
+        for record in collected.records
+    )
+    records = [
+        record for record in collected.records
+        if record.user_action and record.user_action.startswith(("portfolio.", "watchlist."))
+    ]
+    assert len(records) == 7
+    assert all("symbol=VWCE (Vanguard ETF)" in record.getMessage() for record in records)
+    assert all("\n" not in record.getMessage() for record in records)
+    assert all(record.endpoint for record in records)
+    assert any(record.levelname == "WARNING" for record in records)
+    assert all("private notes" not in record.getMessage() for record in records)
+
+
+def test_portfolio_delete_error_logs_canonical_symbol(
+    client: TestClient, db: Session, collected: CollectingHandler,
+) -> None:
+    db.add(Instrument(symbol="AAPL", name="Apple", asset_type="STOCK"))
+    db.commit()
+    holding = client.post("/portfolio", json={
+        "symbol": "AAPL", "quantity": "1", "avg_purchase_price": "100",
+    })
+    assert holding.status_code == 201
+    assert client.post("/transactions", json={
+        "symbol": "AAPL", "transaction_type": "BUY", "quantity": "1", "price": "100",
+    }).status_code == 201
+    assert client.delete("/portfolio/aapl").status_code == 409
+    rejected = next(
+        record for record in collected.records
+        if record.user_action == "portfolio.delete"
+    )
+    assert rejected.getMessage() == (
+        "Portfolio holding not deleted, transaction history exists: "
+        f"id={holding.json()['id']} symbol=AAPL (Apple)"
+    )
+    assert rejected.levelname == "WARNING"
+    assert rejected.endpoint == "DELETE /portfolio/aapl"
+
+
+def test_instrument_crud_and_error_logs_use_current_name(
+    client: TestClient, collected: CollectingHandler
+) -> None:
+    payload = {"symbol": "VWCE", "name": "Vanguard", "asset_type": "ETF"}
+    assert client.post("/instruments", json=payload).status_code == 201
+    assert client.post("/instruments", json=payload).status_code == 409
+    assert client.patch("/instruments/VWCE", json={"name": "Renamed fund"}).status_code == 200
+    assert client.delete("/instruments/VWCE").status_code == 204
+    records = [
+        record for record in collected.records
+        if record.user_action and record.user_action.startswith("instrument.")
+    ]
+    assert [record.levelname for record in records] == ["INFO", "WARNING", "INFO", "INFO"]
+    assert all("symbol=VWCE (Vanguard)" in record.getMessage() for record in records[:2])
+    assert all("symbol=VWCE (Renamed fund)" in record.getMessage() for record in records[2:])
+
+
+def test_watchlist_logs_use_own_name_without_catalog(
+    client: TestClient, collected: CollectingHandler
+) -> None:
+    assert client.post("/watchlist", json={
+        "symbol": "VWCE", "name": "Watchlist fund",
+    }).status_code == 201
+    assert client.patch("/watchlist/VWCE", json={"name": "Renamed fund"}).status_code == 200
+    assert client.delete("/watchlist/VWCE").status_code == 204
+    messages = [
+        record.getMessage() for record in collected.records
+        if record.user_action and record.user_action.startswith("watchlist.")
+    ]
+    assert "symbol=VWCE (Watchlist fund)" in messages[0]
+    assert all("symbol=VWCE (Renamed fund)" in message for message in messages[1:])
 
 
 def test_routes_do_not_log_request_bodies(

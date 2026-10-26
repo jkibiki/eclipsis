@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from logging_config import get_logger
+from instrument_logging import catalog_label
 from models import WatchedInstrument, get_db
 from schemas import (
     SYMBOL_PATTERN,
@@ -33,7 +34,7 @@ def _get_watched_instrument(db: Session, symbol: str) -> WatchedInstrument:
         select(WatchedInstrument).where(WatchedInstrument.symbol == symbol)
     )
     if item is None:
-        logger.debug("Watched instrument not found: symbol=%s", symbol)
+        logger.debug("Watched instrument not found: symbol=%s", catalog_label(db, symbol))
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Watched instrument not found",
@@ -55,8 +56,11 @@ def list_watchlist(db: Session = Depends(get_db)) -> WatchlistResponse:
 def get_watchlist_item(
     symbol: str, db: Session = Depends(get_db)
 ) -> WatchedInstrument:
-    logger.debug("Fetching watched instrument: symbol=%s", symbol)
-    return _get_watched_instrument(db, symbol)
+    item = _get_watched_instrument(db, symbol)
+    logger.debug(
+        "Fetching watched instrument: symbol=%s", catalog_label(db, item.symbol, item.name)
+    )
+    return item
 
 
 @router.post(
@@ -67,7 +71,8 @@ def get_watchlist_item(
 def create_watchlist_item(
     payload: WatchlistCreate, db: Session = Depends(get_db)
 ) -> WatchedInstrument:
-    logger.debug("Adding watched instrument: symbol=%s", payload.symbol)
+    label = catalog_label(db, payload.symbol, payload.name)
+    logger.debug("Adding watched instrument: symbol=%s", label)
     if db.scalar(
         select(WatchedInstrument.id).where(
             WatchedInstrument.symbol == payload.symbol
@@ -95,7 +100,7 @@ def create_watchlist_item(
     logger.info(
         "Watched instrument added: id=%s symbol=%s",
         item.id,
-        item.symbol,
+        label,
         extra={"user_action": "watchlist.create"},
     )
     return item
@@ -121,10 +126,11 @@ def update_watchlist_item(
         setattr(item, field, value)
     db.commit()
     db.refresh(item)
+    label = catalog_label(db, item.symbol, item.name)
     logger.info(
         "Watched instrument updated: id=%s symbol=%s fields=%s",
         item.id,
-        item.symbol,
+        label,
         sorted(changes),
         extra={"user_action": "watchlist.update"},
     )
@@ -134,13 +140,14 @@ def update_watchlist_item(
 @router.delete("/{symbol:path}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_watchlist_item(symbol: str, db: Session = Depends(get_db)) -> Response:
     item = _get_watched_instrument(db, symbol)
-    item_id, item_symbol = item.id, item.symbol
+    item_id = item.id
+    label = catalog_label(db, item.symbol, item.name)
     db.delete(item)
     db.commit()
     logger.info(
         "Watched instrument removed: id=%s symbol=%s",
         item_id,
-        item_symbol,
+        label,
         extra={"user_action": "watchlist.delete"},
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

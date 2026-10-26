@@ -1,6 +1,20 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-10-19.
+Ostatnia aktualizacja: 2026-10-26.
+
+- 2026-10-26: nazwy instrumentow towarzysza tickerom w logach CRUD, researchu
+  i odswiezania cen (rowniez scheduler/fallback). Notatki maja tytul i pierwszy
+  naglowek `Briefing <nazwa> <ticker>`; brak nazwy daje sam ticker, bez duplikacji.
+  Nazwy sa escapowane w Markdown/Telegram HTML; kontynuacje rezerwuja miejsce
+  na tytul w limicie wiadomosci. Bez migracji danych ani nowych zaleznosci.
+  Python 3.12, izolowany SQLite: `python -m pytest -q
+  tests/test_briefing_manual.py tests/test_briefing_storage.py
+  tests/test_telegram_formatting.py tests/test_briefing_contracts.py
+  tests/test_telegram_bot.py tests/test_llm_services.py` — 296 passed.
+  Testy logowania/CRUD/cen — 369 passed; po dodatkowej regresji malych liter
+  w sciezce portfolio/watchlisty testy logowania/portfolio/watchlisty — 92 passed.
+  Przyklad offline potwierdzil `Briefing Apple Inc. AAPL` i log z nazwa/tickerem.
+  Bez wdrozenia, produkcyjnego researchu, wywolan API ani wysylek Telegram.
 
 - 2026-10-19,12:34:25Z: FINAL wdrozenia quota/fallback/4miejsca:
   a818343 wypchniety na main; CI39252754158 SUCCESS deployed dokladnie tenSHA.

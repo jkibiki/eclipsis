@@ -16,6 +16,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from logging_config import APP_LOGGER_NAME, DatabaseLogHandler, get_logger, redact
+from instrument_logging import catalog_label, single_line
 from prices.providers import ProviderConfigurationError, TwelveDataProvider
 from prices.router import PriceProviderRouter
 from prices.service import (
@@ -105,6 +106,10 @@ def run_scheduled_refresh(
             return None
         session = session_factory()
         summary = refresh_prices(session, provider, get_base_currency())
+        failed = ", ".join(
+            f"{catalog_label(session, failure.symbol)} ({single_line(failure.reason)})"
+            for failure in summary.failed
+        )
     except RefreshInProgressError:
         _log_job(
             logging.WARNING,
@@ -131,7 +136,6 @@ def run_scheduled_refresh(
         if session is not None:
             session.close()
 
-    failed = ", ".join(f"{f.symbol} ({f.reason})" for f in summary.failed)
     message = (
         f"Scheduled price refresh finished: requested={len(summary.requested)} "
         f"refreshed={len(summary.refreshed)} failed={len(summary.failed)}"
