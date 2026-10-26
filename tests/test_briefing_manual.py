@@ -234,6 +234,43 @@ def test_daily_prompt_config_is_editable_and_reloaded(monkeypatch, tmp_path):
     assert json.loads(engine.questions[1].rsplit("\n", 1)[1])["context"]["symbol"] == "AAA"
 
 
+def test_daily_prompt_defaults_to_new_version_and_can_restore_old(monkeypatch, tmp_path):
+    import tomllib
+
+    from services.llm.prompts import PROJECT_ROOT, render_prompt
+
+    configurations = [
+        tomllib.loads((PROJECT_ROOT / "config" / filename).read_text(encoding="utf-8"))["prompts"]
+        for filename in ("prompts.toml", "prompts_old.toml")
+    ]
+    assert configurations[0].keys() == configurations[1].keys() == {
+        "gemini_request", "daily_research",
+    }
+    assert configurations[0]["gemini_request"] == configurations[1]["gemini_request"]
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ECLIPSIS_PROMPTS_FILE", raising=False)
+    engine = Engine("Answer")
+    for configuration, path in zip(
+        configurations, (None, "config/prompts_old.toml"),
+    ):
+        if path:
+            monkeypatch.setenv("ECLIPSIS_PROMPTS_FILE", path)
+        generate(engine)
+        context_json = engine.questions[-1].rsplit("\n", 1)[1]
+        assert json.loads(context_json)["context"]["symbol"] == "AAA"
+        assert engine.questions[-1] == configuration["daily_research"].replace(
+            "$context_json", context_json,
+        )
+        assert render_prompt(
+            "gemini_request", current_date="2026-10-26", question="Question",
+        ) == configuration["gemini_request"].replace(
+            "$current_date", "2026-10-26",
+        ).replace("$question", "Question")
+    assert "CO WYDARZYŁO SIĘ TEGO DNIA" in engine.questions[0]
+    assert "SYMBOL | DATA | NAJWAŻNIEJSZY WNIOSEK" in engine.questions[0]
+    assert engine.questions[0] != engine.questions[1]
+
+
 def test_manual_research_preserves_raw_answer_and_labels_unconfirmed_search():
     engine = Engine("Unverified answer")
     engine.last_response_metadata = None
