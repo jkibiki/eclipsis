@@ -24,6 +24,73 @@ Backend udostępnia obecnie `GET /health`, `GET /portfolio` oraz CRUD watchlisty
 
 `GET /watchlist` zwraca `{"total": 0, "items": []}` dla pustej listy. Symbole są normalizowane do wielkich liter; powtórny `POST` zwraca `409`, nieznany symbol przy edycji/usunięciu zwraca `404`, a nieprawidłowe dane `422`. `PATCH` akceptuje `null` dla opcjonalnych pól, aby je wyczyścić.
 
+### Wpływ FX i ekspozycja walutowa (dostępne)
+
+| Metoda | Ścieżka | Zastosowanie |
+|---|---|---|
+| `GET` | `/portfolio/fx-impact` | Zmiana wartości PLN, efekt ceny i efekt FX |
+| `GET` | `/portfolio/currency-exposure` | Wartość PLN i udział per waluta ekspozycji |
+
+Raporty są deterministyczne, bez LLM i bez dodatkowych snapshotów portfela.
+Bazą raportów jest zawsze PLN. Ilość pochodzi z bieżącego portfela, bez
+rekonstrukcji transakcji. Okno `period.from`–`period.to` to dwa ostatnie różne
+znaczniki czasu notowań instrumentów obecnych w portfelu (nie dni kalendarzowe,
+nie czas pobrania). Kursy FX nie tworzą samodzielnie nowych granic okna.
+Ceny pozycji i kursy dobierane są jako ostatnie dostępne **nie później niż**
+granica okna. Raport ekspozycji wymaga tylko ostatniej granicy (`from=null`).
+Brak pomiarów daje `null` w okresie i jawne pozycje `unpriced`.
+
+`POST /instruments` i `PATCH /instruments/{symbol}` przyjmują opcjonalne
+`nominal_currency` i `economic_currency` (trzyliterowe kody, np. USD i JPY).
+Dotychczasowe `currency` pozostaje walutą kwotowania/legacy; brak nowych pól
+oznacza użycie dotychczasowej waluty. Ustawienie nowego pola na `null` przywraca
+dziedziczenie. Waluta zapisana przy cenie ma pierwszeństwo przy interpretacji
+samej ceny — cena w USD nie jest traktowana jako cena w JPY.
+
+Przykład instrumentu:
+
+```json
+{"symbol":"NIKKEI","name":"Nikkei exposure","asset_type":"ETF","currency":"USD","nominal_currency":"USD","economic_currency":"JPY"}
+```
+
+Najpierw wyceniamy w walucie ekonomicznej, następnie nominowanej; brak możliwości
+wyceny daje `unpriced`. Jeśli cena jest w innej walucie, przeliczamy ją na walutę
+wyceny przy użyciu kursów do PLN. To przypisanie ekspozycji, nie model hedgingu
+ani look-through składu ETF. Dla ceny `P` w wybranej walucie i jej kursu `R` do PLN:
+
+- wartość: `q * P * R`;
+- efekt ceny: `q * (P1 - P0) * R0`;
+- efekt FX: zmiana całkowita minus efekt ceny, równoważnie `q * P1 * (R1 - R0)`.
+
+Składowe sumują się do zmiany całkowitej. Kwoty nie są zaokrąglane do groszy
+w API (Telegram formatuje prezentację).
+
+Obsługiwane są kursy bezpośrednie do PLN oraz wyłącznie cross przez EUR;
+zapisana para odwrotna może zostać odwrócona (np. `EUR/GBP`).
+**Nie ma ścieżki pośredniej przez USD.** USD/PLN jest dozwolone dla samej
+ekspozycji USD lub przeliczenia ceny kwotowanej w USD.
+Dodanie/edycja instrumentu rejestruje potrzebne pary FX w katalogu do kolejnych
+odświeżeń cen. Raport również rejestruje brakujące wymagania. Sam odczyt raportu
+nie odpytuje zewnętrznych providerów; po rejestracji trzeba wykonać standardowy
+refresh cen (ręczny lub harmonogram). Niedostępność pary jest logowana przy
+refreshu i ujawniana przez braki danych raportu.
+
+Odpowiedź zawiera `positions`, `by_currency`, `total`, `period`,
+`missing_fx_pairs`, `auto_added_fx_pairs` oraz `unpriced_reasons`.
+Pozycja zawiera `status`, wybraną `currency`, `fallback_used`,
+`price_observations` i `fx_observations` (rzeczywiste daty, źródła, ceny).
+Przy fallbacku zachowane są także powody nieudanej wyceny ekonomicznej.
+`missing_fx_pairs` obejmuje niezrealizowane wymagania także wtedy, gdy fallback
+nominowany się powiódł; nie obejmuje niepotrzebnej pary direct, jeśli cross działa.
+Agregaty pomijają `unpriced`; nie są pełną wyceną portfela przy brakach danych.
+Udział `share` jest ułamkiem wartości wycenionej części portfela, nie procentem.
+`auto_added_fx_pairs` wskazuje tylko pary zarejestrowane w danym żądaniu.
+Dane starsze niż granica nie są automatycznie odrzucane; ich wiek jest jawny
+w obserwacjach. Nie zakładamy zsynchronizowanych snapshotów od różnych dostawców.
+
+Telegram rozpoznaje m.in. „podaj mi wpływ fx” i „daj mi raport ekspozycji na
+waluty”, bez zapytania do modelu AI.
+
 ## Endpointy planowane
 
 | Metoda | Ścieżka | Zastosowanie |

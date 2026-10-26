@@ -1,0 +1,216 @@
+from copy import deepcopy
+
+import httpx
+import pytest
+
+from telegram_bot import (
+    BackendClient, BackendError, Confirmations, _currency_report_intent,
+    _format_currency_report, handle_message,
+)
+from test_telegram_bot import FakeTelegram, telegram_message
+
+
+def report(kind="fx"):
+    numbers = {
+        "value_start": "4000", "value_end": "4620", "price_effect": "400",
+        "fx_effect": "220", "total_change": "620",
+    } if kind == "fx" else {"value": "4620"}
+    return {
+        "base_currency": "PLN",
+        "period": {"from": "2026-10-01T12:00:00Z", "to": "2026-10-26T12:00:00Z"},
+        "positions": [{
+            "symbol": "VWCE", "status": "priced", "currency": "EUR",
+            "fallback_used": True, **numbers,
+        }],
+        "by_currency": [{"currency": "EUR", "share": "1", **numbers}],
+        "total": numbers,
+        "missing_fx_pairs": [], "auto_added_fx_pairs": ["EUR/PLN"],
+        "unpriced_reasons": [],
+    }
+
+
+class ReportBackend:
+    def __init__(self, payload=None, error=None):
+        self.payload = payload
+        self.error = error
+        self.calls = []
+
+    def _report(self, kind):
+        self.calls.append(kind)
+        if self.error:
+            raise self.error
+        return deepcopy(self.payload if self.payload is not None else report(kind))
+
+    def fx_impact(self):
+        return self._report("fx")
+
+    def currency_exposure(self):
+        return self._report("exposure")
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("podaj mi wpływ fx", "fx"),
+    ("podaj mi wplyw fx", "fx"),
+    ("  PODAJ  MI  WPŁYW  FX! ", "fx"),
+    ("daj mi raport wpływu FX", "fx"),
+    ("daj mi raport ekspozycji na waluty", "exposure"),
+    ("pokaż mi ekspozycję na waluty", "exposure"),
+    ("pokaz mi ekspozycje na waluty", "exposure"),
+    ("daj mi raport ekspozycji walutowej", "exposure"),
+    ("/fx", "fx"),
+    ("/fx@eclipsis", "fx"),
+    ("/exposure", "exposure"),
+    ("/exposure@eclipsis", "exposure"),
+    ("/ask podaj mi wplyw fx", "fx"),
+    ("/ask daj mi raport ekspozycji na waluty", "exposure"),
+])
+def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Report must not use intent models, search, or LLM formatting")
+
+    monkeypatch.setattr("telegram_bot._propose_natural_action", forbidden)
+    monkeypatch.setattr("telegram_bot._ask_question", forbidden)
+    monkeypatch.setattr("telegram_bot.llm_factory", forbidden)
+    monkeypatch.setattr("telegram_bot.web_search_factory", forbidden)
+    monkeypatch.setattr("telegram_bot.GeminiIntentLLM", forbidden)
+    backend, telegram = ReportBackend(), FakeTelegram()
+    handle_message(
+        telegram_message(text), 42, backend, telegram,
+        llm=object(), web_search=object(), intent_parser=object(),
+    )
+    assert backend.calls == [kind]
+    assert len(telegram.messages) == 1
+    answer = telegram.messages[0][1]
+    assert ("Wpływ FX" if kind == "fx" else "Ekspozycja") in answer
+    assert "2026-10-01" in answer and "2026-10-26" in answer
+    assert "4 620,00 PLN" in answer
+    assert "VWCE (EUR; waluta zastępcza)" in answer
+    assert "Automatycznie dodane pary FX: EUR/PLN" in answer
+    assert telegram.markups == [None]
+    assert telegram.parse_modes == [None]
+
+
+@pytest.mark.parametrize("text", [
+    "jaki wpływ fx ma na ceny?", "nie podaj mi wpływ fx",
+    "podaj mi wpływ fx i usuń portfel", "daj mi raport ekspozycji na waluty i dodaj PKO",
+])
+def test_report_recognition_does_not_swallow_other_intents(text):
+    assert _currency_report_intent(text) is None
+
+
+def test_fx_values_preserve_decimal_precision_and_negative_effects():
+    payload = report()
+    payload["total"] = {
+        "value_start": "9007199254740993.01", "value_end": "9007199254740992.00",
+        "price_effect": "0", "fx_effect": "-1.01", "total_change": "-1.01",
+    }
+    answer = _format_currency_report(payload, "fx")
+    assert "początek: 9 007 199 254 740 993,01 PLN" in answer
+    assert "efekt FX: -1,01 PLN" in answer
+    assert "efekt ceny: 0,00 PLN" in answer
+    assert "zmiana łączna: -1,01 PLN" in answer
+
+
+def test_exposure_shares_are_percentages_not_monetary_values():
+    payload = report("exposure")
+    payload["by_currency"][0]["share"] = "0.625"
+    answer = _format_currency_report(payload, "exposure")
+    assert "udział: 62,50%" in answer
+    assert "Suma wycenionych pozycji: 4 620,00 PLN" in answer
+
+
+@pytest.mark.parametrize("kind", ["fx", "exposure"])
+def test_partial_reports_warn_without_rendering_unpriced_values_as_zero(kind):
+    payload = report(kind)
+    payload["positions"].append({
+        "symbol": "MISSING", "currency": "USD", "status": "unpriced",
+        "fallback_used": False, "value": None, "fx_effect": None,
+    })
+    payload["missing_fx_pairs"] = ["USD/PLN"]
+    payload["unpriced_reasons"] = [{"symbol": "MISSING", "reasons": ["missing_price", "missing_fx"]}]
+    answer = _format_currency_report(payload, kind)
+    assert "Raport niepełny" in answer
+    assert "MISSING (USD): niewyceniona — brak danych" in answer
+    assert "Brakujące kursy FX: USD/PLN" in answer
+    assert "MISSING: missing_price, missing_fx" in answer
+    assert "Suma wycenionych pozycji:" in answer
+
+
+@pytest.mark.parametrize("kind", ["fx", "exposure"])
+def test_empty_reports_allow_null_periods_and_totals(kind):
+    payload = {
+        "base_currency": "PLN", "period": {"from": None, "to": None},
+        "positions": [], "by_currency": [], "total": None,
+        "missing_fx_pairs": [], "auto_added_fx_pairs": [], "unpriced_reasons": [],
+    }
+    answer = _format_currency_report(payload, kind)
+    assert "Okres: brak danych → brak danych" in answer
+    assert "Brak pozycji w raporcie." in answer
+    assert "0,00" not in answer
+
+
+def test_long_reports_are_split_without_losing_positions_or_warnings():
+    payload = report()
+    payload["positions"] *= 100
+    payload["missing_fx_pairs"] = ["USD/PLN"]
+    backend, telegram = ReportBackend(payload), FakeTelegram()
+    handle_message(telegram_message("/fx"), 42, backend, telegram)
+    chunks = [text for _, text in telegram.messages]
+    assert len(chunks) > 1
+    assert all(len(chunk) <= 3900 for chunk in chunks)
+    assert "".join(chunks) == _format_currency_report(payload, "fx")
+    assert "Brakujące kursy FX: USD/PLN" in "".join(chunks)
+
+
+@pytest.mark.parametrize("text", ["/fx", "podaj mi wpływ fx", "/exposure"])
+@pytest.mark.parametrize("user_id,chat_type", [(7, "private"), (42, "group")])
+def test_report_access_is_checked_before_backend_calls(text, user_id, chat_type):
+    backend, telegram = ReportBackend(), FakeTelegram()
+    handle_message(telegram_message(text, user_id=user_id, chat_type=chat_type), 42, backend, telegram)
+    assert not backend.calls
+    assert len(telegram.messages) == 1
+
+
+@pytest.mark.parametrize("command", ["/fx", "/exposure"])
+def test_report_commands_reject_unsupported_arguments(command):
+    backend, telegram = ReportBackend(), FakeTelegram()
+    handle_message(telegram_message(f"{command} ignored"), 42, backend, telegram)
+    assert not backend.calls
+    assert telegram.messages == [(100, f"Użycie: {command} (bez argumentów).")]
+
+
+@pytest.mark.parametrize("command", ["/fx", "/exposure"])
+def test_report_backend_errors_are_reported_without_llm_fallback(command):
+    backend, telegram = ReportBackend(error=BackendError("fixture unavailable", 503)), FakeTelegram()
+    handle_message(telegram_message(command), 42, backend, telegram)
+    assert len(backend.calls) == 1
+    assert telegram.messages == [(100, "Błąd backendu: fixture unavailable")]
+
+
+@pytest.mark.parametrize("method,path,kind", [
+    ("fx_impact", "/portfolio/fx-impact", "fx"),
+    ("currency_exposure", "/portfolio/currency-exposure", "exposure"),
+])
+def test_backend_report_methods_use_existing_get_client(method, path, kind):
+    def respond(request):
+        assert request.method == "GET"
+        assert request.url.path == path
+        return httpx.Response(200, json=report(kind))
+
+    with httpx.Client(base_url="http://backend", transport=httpx.MockTransport(respond)) as client:
+        backend = BackendClient("http://backend", client)
+        assert getattr(backend, method)() == report(kind)
+
+
+def test_report_preserves_pending_write_confirmation():
+    confirmations = Confirmations()
+    pending = confirmations.propose("watch", "PKO", 42, 100)
+    handle_message(telegram_message("/fx"), 42, ReportBackend(), FakeTelegram(), confirmations)
+    assert confirmations.pending is pending
+
+
+def test_report_commands_are_discoverable():
+    telegram = FakeTelegram()
+    handle_message(telegram_message("/start"), 42, ReportBackend(), telegram)
+    assert "/fx" in telegram.messages[0][1]
+    assert "/exposure" in telegram.messages[0][1]

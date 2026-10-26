@@ -31,7 +31,7 @@ def test_instrument_crud(client: TestClient) -> None:
 
     listed = client.get("/instruments")
     assert listed.status_code == 200
-    assert listed.json()["total"] == 1
+    assert listed.json()["total"] == 2
 
     fetched = client.get("/instruments/vwce")
     assert fetched.status_code == 200
@@ -63,7 +63,7 @@ def test_list_is_sorted_and_filterable(client: TestClient) -> None:
     client.post("/instruments", json=INSTRUMENT)
 
     listed = client.get("/instruments").json()
-    assert [item["symbol"] for item in listed["items"]] == ["CSPX", "PKO", "VWCE"]
+    assert [item["symbol"] for item in listed["items"]] == ["CSPX", "EUR/PLN", "PKO", "VWCE"]
 
     etfs = client.get("/instruments", params={"asset_type": "ETF"}).json()
     assert etfs["total"] == 2

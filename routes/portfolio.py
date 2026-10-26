@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 from logging_config import get_logger
 from instrument_logging import catalog_label
 from models import Portfolio, Transaction, get_db
+from prices.fx import ensure_fx_pairs
+from services.fx_reports import CurrencyReport, currency_exposure, fx_impact
 from schemas import (
     PortfolioCreate,
     PortfolioListResponse,
@@ -42,6 +44,16 @@ def list_portfolio(db: Session = Depends(get_db)) -> PortfolioListResponse:
     return PortfolioListResponse(total=len(items), items=items)
 
 
+@router.get("/fx-impact", response_model=CurrencyReport)
+def get_fx_impact(db: Session = Depends(get_db)) -> CurrencyReport:
+    return fx_impact(db)
+
+
+@router.get("/currency-exposure", response_model=CurrencyReport)
+def get_currency_exposure(db: Session = Depends(get_db)) -> CurrencyReport:
+    return currency_exposure(db)
+
+
 @router.get("/{symbol}", response_model=PortfolioResponse)
 def get_portfolio_holding(
     symbol: str, db: Session = Depends(get_db)
@@ -74,6 +86,7 @@ def create_portfolio_holding(
     holding = Portfolio(**payload.model_dump())
     db.add(holding)
     try:
+        ensure_fx_pairs(db, [holding.currency])
         db.commit()
     except IntegrityError:
         db.rollback()
