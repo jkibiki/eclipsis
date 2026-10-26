@@ -15,7 +15,7 @@ from briefing.storage_schemas import IncludedInstrument, InstrumentGenerationInp
 from services.llm.base import ServiceError
 from services.llm.gemini_api_service import GeminiAPIWebSearchEngine
 from services.llm.usage_ledger import current_search_purpose
-from services.telegram_formatting import format_ask_messages
+from services.telegram_formatting import escape_markdown, format_ask_messages
 from models import Briefing, Instrument, Portfolio, WatchedInstrument
 from sqlalchemy import select
 
@@ -102,25 +102,31 @@ def test_instrument_name_is_literal_in_markdown_and_telegram():
     assert "<a " not in heading
 
 
-@pytest.mark.parametrize("name", ["Apple Inc.", '"' * 255])
-def test_named_briefing_delivery_and_digest_keep_identity_and_limits(db, session_factory, name):
+@pytest.mark.parametrize("name", [
+    "Apple Inc.", '"' * 255, "&" * 255, "\\" * 255, "😀" * 255,
+    ("<b>& **[issuer](https://example.com)** `\\ " * 10)[:255],
+])
+@pytest.mark.parametrize("symbol", ["AAPL", "ABCDEFGHIJKLMNOPQRST"])
+def test_named_briefing_delivery_and_digest_keep_identity_and_limits(
+    db, session_factory, name, symbol,
+):
     db.add_all([
-        Instrument(symbol="AAPL", name=name, asset_type="STOCK", currency="USD"),
-        Portfolio(symbol="AAPL", quantity=1, avg_purchase_price=1, currency="USD"),
+        Instrument(symbol=symbol, name=name, asset_type="STOCK", currency="USD"),
+        Portfolio(symbol=symbol, quantity=1, avg_purchase_price=1, currency="USD"),
     ])
     db.commit()
     answer = "Preserved research & < > 😀 " * 600
     result = run_manual_briefing(
-        session_factory, lambda: Engine(answer), as_of=AS_OF, selection="AAPL",
+        session_factory, lambda: Engine(answer), as_of=AS_OF, selection=symbol,
     )
     note = db.get(Briefing, result["note_ids"][0])
-    title = f"Briefing {name} AAPL"
+    title = f"Briefing {name} {symbol}"
     assert note.title == title
-    assert note.rendered_markdown.startswith(f"# {title}\n")
+    assert note.rendered_markdown.startswith(f"# {escape_markdown(title)}\n")
     assert result["preview"].startswith("# Reczny briefing TESTOWY\n")
-    assert f"# {title}\n" in result["preview"]
+    assert f"# {escape_markdown(title)}\n" in result["preview"]
     digest = db.get(Briefing, result["daily_digest_id"])
-    assert digest.payload["items"][0]["headline"] == f"Research: {name} AAPL"
+    assert digest.payload["items"][0]["headline"] == f"Research: {name} {symbol}"
 
     messages = []
     assert deliver_manual_digest(session_factory, digest.id, messages.append) > 1

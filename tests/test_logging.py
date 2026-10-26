@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from logging_config import (
@@ -19,9 +19,9 @@ from logging_config import (
     get_logger,
     redact,
 )
-from instrument_logging import instrument_label, instrument_log_context
+from instrument_logging import catalog_label, instrument_label, instrument_log_context
 from main import app
-from models import Instrument, Log, get_db
+from models import Instrument, Log, Portfolio, get_db
 
 
 SECRET = "hunter2-SuperSecret"
@@ -387,6 +387,86 @@ def test_instrument_log_labels_are_single_line_and_context_is_scoped() -> None:
     with pytest.raises(RuntimeError), instrument_log_context("VWCE", "Not leaked"):
         raise RuntimeError("provider failure")
     assert instrument_label("VWCE") == "VWCE"
+
+
+@pytest.mark.parametrize("fail_lookup", [False, True])
+def test_catalog_label_is_optional_and_preserves_pending_work(db, fail_lookup):
+    db.add(Instrument(symbol="VWCE", name="Vanguard", asset_type="ETF"))
+    db.commit()
+    flushed = Portfolio(symbol="AAPL", quantity=1, avg_purchase_price=100)
+    pending = Portfolio(symbol="VWCE", quantity=2, avg_purchase_price=100)
+    db.add(flushed)
+    db.flush()
+    db.add(pending)
+    connection = db.connection()
+
+    def lookup_error(conn, cursor, statement, parameters, context, executemany):
+        if fail_lookup and "instruments.name" in statement:
+            return "SELECT name FROM missing_instrument_catalog", ()
+        return statement, parameters
+
+    event.listen(connection, "before_cursor_execute", lookup_error, retval=True)
+    try:
+        assert catalog_label(db, "vwce") == (
+            "vwce" if fail_lookup else "vwce (Vanguard)"
+        )
+        assert pending in db.new
+        assert db.get(Portfolio, flushed.id) is flushed
+    finally:
+        event.remove(connection, "before_cursor_execute", lookup_error)
+    db.commit()
+    assert set(db.scalars(select(Portfolio.symbol))) == {"AAPL", "VWCE"}
+
+
+def test_catalog_label_uses_known_name_without_lookup(db, monkeypatch):
+    def unexpected_connection():
+        pytest.fail("Known names must not require a catalog lookup")
+
+    monkeypatch.setattr(db, "connection", unexpected_connection)
+    assert catalog_label(db, "VWCE", "Vanguard\nETF") == "VWCE (Vanguard ETF)"
+
+
+@pytest.mark.parametrize("name", [None, "", " \n\t", "vwce"])
+def test_catalog_label_falls_back_without_useful_catalog_name(db, name):
+    if name is not None:
+        db.add(Instrument(symbol="VWCE", name=name, asset_type="ETF"))
+        db.commit()
+    assert catalog_label(db, "VWCE") == "VWCE"
+
+
+def test_portfolio_logs_keep_contract_when_catalog_lookup_fails(client, db, collected):
+    engine = db.get_bind()
+
+    def lookup_error(conn, cursor, statement, parameters, context, executemany):
+        if "instruments.name" in statement:
+            return "SELECT name FROM missing_instrument_catalog", ()
+        return statement, parameters
+
+    event.listen(engine, "before_cursor_execute", lookup_error, retval=True)
+    try:
+        created = client.post("/portfolio", json={
+            "symbol": "VWCE", "quantity": "1", "avg_purchase_price": "100",
+        })
+        assert created.status_code == 201
+        assert client.put("/portfolio/VWCE", json={
+            "quantity": "2", "avg_purchase_price": "100",
+        }).status_code == 200
+        assert client.delete("/portfolio/VWCE").status_code == 204
+    finally:
+        event.remove(engine, "before_cursor_execute", lookup_error)
+    actions = [record for record in collected.records if record.user_action]
+    assert [
+        (record.levelname, record.user_action, record.endpoint, record.getMessage())
+        for record in actions
+    ] == [
+        ("INFO", f"portfolio.{action}", f"{method} {path}",
+         f"Portfolio holding {verb}: id={created.json()['id']} symbol=VWCE")
+        for action, method, path, verb in (
+            ("create", "POST", "/portfolio", "created"),
+            ("update", "PUT", "/portfolio/VWCE", "updated"),
+            ("delete", "DELETE", "/portfolio/VWCE", "deleted"),
+        )
+    ]
 
 
 @pytest.mark.parametrize("route_symbol", ["VWCE", "vwce"])
