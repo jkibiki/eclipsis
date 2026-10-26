@@ -4,7 +4,7 @@
 
 ## Priorytet nadrzędny
 
-Eclipsis rozwijamy przede wszystkim jako **osobistego asystenta briefingowo-analitycznego na Telegramie**, a nie jako rozbudowany system ewidencji portfela. Portfel, ETF-y, watchlista i historia rozmów są kontekstem do interpretacji wydarzeń rynkowych i odpowiadania na pytania użytkownika.
+Eclipsis rozwijamy przede wszystkim jako **osobistego asystenta briefingowo-analitycznego na Telegramie**, a nie jako rozbudowany system ewidencji portfela. Portfel, ETF-y, watchlista i historia rozmów istnieją po to, żeby briefing i odpowiedzi kontekstowe były trafniejsze.
 
 Najważniejszy rezultat produktu w MVP+ to:
 
@@ -114,6 +114,9 @@ wysyłanie danych do zewnętrznego dostawcy.
 4. Zaprojektować moduły `daily_brief_generator`, `portfolio_context_builder`, `conversation_memory_manager` i `llm_analyst_service`.
 5. Określić, które odpowiedzi mają być deterministyczne, a które mogą przechodzić przez LLM.
 6. Zdefiniować testowe scenariusze użytkownika: poranny briefing, pytanie o wpływ wyników spółki, porównanie z wcześniejszą tezą.
+7. Dodać raport dnia bieżącego `/today`.
+8. Dodać kalkulację wyniku pozycji walutowej.
+9. Rozszerzyć natural processing o wszystkie dostępne metody: `/daily`, `/quota`, `/portfolio`.
 
 ## Poza zakresem bazowym
 
@@ -125,4 +128,4 @@ wysyłanie danych do zewnętrznego dostawcy.
 
 ## Kryteria między fazami
 
-Nie przechodź dalej, dopóki poprzedni etap nie ma testów krytycznych ścieżek, walidacji idempotencji potwierdzeń, odtwarzalnych kopii, obsługi nieaktualnych danych oraz dokumentacji konfiguracji i ograniczeń źródeł.
+Nie przechodź dalej, dopóki poprzedni etap nie ma testów krytycznych ścieżek, walidacji idempotencji potwierdzeń, odtwarzalnych kopii, obsługi nieaktualnych danych oraz dokumentacji konfiguracji i fallbacków.
