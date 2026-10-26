@@ -22,6 +22,11 @@ Ostatnia aktualizacja: 2026-10-26.
   lint/type/build; bez nowych zaleznosci, wdrozenia i wywolan uslug live.
   CI po merge #28: sukces; starszy run PR 40294265042: failure, API zwraca
   0 jobs/brak logow, szczegoly checkow: 403 — przyczyna niepotwierdzona.
+  Kontrola sekretow: 0 wykryc; CodeQL Python: 0 alertow; przeglad diffu:
+  bez problemow blokujacych. Smoke offline: fallback AAPL po bledzie SQL
+  zachowal zapis; `Briefing Apple & <Inc.> AAPL` dalo escapowany naglowek HTML.
+  Follow-up #29: zdalne CI 40297796317 ma `action_required` i 0 jobs;
+  wymaga zatwierdzenia w GitHubie, nie jest zaliczonym zdalnym testem.
 
 - 2026-10-26: nazwy instrumentow towarzysza tickerom w logach CRUD, researchu
   i odswiezania cen (rowniez scheduler/fallback). Notatki maja tytul i pierwszy
