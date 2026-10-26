@@ -39,14 +39,15 @@ class BriefingPipeline:
                 inclusion.included_reason
             ] = inclusion
         records = []
-        for instrument_id, reasons in grouped.items():
+        for instrument_id, reasons in sorted(grouped.items()):
             scope = BriefingScope(scope_type="instrument", instrument_id=instrument_id)
             previous = self.repository.previous_context(
                 "instrument_note", scope, before=as_of
             )
             generation_input = InstrumentGenerationInput(
                 instrument_id=instrument_id, as_of=as_of,
-                inclusions=tuple(reasons.values()), previous=previous,
+                inclusions=tuple(reasons[reason] for reason in sorted(reasons)),
+                previous=previous,
             )
             content = generate(generation_input)
             records.append(self.repository.save_instrument_note(BriefingDraft(
@@ -123,7 +124,11 @@ class BriefingPipeline:
             item for item in items.values()
             if item.is_active and (weekly or item.novelty != "unchanged")
         ]
-        selected.sort(key=lambda item: {"high": 0, "medium": 1, "low": 2}[item.importance])
+        selected.sort(key=lambda item: (
+            {"high": 0, "medium": 1, "low": 2}[item.importance],
+            item.instrument_id or 0,
+            item.item_key,
+        ))
         payload = BriefingPayload(
             summary_bullets=tuple(dict.fromkeys(bullets))[:5],
             items=tuple(selected[:12 if weekly else 6]),

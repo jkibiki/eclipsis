@@ -362,6 +362,7 @@ def test_manual_run_records_two_notes_and_digest_without_portfolio_mutation(db, 
     fake = ResearchEngine(content())
     result = run_manual_briefing(session_factory, lambda: fake, as_of=AS_OF,
                                  registrations={"AAA": ("STOCK", "PLN"), "BBB": ("ETF", "EUR")})
+    assert result["preview"].splitlines()[1] == "Dane do: 2026-10-17 15:00"
     assert len(fake.questions) == 2
     assert len(result["note_ids"]) == 2
     assert result["status"] == "partial"

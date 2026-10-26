@@ -243,7 +243,7 @@ def _format(raw: str) -> str:
             elif kind == previous == "item":
                 separate = False
             elif kind == "item" and previous == "text":
-                separate = not output[-1].rstrip().endswith(":")
+                separate = True
             elif kind == "text" and previous == "item":
                 separate = not text[:1].isspace()
             if separate:
