@@ -108,7 +108,7 @@ wysyłanie danych do zewnętrznego dostawcy.
 
 ## Następne kroki implementacyjne
 
-> Status aktualizacji zakresu (2026-10-26): punkty 1–6 zostały porzucone; otwarte pozostają wyłącznie punkty 7–9.
+> Status aktualizacji zakresu (2026-10-26): punkty 1–6 zostały porzucone; punkt 8 zrealizowany; otwarte pozostają punkty 7 i 9.
 
 1. ~~Doprecyzować kontrakt raportu dziennego: sekcje, maksymalna długość, godzina wysyłki, fallback przy brakach danych.~~ **PORZUCONE**
 2. ~~Wybrać minimalny zestaw źródeł danych dla briefingu: earnings calendar, news feed, ceny/FX, mapowanie holdings ETF.~~ **PORZUCONE**
@@ -117,8 +117,8 @@ wysyłanie danych do zewnętrznego dostawcy.
 5. ~~Określić, które odpowiedzi mają być deterministyczne, a które mogą przechodzić przez LLM.~~ **PORZUCONE**
 6. ~~Zdefiniować testowe scenariusze użytkownika: poranny briefing, pytanie o wpływ wyników spółki, porównanie z wcześniejszą tezą.~~ **PORZUCONE**
 7. Dodać raport dnia bieżącego `/today`. **OTWARTE**
-8. Dodać kalkulację wyniku pozycji walutowej. **OTWARTE**
-9. Rozszerzyć natural processing o wszystkie dostępne metody: `/daily`, `/quota`, `/portfolio`. **OTWARTE**
+8. Dodać kalkulację wyniku pozycji walutowej. **GOTOWE** — `/portfolio/fx-impact` i `/portfolio/currency-exposure`: PLN, bieżące ilości, dwa ostatnie pomiary cen, dekompozycja cena/FX, waluta ekonomiczna → nominowana → `unpriced`, automatyczne śledzenie FX, direct lub cross wyłącznie przez EUR (bez USD jako pośrednika). Szczegóły i ograniczenia: [API](API_ENDPOINTS.md#wpływ-fx-i-ekspozycja-walutowa-dostępne).
+9. Rozszerzyć natural processing o wszystkie dostępne metody: `/daily`, `/quota`, `/portfolio`. **OTWARTE** — raporty FX/ekspozycji obsługują już deterministyczne zapytania „podaj mi wpływ fx” i „daj mi raport ekspozycji na waluty”.
 
 ## Poza zakresem bazowym
 

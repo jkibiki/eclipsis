@@ -79,10 +79,15 @@ class InstrumentCreate(BaseModel):
     isin: str | None = Field(default=None, pattern=ISIN_PATTERN)
     asset_type: AssetType
     currency: Currency = "PLN"
+    nominal_currency: Currency | None = None
+    economic_currency: Currency | None = None
     data_source: str | None = Field(default=None, max_length=50)
     notes: str | None = None
 
-    @field_validator("symbol", "isin", "asset_type", "currency", mode="before")
+    @field_validator(
+        "symbol", "isin", "asset_type", "currency",
+        "nominal_currency", "economic_currency", mode="before",
+    )
     @classmethod
     def normalize_code(cls, value: object) -> object:
         return _normalize_code(value)
@@ -102,10 +107,15 @@ class InstrumentUpdate(BaseModel):
     isin: str | None = Field(default=None, pattern=ISIN_PATTERN)
     asset_type: AssetType | None = None
     currency: Currency | None = None
+    nominal_currency: Currency | None = None
+    economic_currency: Currency | None = None
     data_source: str | None = Field(default=None, max_length=50)
     notes: str | None = None
 
-    @field_validator("isin", "asset_type", "currency", mode="before")
+    @field_validator(
+        "isin", "asset_type", "currency",
+        "nominal_currency", "economic_currency", mode="before",
+    )
     @classmethod
     def normalize_code(cls, value: object) -> object:
         return _normalize_code(value)
@@ -132,6 +142,8 @@ class InstrumentResponse(BaseModel):
     isin: str | None
     asset_type: str
     currency: str | None
+    nominal_currency: str | None = None
+    economic_currency: str | None = None
     data_source: str | None
     notes: str | None
     created_at: datetime

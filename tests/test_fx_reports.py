@@ -1,0 +1,198 @@
+from datetime import datetime
+from decimal import Decimal
+
+from models import Instrument, Portfolio, PriceHistory
+from services.fx_reports import currency_exposure, fx_impact
+
+
+T0 = datetime(2026, 10, 20)
+T1 = datetime(2026, 10, 23)
+
+
+def quote(db, symbol, price, currency, timestamp):
+    db.add(PriceHistory(
+        symbol=symbol, price=Decimal(price), currency=currency,
+        timestamp=timestamp, source="test",
+    ))
+
+
+def holding(db, currency="USD", economic=None):
+    db.add(Instrument(
+        symbol="TEST", name="Test", asset_type="ETF", currency=currency,
+        nominal_currency=currency, economic_currency=economic,
+    ))
+    db.add(Portfolio(
+        symbol="TEST", quantity=2, avg_purchase_price=100, currency=currency,
+    ))
+
+
+def test_impact_decomposition_and_no_future_fx(db):
+    holding(db)
+    quote(db, "TEST", "100", "USD", T0)
+    quote(db, "TEST", "110", "USD", T1)
+    quote(db, "USD/PLN", "4", "PLN", T0)
+    quote(db, "USD/PLN", "5", "PLN", T1)
+    quote(db, "USD/PLN", "99", "PLN", datetime(2026, 10, 24))
+    db.commit()
+
+    result = fx_impact(db)
+
+    assert result.period == {"from": T0, "to": T1}
+    assert result.total.price_effect == Decimal(80)
+    assert result.total.fx_effect == Decimal(220)
+    assert result.total.total_change == Decimal(300)
+    assert result.total.price_effect + result.total.fx_effect == result.total.total_change
+    assert result.positions[0].currency == "USD"
+
+
+def test_economic_currency_converts_quote_not_relabels_it(db):
+    holding(db, economic="JPY")
+    for timestamp, price, usd, jpy in [
+        (T0, "100", "4", ".02"), (T1, "110", "5", ".025"),
+    ]:
+        quote(db, "TEST", price, "USD", timestamp)
+        quote(db, "USD/PLN", usd, "PLN", timestamp)
+        quote(db, "JPY/PLN", jpy, "PLN", timestamp)
+    db.commit()
+
+    result = fx_impact(db)
+    position = result.positions[0]
+    assert position.currency == "JPY"
+    assert not position.fallback_used
+    assert position.value_start == Decimal(800)
+    assert position.value_end == Decimal(1100)
+    assert position.price_effect == Decimal(80)
+    assert position.fx_effect == Decimal(220)
+    exposure = currency_exposure(db)
+    assert exposure.by_currency[0].currency == "JPY"
+    assert exposure.by_currency[0].value == Decimal(1100)
+    assert exposure.by_currency[0].share == Decimal(1)
+
+
+def test_fallback_reports_missing_economic_pairs_and_registers_tracking(db):
+    holding(db, economic="JPY")
+    for timestamp in (T0, T1):
+        quote(db, "TEST", "100", "USD", timestamp)
+        quote(db, "USD/PLN", "4", "PLN", timestamp)
+    db.commit()
+
+    result = fx_impact(db)
+    assert result.positions[0].currency == "USD"
+    assert result.positions[0].fallback_used
+    assert "JPY/PLN" in result.missing_fx_pairs
+    assert "JPY/PLN" in result.auto_added_fx_pairs
+    assert result.positions[0].unpriced_reasons
+    assert fx_impact(db).auto_added_fx_pairs == []
+
+
+def test_no_usd_intermediate_and_unpriced(db):
+    holding(db, currency="JPY")
+    for timestamp in (T0, T1):
+        quote(db, "TEST", "100", "JPY", timestamp)
+        quote(db, "JPY/USD", ".01", "USD", timestamp)
+        quote(db, "USD/PLN", "4", "PLN", timestamp)
+    db.commit()
+
+    result = fx_impact(db)
+    assert result.positions[0].status == "unpriced"
+    assert result.total.value_end == 0
+    assert result.unpriced_reasons[0]["symbol"] == "TEST"
+    assert "JPY/PLN" in result.missing_fx_pairs
+
+
+def test_eur_cross_including_inverse_pair(db):
+    holding(db, currency="GBP")
+    for timestamp in (T0, T1):
+        quote(db, "TEST", "100", "GBP", timestamp)
+        quote(db, "EUR/GBP", ".8", "GBP", timestamp)
+        quote(db, "EUR/PLN", "4", "PLN", timestamp)
+    db.commit()
+    result = fx_impact(db)
+    assert result.total.value_end == Decimal(1000)
+    assert result.missing_fx_pairs == []
+
+
+def test_exposure_needs_one_reading_and_pln_needs_no_fx(db):
+    holding(db, currency="PLN")
+    quote(db, "TEST", "100", "PLN", T1)
+    db.commit()
+    assert currency_exposure(db).total.value == Decimal(200)
+    result = fx_impact(db)
+    assert result.period["from"] is None
+    assert result.positions[0].status == "unpriced"
+    assert result.missing_fx_pairs == []
+
+
+def test_reports_endpoints_empty_and_legacy_portfolio(client, db):
+    assert client.get("/portfolio/fx-impact").status_code == 200
+    assert client.get("/portfolio/currency-exposure").json()["total"]["value"] == "0"
+    db.add(Portfolio(
+        symbol="OLD", quantity=3, avg_purchase_price=10, currency="PLN",
+    ))
+    quote(db, "OLD", "10", "PLN", T0)
+    quote(db, "OLD", "11", "PLN", T1)
+    db.commit()
+    impact = client.get("/portfolio/fx-impact").json()
+    assert Decimal(impact["total"]["total_change"]) == 3
+    assert Decimal(impact["total"]["fx_effect"]) == 0
+    assert impact["positions"][0]["currency"] == "PLN"
+    exposure = client.get("/portfolio/currency-exposure").json()
+    assert Decimal(exposure["by_currency"][0]["share"]) == 1
+
+
+def test_duplicate_provider_timestamp_not_a_second_measurement(db):
+    holding(db, currency="PLN")
+    quote(db, "TEST", "10", "PLN", T1)
+    db.add(PriceHistory(
+        symbol="TEST", price=11, currency="PLN", timestamp=T1, source="other",
+    ))
+    db.commit()
+    assert fx_impact(db).positions[0].status == "unpriced"
+
+
+def test_zero_fx_rejected_and_missing_price_explained(db):
+    holding(db)
+    quote(db, "USD/PLN", "0", "PLN", T0)
+    db.commit()
+    result = currency_exposure(db)
+    assert result.positions[0].status == "unpriced"
+    assert "price" in " ".join(result.positions[0].unpriced_reasons).lower()
+    assert "USD/PLN" in result.missing_fx_pairs
+
+
+def test_asof_carries_previous_position_price_without_future_values(db):
+    holding(db, currency="PLN")
+    db.add(Portfolio(symbol="SECOND", quantity=1, avg_purchase_price=1, currency="PLN"))
+    quote(db, "TEST", "10", "PLN", T0)
+    quote(db, "SECOND", "20", "PLN", T0)
+    quote(db, "SECOND", "22", "PLN", T1)
+    db.commit()
+    result = fx_impact(db)
+    assert result.total.value_start == 40
+    assert result.total.value_end == 42
+    assert result.positions[1].price_observations[0]["timestamp"] == T0
+
+
+def test_economic_conversion_does_not_round_trip_base_value(db):
+    holding(db, economic="JPY")
+    for timestamp in (T0, T1):
+        quote(db, "TEST", "100", "USD", timestamp)
+        quote(db, "USD/PLN", "4", "PLN", timestamp)
+        quote(db, "JPY/PLN", "3", "PLN", timestamp)
+    db.commit()
+    assert currency_exposure(db).total.value == Decimal(800)
+    assert fx_impact(db).total.value_end == Decimal(800)
+
+
+def test_missing_historical_rate_falls_back_for_entire_window(db):
+    holding(db, economic="JPY")
+    for timestamp in (T0, T1):
+        quote(db, "TEST", "100", "USD", timestamp)
+        quote(db, "USD/PLN", "4", "PLN", timestamp)
+    quote(db, "JPY/PLN", ".025", "PLN", T1)
+    db.commit()
+    position = fx_impact(db).positions[0]
+    assert position.status == "priced"
+    assert position.currency == "USD"
+    assert position.fallback_used
+    assert any(T0.isoformat() in reason for reason in position.unpriced_reasons)

@@ -7,6 +7,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from html import escape as escape_html
 from typing import Any, Callable
 from urllib.parse import quote, urlsplit
@@ -39,7 +40,7 @@ from services.telegram_formatting import format_ask_messages
 MAX_MESSAGE_LENGTH = 3900
 CONFIRMATION_TTL = 300
 COMMANDS = (
-    "/health, /status, /quota, /portfolio, /watchlist, /watch SYMBOL, "
+    "/health, /status, /quota, /portfolio, /fx, /exposure, /watchlist, /watch SYMBOL, "
     "/unwatch SYMBOL, /ask QUESTION, /daily [portfolio|watchlist|SYMBOL]"
 )
 FORMAT_PROMPT = (
@@ -129,6 +130,12 @@ class BackendClient:
 
     def portfolio(self) -> dict[str, Any]:
         return self._get_list("/portfolio", "portfela")
+
+    def fx_impact(self) -> dict[str, Any]:
+        return self._get_json("/portfolio/fx-impact")
+
+    def currency_exposure(self) -> dict[str, Any]:
+        return self._get_json("/portfolio/currency-exposure")
 
     def watchlist(self) -> dict[str, Any]:
         return self._get_list("/watchlist", "watchlisty")
@@ -414,6 +421,99 @@ def _format_list(payload: dict[str, Any], portfolio: bool, backend: BackendClien
     return "\n".join(lines)
 
 
+def _currency_report_intent(text: str) -> str | None:
+    normalized = " ".join(text.casefold().split()).translate(
+        str.maketrans("ąćęłńóśźż", "acelnoszz")
+    ).rstrip(".!?")
+    prefix = r"(?:(?:podaj|daj|pokaz) (?:mi )?)?"
+    if re.fullmatch(prefix + r"(?:raport )?wplyw(?:u)? fx", normalized):
+        return "fx"
+    if re.fullmatch(
+        prefix + r"(?:raport )?ekspozycj(?:a|e|i) (?:na waluty|walutowa|walutowej)",
+        normalized,
+    ):
+        return "exposure"
+    return None
+
+
+def _report_number(value: Any, *, percent: bool = False) -> str:
+    if value is None:
+        return "brak danych"
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        return "brak danych"
+    if not number.is_finite():
+        return "brak danych"
+    if percent:
+        number *= 100
+    formatted = f"{number:,.2f}".replace(",", " ").replace(".", ",")
+    return formatted + ("%" if percent else "")
+
+
+def _format_currency_report(payload: dict[str, Any], kind: str) -> str:
+    impact = kind == "fx"
+    base = _clean_text(payload.get("base_currency") or "PLN", 3)
+    period = payload.get("period") or {}
+    start = _clean_text(period.get("from") or "brak danych")
+    end = _clean_text(period.get("to") or "brak danych")
+    lines = [
+        f"{'Wpływ FX na portfel' if impact else 'Ekspozycja portfela na waluty'} ({base})",
+        f"Okres: {start} → {end}",
+    ]
+
+    def values(item: dict[str, Any]) -> str:
+        if not impact:
+            return f"{_report_number(item.get('value'))} {base}"
+        return "; ".join(
+            f"{label}: {_report_number(item.get(field))} {base}"
+            for field, label in (
+                ("value_start", "początek"), ("value_end", "koniec"),
+                ("price_effect", "efekt ceny"), ("fx_effect", "efekt FX"),
+                ("total_change", "zmiana łączna"),
+            )
+        )
+
+    lines.append(f"Suma wycenionych pozycji: {values(payload.get('total') or {})}")
+    groups = payload.get("by_currency") or []
+    if groups:
+        lines.append("Według waluty:")
+        for group in groups:
+            share = (
+                f"; udział: {_report_number(group.get('share'), percent=True)}"
+                if not impact else ""
+            )
+            lines.append(f"• {_clean_text(group.get('currency') or '?', 3)}: {values(group)}{share}")
+    positions = payload.get("positions") or []
+    if not positions:
+        lines.append("Brak pozycji w raporcie.")
+    else:
+        lines.append("Pozycje:")
+        for position in positions:
+            symbol = _clean_text(position.get("symbol") or "?")
+            currency = _clean_text(position.get("currency") or "?", 3)
+            fallback = "; waluta zastępcza" if position.get("fallback_used") else ""
+            description = (
+                values(position) if position.get("status") == "priced"
+                else "niewyceniona — brak danych"
+            )
+            lines.append(f"• {symbol} ({currency}{fallback}): {description}")
+    unpriced = [p for p in positions if p.get("status") == "unpriced"]
+    reasons = payload.get("unpriced_reasons") or []
+    missing = payload.get("missing_fx_pairs") or []
+    if unpriced or reasons or missing:
+        lines.append("⚠ Raport niepełny — suma obejmuje tylko wycenione pozycje.")
+    for item in reasons:
+        details = ", ".join(_clean_text(reason) for reason in item.get("reasons", []))
+        lines.append(f"⚠ {_clean_text(item.get('symbol') or '?')}: {details or 'brak wyceny'}")
+    if missing:
+        lines.append("⚠ Brakujące kursy FX: " + ", ".join(_clean_text(pair) for pair in missing))
+    added = payload.get("auto_added_fx_pairs") or []
+    if added:
+        lines.append("Automatycznie dodane pary FX: " + ", ".join(_clean_text(pair) for pair in added))
+    return "\n".join(lines)
+
+
 def handle_message(
     message: dict[str, Any],
     allowed_user_id: int,
@@ -457,6 +557,22 @@ def handle_message(
         "action": "command", "context": {"command": command, "update_id": message.get("message_id")},
     })
     try:
+        report_text = text
+        if command == "/ask":
+            parts = text.split(maxsplit=1)
+            report_text = parts[1] if len(parts) == 2 else ""
+        report_kind = _currency_report_intent(report_text) if not report_text.startswith("/") else None
+        if command in {"/fx", "/exposure"}:
+            if len(text.split()) != 1:
+                telegram.send_message(chat_id, f"Użycie: {command} (bez argumentów).")
+                return
+            report_kind = command[1:]
+        if report_kind:
+            payload = backend.fx_impact() if report_kind == "fx" else backend.currency_exposure()
+            report = _format_currency_report(payload, report_kind)
+            for start in range(0, len(report), MAX_MESSAGE_LENGTH):
+                telegram.send_message(chat_id, report[start:start + MAX_MESSAGE_LENGTH])
+            return
         if not text.startswith("/"):
             _propose_natural_action(
                 text, allowed_user_id, chat_id, backend, telegram, confirmations,

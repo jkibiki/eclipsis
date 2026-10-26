@@ -15,11 +15,13 @@ from sqlalchemy.orm import Session
 from logging_config import get_logger
 from instrument_logging import catalog_names, instrument_label, instrument_log_context
 from models import Instrument, Portfolio, PriceHistory, WatchedInstrument
+from prices.fx import _register_pairs, ensure_fx_pairs, instrument_currencies
 from prices.providers import (
     TWELVE_DATA_FREE_REQUESTS_PER_MINUTE,
     PriceProviderError,
     PriceQuote,
     ProviderConfigurationError,
+    ProviderNetworkError,
     RateLimitError,
     TwelveDataProvider,
 )
@@ -161,6 +163,18 @@ def latest_price(db: Session, symbol: str) -> PriceHistory | None:
 
 def latest_fx_rate(db: Session, from_currency: str, to_currency: str) -> Decimal | None:
     """Latest stored rate (1 ``from_currency`` = rate ``to_currency``)."""
+    direct = _direct_fx_rate(db, from_currency, to_currency)
+    if direct is not None:
+        return direct
+    if "EUR" not in (from_currency, to_currency):
+        to_eur = _direct_fx_rate(db, from_currency, "EUR")
+        from_eur = _direct_fx_rate(db, "EUR", to_currency)
+        if to_eur is not None and from_eur is not None:
+            return to_eur * from_eur
+    return None
+
+
+def _direct_fx_rate(db: Session, from_currency: str, to_currency: str) -> Decimal | None:
     if from_currency == to_currency:
         return Decimal(1)
     row = latest_price(db, f"{from_currency}/{to_currency}")
@@ -185,7 +199,8 @@ def convert_to_base(price: Decimal, rate: Decimal) -> Decimal:
 def tracked_symbols(db: Session) -> list[str]:
     portfolio = db.scalars(select(Portfolio.symbol))
     watched = db.scalars(select(WatchedInstrument.symbol))
-    return sorted({s.strip().upper() for s in [*portfolio, *watched] if s})
+    forex = db.scalars(select(Instrument.symbol).where(Instrument.asset_type == "FOREX"))
+    return sorted({s.strip().upper() for s in [*portfolio, *watched, *forex] if s})
 
 
 def _known_currencies(db: Session) -> dict[str, str]:
@@ -194,11 +209,11 @@ def _known_currencies(db: Session) -> dict[str, str]:
     for symbol, currency in db.execute(select(Portfolio.symbol, Portfolio.currency)):
         if currency:
             currencies[symbol] = currency
-    for symbol, currency in db.execute(
-        select(Instrument.symbol, Instrument.currency)
+    for symbol, currency, nominal_currency in db.execute(
+        select(Instrument.symbol, Instrument.currency, Instrument.nominal_currency)
     ):
-        if currency:
-            currencies[symbol] = currency
+        if nominal_currency or currency:
+            currencies[symbol] = nominal_currency or currency
     return currencies
 
 
@@ -232,6 +247,12 @@ def _refresh(
     summary = RefreshSummary(base_currency=base_currency, started_at=_utcnow())
     summary.requested = symbols if symbols is not None else tracked_symbols(db)
     known_currencies = _known_currencies(db)
+    instruments = {
+        item.symbol: item for item in db.execute(select(
+            Instrument.symbol, Instrument.currency, Instrument.nominal_currency,
+            Instrument.economic_currency, Instrument.asset_type,
+        ))
+    }
     names = catalog_names(db)
     logger.info(
         "Price refresh started: symbols=%d base_currency=%s",
@@ -242,9 +263,14 @@ def _refresh(
 
     rate_limited = False
     needed_currencies: set[str] = set()
+    fetched: dict[str, PriceQuote | None] = {}
+    cross_candidates: set[str] = set()
 
-    def fetch(symbol: str, fetcher, fallback_currency: str | None) -> None:
+    def fetch(symbol: str, fetcher, fallback_currency: str | None) -> PriceQuote | None:
         nonlocal rate_limited
+        if symbol in fetched:
+            return fetched[symbol]
+        fetched[symbol] = None
         label = instrument_label(symbol, names.get(symbol))
         if rate_limited:
             summary.failed.append(RefreshFailure(symbol, RATE_LIMIT_SKIPPED))
@@ -265,6 +291,8 @@ def _refresh(
         except ProviderConfigurationError:
             raise
         except PriceProviderError as exc:
+            if not isinstance(exc, ProviderNetworkError):
+                cross_candidates.add(symbol)
             logger.warning(
                 "Price not refreshed: symbol=%s error=%s %s",
                 label,
@@ -283,6 +311,7 @@ def _refresh(
                 adjusted=quote.adjusted,
             )
         )
+        fetched[symbol] = quote
         if currency and currency != base_currency:
             needed_currencies.add(currency)
         logger.debug(
@@ -292,25 +321,57 @@ def _refresh(
             currency,
             quote.timestamp,
         )
+        return quote
+
+    def fetch_fx(pair: str) -> None:
+        from_currency, to_currency = pair.split("/")
+        quote = fetch(
+            pair,
+            lambda: provider.get_exchange_rate(from_currency, to_currency),
+            to_currency,
+        )
+        if (
+            quote is not None or pair not in cross_candidates or rate_limited
+            or "EUR" in (from_currency, to_currency)
+        ):
+            return
+        cross_pairs = (f"{from_currency}/EUR", f"EUR/{to_currency}")
+        _register_pairs(db, cross_pairs)
+        db.commit()
+        for cross_pair in cross_pairs:
+            source_currency, quote_currency = cross_pair.split("/")
+            fetch(
+                cross_pair,
+                lambda source_currency=source_currency, quote_currency=quote_currency:
+                    provider.get_exchange_rate(source_currency, quote_currency),
+                quote_currency,
+            )
 
     try:
         for symbol in summary.requested:
-            fetch(
-                symbol,
-                lambda symbol=symbol: provider.get_daily_quote(symbol),
-                known_currencies.get(symbol),
+            needed_currencies.update(
+                currency for currency in instrument_currencies(
+                    instruments.get(symbol), known_currencies.get(symbol),
+                )
+                if currency
             )
-        refreshed_symbols = {quote.symbol for quote in summary.refreshed}
+        ensure_fx_pairs(db, needed_currencies)
+        db.commit()
+        for symbol in summary.requested:
+            instrument = instruments.get(symbol)
+            if "/" in symbol and (instrument is None or instrument.asset_type == "FOREX"):
+                fetch_fx(symbol)
+            else:
+                fetch(
+                    symbol,
+                    lambda symbol=symbol: provider.get_daily_quote(symbol),
+                    known_currencies.get(symbol),
+                )
+        ensure_fx_pairs(db, needed_currencies)
+        db.commit()
         for currency in sorted(needed_currencies):
-            if f"{currency}/{base_currency}" in refreshed_symbols:
-                continue
-            fetch(
-                f"{currency}/{base_currency}",
-                lambda currency=currency: provider.get_exchange_rate(
-                    currency, base_currency
-                ),
-                base_currency,
-            )
+            if currency != base_currency:
+                fetch_fx(f"{currency}/{base_currency}")
     except Exception:
         db.rollback()
         raise

@@ -51,6 +51,8 @@ class Instrument(Base):
     isin = Column(String(20), nullable=True, unique=True)
     asset_type = Column(String(50), nullable=False)  # ETF, STOCK, BOND, CRYPTO, etc.
     currency = Column(String(3), default="PLN")
+    nominal_currency = Column(String(3), nullable=True)
+    economic_currency = Column(String(3), nullable=True)
     data_source = Column(String(50), nullable=True)  # yfinance, investing.com, etc.
     notes = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -280,10 +282,22 @@ class GeminiUsageEvent(Base):
 def init_db():
     """Utwórz wszystkie tabele"""
     Base.metadata.create_all(bind=engine)
+    upgrade_instrument_currencies(engine)
     upgrade_financial_precision(engine)
     upgrade_price_history(engine)
     upgrade_gemini_usage_events(engine)
     print("✅ Tabele utworzone w PostgreSQL")
+
+
+def upgrade_instrument_currencies(bind):
+    """Leave overrides NULL so legacy instruments follow subsequent currency edits."""
+    with bind.begin() as connection:
+        columns = {column["name"] for column in inspect(connection).get_columns("instruments")}
+        for name in ("nominal_currency", "economic_currency"):
+            if name not in columns:
+                connection.execute(text(
+                    f"ALTER TABLE instruments ADD COLUMN {name} VARCHAR(3)"
+                ))
 
 
 def upgrade_financial_precision(bind):

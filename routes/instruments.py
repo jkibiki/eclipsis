@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from logging_config import get_logger
 from instrument_logging import instrument_label, instrument_log_context
 from models import Instrument, PriceHistory, PriceObservation, get_db
+from prices.fx import ensure_fx_pairs, instrument_currencies
 from prices.providers import (
     TWELVE_DATA_SOURCE,
     MissingPriceDataError,
@@ -274,6 +275,7 @@ def create_instrument(
     db.add(instrument)
     try:
         db.flush()
+        ensure_fx_pairs(db, instrument_currencies(instrument))
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=409, detail=DUPLICATE_DETAIL) from None
@@ -312,6 +314,11 @@ def update_instrument(
         changes["asset_type"] = changes["asset_type"].value
     for field, value in changes.items():
         setattr(instrument, field, value)
+    try:
+        ensure_fx_pairs(db, instrument_currencies(instrument))
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=DUPLICATE_DETAIL) from None
     _commit(db, "instrument.update", instrument_label(symbol, instrument.name))
     db.refresh(instrument)
     logger.info(
