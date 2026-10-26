@@ -1,4 +1,5 @@
 from copy import deepcopy
+from html import unescape
 
 import httpx
 import pytest
@@ -19,7 +20,8 @@ def report(kind="fx"):
         "base_currency": "PLN",
         "period": {"from": "2026-10-01T12:00:00Z", "to": "2026-10-26T12:00:00Z"},
         "positions": [{
-            "symbol": "VWCE", "status": "priced", "currency": "EUR",
+            "symbol": "VWCE", "name": "Vanguard & Global ETF",
+            "status": "priced", "currency": "EUR",
             "fallback_used": True, **numbers,
         }],
         "by_currency": [{"currency": "EUR", "share": "1", **numbers}],
@@ -82,12 +84,15 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
     assert len(telegram.messages) == 1
     answer = telegram.messages[0][1]
     assert ("Wpływ FX" if kind == "fx" else "Ekspozycja") in answer
-    assert "2026-10-01" in answer and "2026-10-26" in answer
+    if kind == "fx":
+        assert "01.10.2026" in answer and "26.10.2026" in answer
+    else:
+        assert "2026-10-01" in answer and "2026-10-26" in answer
     assert "4 620,00 PLN" in answer
-    assert "VWCE (EUR; waluta zastępcza)" in answer
-    assert "Automatycznie dodane pary FX: EUR/PLN" in answer
+    assert ("Vanguard &amp; Global" in answer and "VWCE" not in answer) if kind == "fx" else ("VWCE (EUR; waluta zastępcza)" in answer)
+    assert ("Pary dodane: EUR/PLN" in answer) if kind == "fx" else ("Automatycznie dodane pary FX: EUR/PLN" in answer)
     assert telegram.markups == [None]
-    assert telegram.parse_modes == [None]
+    assert telegram.parse_modes == (["HTML"] if kind == "fx" else [None])
 
 
 @pytest.mark.parametrize("text", [
@@ -105,10 +110,31 @@ def test_fx_values_preserve_decimal_precision_and_negative_effects():
         "price_effect": "0", "fx_effect": "-1.01", "total_change": "-1.01",
     }
     answer = _format_currency_report(payload, "fx")
-    assert "początek: 9 007 199 254 740 993,01 PLN" in answer
-    assert "efekt FX: -1,01 PLN" in answer
-    assert "efekt ceny: 0,00 PLN" in answer
-    assert "zmiana łączna: -1,01 PLN" in answer
+    assert "Suma: 9 007 199 254 740 993,01 → 9 007 199 254 740 992,00 PLN" in answer
+    assert "Δ -1,01 | C +0,00 | FX -1,01" in answer
+
+
+def test_fx_report_is_compact_sorted_and_uses_fixed_name_width():
+    payload = report()
+    numbers = payload["positions"][0]
+    payload["positions"] = [
+        {**numbers, "symbol": "AAA", "name": "Xtrackers MSCI World UCITS ETF Acc", "currency": "EUR"},
+        {**numbers, "symbol": "BBB", "name": "Nikkei 225 UCITS ETF", "currency": "JPY"},
+        {**numbers, "symbol": "CCC", "name": "BETA WIG20TR Portfelowy FIZ", "currency": "PLN"},
+    ]
+    payload["by_currency"] = [
+        {"currency": currency, **payload["total"]}
+        for currency in ("PLN", "JPY", "EUR")
+    ]
+
+    answer = _format_currency_report(payload, "fx")
+
+    assert answer.index("\nEUR |") < answer.index("\nJPY |") < answer.index("\nPLN |")
+    assert "MSCI World" in answer and "Xtrackers" not in answer
+    assert "WIG20TR Portfelowy" in answer and "BETA" not in answer
+    assert all(symbol not in answer for symbol in ("AAA", "BBB", "CCC"))
+    rows = [line for line in answer.splitlines() if line.startswith(("MSCI", "Nikkei", "WIG20TR"))]
+    assert all(len(line) == 51 for line in rows)
 
 
 def test_exposure_shares_are_percentages_not_monetary_values():
@@ -130,10 +156,15 @@ def test_partial_reports_warn_without_rendering_unpriced_values_as_zero(kind):
     payload["unpriced_reasons"] = [{"symbol": "MISSING", "reasons": ["missing_price", "missing_fx"]}]
     answer = _format_currency_report(payload, kind)
     assert "Raport niepełny" in answer
-    assert "MISSING (USD): niewyceniona — brak danych" in answer
-    assert "Brakujące kursy FX: USD/PLN" in answer
-    assert "MISSING: missing_price, missing_fx" in answer
-    assert "Suma wycenionych pozycji:" in answer
+    if kind == "fx":
+        assert "MISSING (USD): missing_price, missing_fx" in answer
+        assert "Brakujące kursy FX: USD/PLN" in answer
+        assert "MISSING" in answer
+    else:
+        assert "MISSING (USD): niewyceniona — brak danych" in answer
+        assert "Brakujące kursy FX: USD/PLN" in answer
+        assert "MISSING: missing_price, missing_fx" in answer
+    assert ("Suma:" in answer) if kind == "fx" else ("Suma wycenionych pozycji:" in answer)
 
 
 @pytest.mark.parametrize("kind", ["fx", "exposure"])
@@ -158,8 +189,10 @@ def test_long_reports_are_split_without_losing_positions_or_warnings():
     chunks = [text for _, text in telegram.messages]
     assert len(chunks) > 1
     assert all(len(chunk) <= 3900 for chunk in chunks)
-    assert "".join(chunks) == _format_currency_report(payload, "fx")
-    assert "Brakujące kursy FX: USD/PLN" in "".join(chunks)
+    assert all(mode == "HTML" for mode in telegram.parse_modes)
+    plain_chunks = [unescape(chunk.removeprefix("<pre>").removesuffix("</pre>")) for chunk in chunks]
+    assert "\n".join(plain_chunks) == _format_currency_report(payload, "fx")
+    assert "Brakujące kursy FX: USD/PLN" in "\n".join(plain_chunks)
 
 
 @pytest.mark.parametrize("text", ["/fx", "podaj mi wpływ fx", "/exposure"])

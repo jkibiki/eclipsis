@@ -451,8 +451,145 @@ def _report_number(value: Any, *, percent: bool = False) -> str:
     return formatted + ("%" if percent else "")
 
 
+_FX_NAME_WIDTH = 18
+_FX_TABLE_HEADER = f"{'Nazwa':<{_FX_NAME_WIDTH}} {'Δ':>10} {'C':>10} {'FX':>10}"
+_FX_ISSUER_RE = re.compile(r"\b(?:Amundi|Xtrackers|BETA|iShares|SPDR)\b", re.IGNORECASE)
+_FX_FUND_TERM_RE = re.compile(r"\b(?:UCITS|ETF|Fund|FIZ|Acc|Dist)\b", re.IGNORECASE)
+
+
+def _currency_report_html_chunks(report: str) -> list[str]:
+    max_content = MAX_MESSAGE_LENGTH - len("<pre></pre>")
+    chunks = []
+    current = []
+    for line in report.splitlines():
+        candidate = "\n".join([*current, line])
+        if current and len(escape_html(candidate)) > max_content:
+            current_text = "\n".join(current)
+            chunks.append(f"<pre>{escape_html(current_text)}</pre>")
+            current = [line]
+        else:
+            current.append(line)
+    if current:
+        current_text = "\n".join(current)
+        chunks.append(f"<pre>{escape_html(current_text)}</pre>")
+    return chunks
+
+
+def _report_date(value: Any) -> str:
+    text = _clean_text(value or "brak danych", 40)
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).strftime("%d.%m.%Y")
+    except ValueError:
+        return text
+
+
+def _report_signed_number(value: Any) -> str:
+    formatted = _report_number(value)
+    if formatted == "brak danych":
+        return "—"
+    return ("+" if Decimal(str(value)) >= 0 else "") + formatted
+
+
+def _report_position_name(position: dict[str, Any]) -> str:
+    symbol = _clean_text(position.get("symbol") or "?", 20)
+    name = _clean_text(position.get("name") or symbol)
+    name = _FX_ISSUER_RE.sub(" ", name)
+    name = _FX_FUND_TERM_RE.sub(" ", name)
+    name = re.sub(r"\s+", " ", name).strip(" .-") or symbol
+    if len(name) > _FX_NAME_WIDTH:
+        return name[:_FX_NAME_WIDTH - 1].rstrip() + "…"
+    return name
+
+
+def _format_fx_impact_report(payload: dict[str, Any]) -> str:
+    base = _clean_text(payload.get("base_currency") or "PLN", 3)
+    period = payload.get("period") or {}
+    start = _report_date(period.get("from"))
+    end = _report_date(period.get("to"))
+    total = payload.get("total")
+    if total is None:
+        return f"Wpływ FX · {base}\nOkres: {start} → {end}\nBrak pozycji w raporcie."
+
+    lines = [
+        f"Wpływ FX · {base}",
+        f"Okres: {start} → {end}",
+        f"Suma: {_report_number(total.get('value_start'))} → "
+        f"{_report_number(total.get('value_end'))} {base}",
+        f"Δ {_report_signed_number(total.get('total_change'))} | "
+        f"C {_report_signed_number(total.get('price_effect'))} | "
+        f"FX {_report_signed_number(total.get('fx_effect'))}",
+        "",
+        _FX_TABLE_HEADER,
+    ]
+    positions = payload.get("positions") or []
+    positions_by_currency: dict[str, list[dict[str, Any]]] = {}
+    for position in positions:
+        currency = _clean_text(position.get("currency") or "?", 3)
+        positions_by_currency.setdefault(currency, []).append(position)
+    summaries = {
+        _clean_text(group.get("currency") or "?", 3): group
+        for group in payload.get("by_currency") or []
+    }
+    currencies = sorted(
+        set(positions_by_currency) | set(summaries),
+        key=lambda currency: (currency == "PLN", currency == "?", currency),
+    )
+    for currency in currencies:
+        group = summaries.get(currency, {})
+        lines.append(
+            f"{currency} | Δ {_report_signed_number(group.get('total_change'))} | "
+            f"C {_report_signed_number(group.get('price_effect'))} | "
+            f"FX {_report_signed_number(group.get('fx_effect'))}"
+        )
+        group_positions = sorted(
+            positions_by_currency.get(currency, []),
+            key=lambda item: _report_position_name(item).casefold(),
+        )
+        for position in group_positions:
+            if position.get("status") != "priced":
+                values = ("—", "—", "—")
+            else:
+                values = (
+                    _report_signed_number(position.get("total_change")),
+                    _report_signed_number(position.get("price_effect")),
+                    _report_signed_number(position.get("fx_effect")),
+                )
+            lines.append(
+                f"{_report_position_name(position):<{_FX_NAME_WIDTH}} "
+                f"{values[0]:>10} {values[1]:>10} {values[2]:>10}"
+            )
+
+    reasons = payload.get("unpriced_reasons") or []
+    missing = payload.get("missing_fx_pairs") or []
+    added = payload.get("auto_added_fx_pairs") or []
+    if reasons or missing or added:
+        lines.append("")
+    if reasons or missing:
+        lines.append("⚠ Raport niepełny — suma tylko wycenionych pozycji")
+    positions_by_symbol = {
+        _clean_text(position.get("symbol") or "?", 20): position
+        for position in positions
+    }
+    for item in reasons:
+        symbol = _clean_text(item.get("symbol") or "?", 20)
+        details = ", ".join(_clean_text(reason) for reason in item.get("reasons", []))
+        position = positions_by_symbol.get(symbol, {})
+        currency = _clean_text(position.get("currency") or "?", 3)
+        lines.append(
+            f"⚠ {symbol} ({currency}): "
+            f"{details or 'brak wyceny'}"
+        )
+    if missing:
+        lines.append("⚠ Brakujące kursy FX: " + ", ".join(_clean_text(pair, 20) for pair in missing))
+    if added:
+        lines.append("Pary dodane: " + ", ".join(_clean_text(pair, 20) for pair in added))
+    return "\n".join(lines)
+
+
 def _format_currency_report(payload: dict[str, Any], kind: str) -> str:
     impact = kind == "fx"
+    if impact:
+        return _format_fx_impact_report(payload)
     base = _clean_text(payload.get("base_currency") or "PLN", 3)
     period = payload.get("period") or {}
     start = _clean_text(period.get("from") or "brak danych")
@@ -570,8 +707,12 @@ def handle_message(
         if report_kind:
             payload = backend.fx_impact() if report_kind == "fx" else backend.currency_exposure()
             report = _format_currency_report(payload, report_kind)
-            for start in range(0, len(report), MAX_MESSAGE_LENGTH):
-                telegram.send_message(chat_id, report[start:start + MAX_MESSAGE_LENGTH])
+            if report_kind == "fx":
+                for chunk in _currency_report_html_chunks(report):
+                    telegram.send_message(chat_id, chunk, parse_mode="HTML")
+            else:
+                for start in range(0, len(report), MAX_MESSAGE_LENGTH):
+                    telegram.send_message(chat_id, report[start:start + MAX_MESSAGE_LENGTH])
             return
         if not text.startswith("/"):
             _propose_natural_action(

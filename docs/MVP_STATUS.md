@@ -2,6 +2,13 @@
 
 Ostatnia aktualizacja: 2026-10-26.
 
+- 2026-10-26: lokalna poprawa `/fx`: zwarta tabela HTML `<pre>` z nazwami
+  instrumentow ucinanymi do stalej szerokosci, bez tickerow i nazw emitentow;
+  waluty alfabetycznie, PLN na koncu. API raportu dodaje nazwe katalogowa,
+  `/exposure` bez zmian. Walidacja lokalna: `tests/test_fx_reports.py`
+  + `tests/test_telegram_fx.py` — 52 passed; diagnostyka plikow i `git diff --check`
+  czyste. Zmiana lokalna, przed CI/deployem.
+
 - 2026-10-26: follow-up do [#28](https://github.com/jakubskibicki/eclipsis/pull/28),
   na bazie merge c4aaf92. PR zawieral juz implementacje i regresje; nieodhaczona
   walidacja nie oznaczala braku wykonanej pracy. Bazowe testy celowane: 152 passed.
