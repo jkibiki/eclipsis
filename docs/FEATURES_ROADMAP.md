@@ -4,7 +4,7 @@
 
 ## Priorytet nadrzędny
 
-Eclipsis rozwijamy przede wszystkim jako **osobistego asystenta briefingowo-analitycznego na Telegramie**, a nie jako rozbudowany system ewidencji portfela. Portfel, ETF-y, watchlista i historia rozmów istnieją po to, żeby briefing i odpowiedzi kontekstowe były trafniejsze.
+Eclipsis rozwijamy przede wszystkim jako **osobistego asystenta briefingowo-analitycznego na Telegramie**, a nie jako rozbudowany system ewidencji portfela. Portfel, ETF-y, watchlista i historia rozmów są kontekstem do interpretacji wydarzeń rynkowych i odpowiadania na pytania użytkownika.
 
 Najważniejszy rezultat produktu w MVP+ to:
 
@@ -21,7 +21,7 @@ Nie jest to integracja API Gemini ani wdrożona funkcjonalność.
 
 | Funkcja | Wejście → wynik | Stan / zależność |
 |---|---|---|
-| Research w Gemini | Pytanie o rynek → surowy tekst z datami i źródłami, jeśli Gemini je zwróci | Planowane; wymaga weryfikacji Chromium, Selenium, konta i warunków usługi |
+| Research w Gemini | Pytanie o rynek → surowy tekst z datami i źródełami, jeśli Gemini je zwróci | Planowane; wymaga weryfikacji Chromium, Selenium, konta i warunków usługi |
 | Formatowanie lokalnym LLM | Tekst Gemini → krótka analiza po polsku z zachowaniem źródeł i zastrzeżeń | Planowane; wymaga Ollama i modelu Llama 8B |
 | Telegram Q&A | `/ask <pytanie>` → Gemini → lokalny LLM → odpowiedź | Planowane; zależy od obu usług |
 | Daily brief | Harmonogram → ta sama ścieżka analizy → raport | Przyszła faza; poza pierwszym eksperymentem |
@@ -108,15 +108,17 @@ wysyłanie danych do zewnętrznego dostawcy.
 
 ## Następne kroki implementacyjne
 
-1. Doprecyzować kontrakt raportu dziennego: sekcje, maksymalna długość, godzina wysyłki, fallback przy brakach danych.
-2. Wybrać minimalny zestaw źródeł danych dla briefingu: earnings calendar, news feed, ceny/FX, mapowanie holdings ETF.
-3. Dodać model danych dla `daily_reports`, `market_events`, `portfolio_snapshots` i pamięci konwersacyjnej.
-4. Zaprojektować moduły `daily_brief_generator`, `portfolio_context_builder`, `conversation_memory_manager` i `llm_analyst_service`.
-5. Określić, które odpowiedzi mają być deterministyczne, a które mogą przechodzić przez LLM.
-6. Zdefiniować testowe scenariusze użytkownika: poranny briefing, pytanie o wpływ wyników spółki, porównanie z wcześniejszą tezą.
-7. Dodać raport dnia bieżącego `/today`.
-8. Dodać kalkulację wyniku pozycji walutowej.
-9. Rozszerzyć natural processing o wszystkie dostępne metody: `/daily`, `/quota`, `/portfolio`.
+> Status aktualizacji zakresu (2026-10-26): punkty 1–6 zostały porzucone; otwarte pozostają wyłącznie punkty 7–9.
+
+1. ~~Doprecyzować kontrakt raportu dziennego: sekcje, maksymalna długość, godzina wysyłki, fallback przy brakach danych.~~ **PORZUCONE**
+2. ~~Wybrać minimalny zestaw źródeł danych dla briefingu: earnings calendar, news feed, ceny/FX, mapowanie holdings ETF.~~ **PORZUCONE**
+3. ~~Dodać model danych dla `daily_reports`, `market_events`, `portfolio_snapshots` i pamięci konwersacyjnej.~~ **PORZUCONE**
+4. ~~Zaprojektować moduły `daily_brief_generator`, `portfolio_context_builder`, `conversation_memory_manager` i `llm_analyst_service`.~~ **PORZUCONE**
+5. ~~Określić, które odpowiedzi mają być deterministyczne, a które mogą przechodzić przez LLM.~~ **PORZUCONE**
+6. ~~Zdefiniować testowe scenariusze użytkownika: poranny briefing, pytanie o wpływ wyników spółki, porównanie z wcześniejszą tezą.~~ **PORZUCONE**
+7. Dodać raport dnia bieżącego `/today`. **OTWARTE**
+8. Dodać kalkulację wyniku pozycji walutowej. **OTWARTE**
+9. Rozszerzyć natural processing o wszystkie dostępne metody: `/daily`, `/quota`, `/portfolio`. **OTWARTE**
 
 ## Poza zakresem bazowym
 
@@ -128,4 +130,4 @@ wysyłanie danych do zewnętrznego dostawcy.
 
 ## Kryteria między fazami
 
-Nie przechodź dalej, dopóki poprzedni etap nie ma testów krytycznych ścieżek, walidacji idempotencji potwierdzeń, odtwarzalnych kopii, obsługi nieaktualnych danych oraz dokumentacji konfiguracji i fallbacków.
+Nie przechodź dalej, dopóki poprzedni etap nie ma testów krytycznych ścieżek, walidacji idempotencji potwierdzeń, odtwarzalnych kopii, obsługi nieaktualnych danych oraz dokumentacji konfiguracji i ograniczeń.
