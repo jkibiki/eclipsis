@@ -122,6 +122,17 @@ w obu zakresach oznacza jedno zapytanie i jedna notatke. Przy przekroczeniu
 limitu dluga notatka jest dzielona tylko w ramach tego instrumentu; kolejne
 czesci powtarzaja tytul instrumentu i ewentualne ostrzezenie Search. Tresc jest escapowana
 przez istniejacy renderer HTML. Nie laczymy fragmentow roznych instrumentow.
+Przed renderem HTML notatka przechodzi przez lokalny, deterministyczny
+formatter `briefing/formatting.py` (`format_briefing`, bez drugiego wywolania
+LLM): rozpoznane sekcje (`Podsumowanie:`, `## Ryzyka`, `NASTEPNE KROKI` itd.)
+dostaja naglowki `## 📌 Podsumowanie`, `## ✅ Co zrobiono`,
+`## ⚠️ Ryzyka / Uwagi`, `## 🛠️ Następne kroki`, `## 📎 Metryki / Kontekst`;
+punkty `-`/`*`/`•` zamieniaja sie na emoji sekcji (poza sekcja `🔹`), etykiety
+`Termin:`, `Właściciel:`, `Status:`, `Wpływ:`, `Priorytet:` sa pogrubiane, a
+wybrane slowa kluczowe pogrubiane oszczednie (max 2 na linie). Bloki kodu i
+tabele zostaja bez zmian. Gdy wynik jest pusty, traci tresc lub psuje bloki
+kodu, wysylany jest surowy tekst. W bazie zostaje surowa notatka; mapowania i
+listy sa stalymi na poczatku modulu.
 Tytul i pierwszy naglowek notatki maja format `Briefing <nazwa> <ticker>`,
 np. `Briefing Apple Inc. AAPL`, z metadanych `Instrument.name` i `Instrument.symbol`.
 Pusta nazwa lub nazwa rowna tickerowi daje `Briefing <ticker>`. Nazwa jest

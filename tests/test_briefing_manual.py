@@ -158,6 +158,25 @@ def test_named_briefing_delivery_and_digest_keep_identity_and_limits(
     assert "".join(texts).count("Preserved research") == 600
 
 
+def test_delivery_formats_briefing_layout_but_stores_raw_answer(db, session_factory):
+    db.add_all([
+        Instrument(symbol="AAPL", name="Apple", asset_type="STOCK", currency="USD"),
+        Portfolio(symbol="AAPL", quantity=1, avg_purchase_price=1, currency="USD"),
+    ])
+    db.commit()
+    answer = "AAPL spadł o 2%.\n\nRyzyka:\n* Status: krytyczne dane makro\n- Wysoka zmienność"
+    result = run_manual_briefing(
+        session_factory, lambda: Engine(answer), as_of=AS_OF, selection="AAPL",
+    )
+    messages = []
+    assert deliver_manual_digest(session_factory, result["daily_digest_id"], messages.append) == 1
+    assert messages[0].startswith("<b>Briefing Apple AAPL</b>\n")
+    assert "<b>⚠️ Ryzyka / Uwagi</b>" in messages[0]
+    assert "⚠️ <b>Status:</b> <b>krytyczne</b> dane makro\n⚠️ Wysoka zmienność" in messages[0]
+    assert "• " not in messages[0]
+    assert db.get(Briefing, result["note_ids"][0]).rendered_markdown.endswith(answer)
+
+
 def test_daily_and_weekly_digest_render_instrument_names_as_literal_data(db, session_factory):
     name = 'Apple & **[issuer](https://example.com)** <b>`'
     db.add_all([
