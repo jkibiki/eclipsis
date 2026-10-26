@@ -120,6 +120,17 @@ def test_spacing_is_normalised_and_lists_are_compact():
     assert result == "A\n\nB\n\n🔹 x\n🔹 y\n\nC"
 
 
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("Wstęp:\n- Punkt", ["Wstęp:", "", "🔹 Punkt"]),
+    ("Wstęp\n\n\n- Punkt", ["Wstęp", "", "🔹 Punkt"]),
+    ("Wstęp\n- Punkt pierwszy\n- Punkt drugi", [
+        "Wstęp", "", "🔹 Punkt pierwszy", "🔹 Punkt drugi",
+    ]),
+])
+def test_bullet_list_has_exactly_one_blank_line_before_first_item(raw, expected):
+    assert format_briefing(raw).splitlines() == expected
+
+
 def test_empty_sections_and_dangling_bold_are_removed():
     result = format_briefing(
         "## Podsumowanie\n\n## Ryzyka\n- **Bloker brak danych o kursie zamknięcia z wczorajszej sesji"
@@ -132,6 +143,11 @@ def test_empty_sections_and_dangling_bold_are_removed():
 def test_formatting_is_idempotent():
     once = format_briefing(MIXED + "\nStatus: krytyczne ryzyko, decyzja i deadline\n")
     assert format_briefing(once) == once
+
+
+def test_formatting_is_deterministic_for_the_same_input():
+    raw = MIXED + "\nStatus: krytyczne ryzyko, decyzja i deadline\n"
+    assert format_briefing(raw) == format_briefing(raw)
 
 
 @pytest.mark.parametrize("raw", ["", "   \n", None])

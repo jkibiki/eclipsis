@@ -224,11 +224,14 @@ def test_nightly_pipeline_calls_once_per_instrument_with_explicit_prior(reposito
 
     pipeline = BriefingPipeline(repository)
     records = pipeline.process_instruments(
-        (*draft().instruments, IncludedInstrument(
-            instrument_id=2, included_reason="watchlist"
-        )), as_of=AS_OF, generate=generate,
+        (IncludedInstrument(instrument_id=2, included_reason="watchlist"),
+         *draft().instruments), as_of=AS_OF, generate=generate,
     )
     assert len(records) == len(inputs) == 2
+    assert [generation_input.instrument_id for generation_input in inputs] == [1, 2]
+    assert [inclusion.included_reason for inclusion in inputs[0].inclusions] == [
+        "portfolio", "watchlist",
+    ]
     assert inputs[0].previous.briefing_id == prior.id
     assert len(inputs[0].inclusions) == 2
     assert inputs[1].previous is None
@@ -241,9 +244,11 @@ def test_daily_and_weekly_rollups_use_stored_sources_and_latest_item_state(repos
     latest = repository.save(draft(
         as_of=AS_OF - timedelta(hours=1), status="partial",
         payload=BriefingPayload(items=(
+            item("aaa:z"),
             item(novelty="updated"),
             item("aaa:inactive", is_active=False),
             item("aaa:unchanged", novelty="unchanged"),
+            item("aaa:a"),
         )),
     ))
     repository.save(draft(status="failed"))
@@ -252,7 +257,9 @@ def test_daily_and_weekly_rollups_use_stored_sources_and_latest_item_state(repos
     payload = BriefingPayload.model_validate(daily.payload)
     assert payload.source_briefing_ids == (latest.id,)
     assert old.id not in payload.source_briefing_ids
-    assert [i.item_key for i in payload.items] == ["aaa:earnings"]
+    assert [i.item_key for i in payload.items] == [
+        "aaa:a", "aaa:earnings", "aaa:z",
+    ]
     assert daily.status == "partial"
     weekly = pipeline.assemble_weekly(
         start=AS_OF - timedelta(days=7), end=AS_OF + timedelta(days=1)

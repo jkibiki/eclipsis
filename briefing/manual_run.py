@@ -124,8 +124,10 @@ def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations
         digest.prompt_template_version = "manual-digest-v2-per-instrument"
         digest.payload = {**digest.payload, "source_briefing_ids": [note.id for note in notes]}
         digest.rendered_markdown = "\n\n".join([
-            "# Reczny briefing TESTOWY",
-            f"Dane do: {as_of.astimezone(timezone.utc).isoformat()} (UTC)",
+            "\n".join([
+                "# Reczny briefing TESTOWY",
+                f"Dane do: {as_of.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
+            ]),
             "Bez wag portfela, pelnego skladu ETF i niezaleznej weryfikacji faktow.",
             *(note.rendered_markdown for note in notes),
         ])
