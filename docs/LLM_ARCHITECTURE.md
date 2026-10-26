@@ -476,7 +476,10 @@ Gemini receives a short style instruction: concise opening, short paragraphs,
 simple lists, no tables or nested headings, and a separate sources section.
 This is not a hard output-token cap.
 
-Only `/ask` answers pass through `services/telegram_formatting.py`.
+`/ask` answers and `/daily` briefing notes pass through
+`services/telegram_formatting.py`; briefing notes are first laid out by the
+local, deterministic `briefing/formatting.py` (see
+[DAILY_BRIEF_CONTRACT.md](DAILY_BRIEF_CONTRACT.md)).
 The renderer escapes arbitrary HTML, converts a conservative Markdown subset
 (bold, italic, inline code, HTTP(S) links, headings, lists and fenced code),
 removes separator lines and sends independently valid Telegram HTML chunks.

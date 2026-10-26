@@ -7,6 +7,7 @@ from html import escape
 
 from sqlalchemy import select
 
+from briefing.formatting import format_briefing
 from briefing.manual_research import MODEL, PROMPT_VERSION, ManualInstrumentResearch
 from briefing.pipeline import BriefingPipeline
 from briefing.repository import BriefingRepository, utc_naive
@@ -184,7 +185,7 @@ def deliver_manual_digest(session_factory, digest_id, send_message):
             continuation = f"<b>{escape(note.title)}</b>\n"
             continuation_length = len(continuation.encode("utf-16-le")) // 2
             messages = format_ask_messages(
-                note.rendered_markdown, limit=min(3500, 3900 - continuation_length),
+                format_briefing(note.rendered_markdown), limit=min(3500, 3900 - continuation_length),
             )
             note.delivery_channel, note.delivery_status = "telegram", "sending"
             session.commit()
