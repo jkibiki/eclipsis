@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from logging_config import get_logger
-from instrument_logging import instrument_label, instrument_log_context
+from instrument_logging import catalog_names, instrument_label, instrument_log_context
 from models import Instrument, Portfolio, PriceHistory, WatchedInstrument
 from prices.providers import (
     TWELVE_DATA_FREE_REQUESTS_PER_MINUTE,
@@ -232,7 +232,7 @@ def _refresh(
     summary = RefreshSummary(base_currency=base_currency, started_at=_utcnow())
     summary.requested = symbols if symbols is not None else tracked_symbols(db)
     known_currencies = _known_currencies(db)
-    names = dict(db.execute(select(Instrument.symbol, Instrument.name)).all())
+    names = catalog_names(db)
     logger.info(
         "Price refresh started: symbols=%d base_currency=%s",
         len(summary.requested),

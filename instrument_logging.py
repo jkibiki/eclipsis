@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from models import Instrument
@@ -36,12 +37,23 @@ def instrument_label(symbol: str, name: str | None = None) -> str:
     return f"{symbol} ({name})"
 
 
+def catalog_names(db: Session, symbol: str | None = None) -> dict[str, str | None]:
+    query = select(Instrument.symbol, Instrument.name)
+    if symbol is not None:
+        query = query.where(Instrument.symbol == symbol.strip().upper())
+    try:
+        connection = db.connection()
+        # A failed optional lookup must not abort the caller's transaction.
+        with connection.begin_nested():
+            return dict(connection.execute(query).all())
+    except SQLAlchemyError:
+        return {}
+
+
 def catalog_label(db: Session, symbol: str, name: str | None = None) -> str:
     if name and single_line(name):
         return instrument_label(symbol, name)
-    name = db.scalar(
-        select(Instrument.name).where(Instrument.symbol == symbol.strip().upper())
-    )
+    name = catalog_names(db, symbol).get(symbol.strip().upper())
     return instrument_label(symbol, name)
 
 

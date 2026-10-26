@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, event, select, text
 
 from main import app
 from models import Instrument, Log, Portfolio, PriceHistory, WatchedInstrument, upgrade_price_history
@@ -74,6 +74,46 @@ def test_startup_recovers_missing_prices_and_logs(db, session_factory):
     assert [quote.symbol for quote in result.refreshed] == ["AAPL"]
     assert db.scalar(select(PriceHistory.symbol)) == "AAPL"
     assert any("missed run" in row.message for row in db.scalars(select(Log)))
+
+
+def test_scheduled_refresh_survives_optional_name_lookup_failure(db, session_factory):
+    db.add_all([WatchedInstrument(symbol="AAPL"), WatchedInstrument(symbol="MSFT")])
+    db.commit()
+    engine = db.get_bind()
+    requests = []
+
+    class Provider:
+        def get_daily_quote(self, symbol):
+            requests.append(symbol)
+            if symbol == "MSFT":
+                raise SymbolNotFoundError("unsupported")
+            return PriceQuote(symbol, Decimal("101"), "PLN", datetime(2026, 10, 2), "test")
+
+    def lookup_error(conn, cursor, statement, parameters, context, executemany):
+        if "instruments.name" in statement:
+            return "SELECT name FROM missing_instrument_catalog", ()
+        return statement, parameters
+
+    event.listen(engine, "before_cursor_execute", lookup_error, retval=True)
+    try:
+        summary = run_scheduled_refresh(session_factory, lambda: Provider())
+    finally:
+        event.remove(engine, "before_cursor_execute", lookup_error)
+    assert summary is not None
+    assert requests == ["AAPL", "MSFT"]
+    assert [quote.symbol for quote in summary.refreshed] == ["AAPL"]
+    assert [(failure.symbol, failure.reason) for failure in summary.failed] == [
+        ("MSFT", "unsupported"),
+    ]
+    assert db.scalar(select(PriceHistory.symbol)) == "AAPL"
+    record = db.scalars(select(Log)).one()
+    assert record.level == "WARNING"
+    assert record.user_action == JOB_USER_ACTION
+    assert record.endpoint == JOB_ENDPOINT
+    assert record.message == (
+        "Scheduled price refresh finished: requested=2 refreshed=1 failed=1; "
+        "failures: MSFT (unsupported)"
+    )
 
 
 def test_scheduled_price_logs_include_names_through_router_fallback(

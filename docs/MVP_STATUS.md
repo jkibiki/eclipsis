@@ -2,6 +2,27 @@
 
 Ostatnia aktualizacja: 2026-10-26.
 
+- 2026-10-26: follow-up do [#28](https://github.com/jakubskibicki/eclipsis/pull/28),
+  na bazie merge c4aaf92. PR zawieral juz implementacje i regresje; nieodhaczona
+  walidacja nie oznaczala braku wykonanej pracy. Bazowe testy celowane: 152 passed.
+  Potwierdzone luki: blad opcjonalnego lookupu nazwy przerywal CRUD lub refresh
+  cen. Lookup jest teraz izolowany savepointem, bez flush/commit/rollback
+  transakcji wywolujacego; po bledzie log zachowuje ticker i pola operacyjne.
+  Dodano regresje awarii SQL, zachowania oczekujacych zapisow i schedulera.
+  Rendering/dostawa byly poprawne: rozszerzono tylko testy nazw do 255 znakow,
+  tickerow do 20 znakow, HTML/Markdown, backslashy i emoji w kontynuacjach.
+  Python 3.12.3, SQLite oraz osobny lokalny PostgreSQL 16.15 UTF-8:
+  `python -m pytest -q tests/test_briefing_manual.py tests/test_logging.py
+  tests/test_price_integration.py tests/test_telegram_formatting.py` — 171 passed
+  na kazdej bazie. `python -m pytest -q` — 969 passed na kazdej bazie;
+  SQLite dodatkowo z flagami coverage z CI — 94%. PostgreSQL przez
+  `TEST_DATABASE_URL` wskazujacy wylacznie tymczasowa baze `eclipsis_test`.
+  Poczatkowy blad SQL_ASCII tymczasowej bazy usunieto przez utworzenie jej w UTF-8.
+  Pozostaly ostrzezenia deprecacji FastAPI/SQLAlchemy. Brak osobnych konfiguracji
+  lint/type/build; bez nowych zaleznosci, wdrozenia i wywolan uslug live.
+  CI po merge #28: sukces; starszy run PR 40294265042: failure, API zwraca
+  0 jobs/brak logow, szczegoly checkow: 403 — przyczyna niepotwierdzona.
+
 - 2026-10-26: nazwy instrumentow towarzysza tickerom w logach CRUD, researchu
   i odswiezania cen (rowniez scheduler/fallback). Notatki maja tytul i pierwszy
   naglowek `Briefing <nazwa> <ticker>`; brak nazwy daje sam ticker, bez duplikacji.
