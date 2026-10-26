@@ -420,7 +420,7 @@ OneDrive through rclone. The guide covers OAuth setup, crypt key handling,
 retention, cron scheduling, and a laptop restore drill:
 [Database backup and restore](docs/DATABASE_BACKUP.md).
 
-Example requests:
+example requests:
 
 ```powershell
 $h = @{ symbol = "VWCE.DE"; quantity = "10"; avg_purchase_price = "100.00"; currency = "EUR" } | ConvertTo-Json
