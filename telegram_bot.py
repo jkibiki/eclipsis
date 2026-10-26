@@ -453,7 +453,10 @@ def _report_number(value: Any, *, percent: bool = False) -> str:
 
 _FX_NAME_WIDTH = 18
 _FX_TABLE_HEADER = f"{'Nazwa':<{_FX_NAME_WIDTH}} {'Δ':>10} {'C':>10} {'FX':>10}"
-_FX_ISSUER_RE = re.compile(r"\b(?:Amundi|Xtrackers|BETA|iShares|SPDR)\b", re.IGNORECASE)
+_FX_ISSUER_RE = re.compile(
+    r"\b(?:Amundi|Xtrackers|BETA|iShares|SPDR|MSCI|State Street|UBS)\b",
+    re.IGNORECASE,
+)
 _FX_FUND_TERM_RE = re.compile(r"\b(?:UCITS|ETF|Fund|FIZ|Acc|Dist)\b", re.IGNORECASE)
 
 
@@ -492,6 +495,8 @@ def _report_signed_number(value: Any) -> str:
 
 def _report_position_name(position: dict[str, Any]) -> str:
     symbol = _clean_text(position.get("symbol") or "?", 20)
+    if _clean_text(position.get("asset_type") or "").upper() == "STOCK":
+        return symbol
     name = _clean_text(position.get("name") or symbol)
     name = _FX_ISSUER_RE.sub(" ", name)
     name = _FX_FUND_TERM_RE.sub(" ", name)
@@ -541,6 +546,7 @@ def _format_fx_impact_report(payload: dict[str, Any]) -> str:
             f"C {_report_signed_number(group.get('price_effect'))} | "
             f"FX {_report_signed_number(group.get('fx_effect'))}"
         )
+        lines.append("")
         group_positions = sorted(
             positions_by_currency.get(currency, []),
             key=lambda item: _report_position_name(item).casefold(),

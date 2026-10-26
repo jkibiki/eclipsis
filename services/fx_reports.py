@@ -28,6 +28,7 @@ class CurrencyAmounts(Amounts):
 class Position(BaseModel):
     symbol: str
     name: str | None = None
+    asset_type: str | None = None
     quantity: Decimal
     status: str = "unpriced"
     currency: str | None = None
@@ -142,6 +143,7 @@ def _report(db: Session, impact: bool) -> CurrencyReport:
         position = Position(
             symbol=holding.symbol,
             name=instrument.name if instrument else None,
+            asset_type=instrument.asset_type if instrument else None,
             quantity=Decimal(holding.quantity),
         )
         positions.append(position)

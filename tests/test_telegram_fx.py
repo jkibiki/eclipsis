@@ -118,9 +118,12 @@ def test_fx_report_is_compact_sorted_and_uses_fixed_name_width():
     payload = report()
     numbers = payload["positions"][0]
     payload["positions"] = [
-        {**numbers, "symbol": "AAA", "name": "Xtrackers MSCI World UCITS ETF Acc", "currency": "EUR"},
-        {**numbers, "symbol": "BBB", "name": "Nikkei 225 UCITS ETF", "currency": "JPY"},
-        {**numbers, "symbol": "CCC", "name": "BETA WIG20TR Portfelowy FIZ", "currency": "PLN"},
+        {**numbers, "symbol": "AAA", "name": "Xtrackers MSCI World UCITS ETF Acc", "asset_type": "ETF", "currency": "EUR"},
+        {**numbers, "symbol": "BBB", "name": "State Street MSCI Europe Small Cap UCITS ETF", "asset_type": "ETF", "currency": "EUR"},
+        {**numbers, "symbol": "CCC", "name": "UBS Core MSCI World ETF", "asset_type": "ETF", "currency": "EUR"},
+        {**numbers, "symbol": "DDD", "name": "Nikkei 225 UCITS ETF", "asset_type": "ETF", "currency": "JPY"},
+        {**numbers, "symbol": "PZU.WA", "name": "Powszechny Zakład Ubezpieczeń SA", "asset_type": "STOCK", "currency": "PLN"},
+        {**numbers, "symbol": "FFF", "name": "BETA WIG20TR Portfelowy FIZ", "asset_type": "ETF", "currency": "PLN"},
     ]
     payload["by_currency"] = [
         {"currency": currency, **payload["total"]}
@@ -130,10 +133,14 @@ def test_fx_report_is_compact_sorted_and_uses_fixed_name_width():
     answer = _format_currency_report(payload, "fx")
 
     assert answer.index("\nEUR |") < answer.index("\nJPY |") < answer.index("\nPLN |")
-    assert "MSCI World" in answer and "Xtrackers" not in answer
+    assert "World" in answer and "Xtrackers" not in answer
+    assert "MSCI" not in answer and "State Street" not in answer and "UBS" not in answer
+    assert "Europe Small Cap" in answer and "Core World" in answer
     assert "WIG20TR Portfelowy" in answer and "BETA" not in answer
-    assert all(symbol not in answer for symbol in ("AAA", "BBB", "CCC"))
-    rows = [line for line in answer.splitlines() if line.startswith(("MSCI", "Nikkei", "WIG20TR"))]
+    assert "PZU.WA" in answer and "Powszechny Zakład" not in answer
+    assert all(symbol not in answer for symbol in ("AAA", "BBB", "CCC", "DDD", "FFF"))
+    assert "\nEUR | Δ +620,00 | C +400,00 | FX +220,00\n\n" in answer
+    rows = [line for line in answer.splitlines() if line.startswith(("Europe", "Core", "World", "Nikkei", "WIG20TR", "PZU.WA"))]
     assert all(len(line) == 51 for line in rows)
 
 
