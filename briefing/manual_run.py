@@ -181,8 +181,11 @@ def deliver_manual_digest(session_factory, digest_id, send_message):
         session.commit()
         message_count = 0
         for note in notes:
-            messages = format_ask_messages(note.rendered_markdown, limit=3500)
             continuation = f"<b>{escape(note.title)}</b>\n"
+            continuation_length = len(continuation.encode("utf-16-le")) // 2
+            messages = format_ask_messages(
+                note.rendered_markdown, limit=min(3500, 3900 - continuation_length),
+            )
             note.delivery_channel, note.delivery_status = "telegram", "sending"
             session.commit()
             try:

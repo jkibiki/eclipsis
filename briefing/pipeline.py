@@ -14,6 +14,7 @@ from briefing.storage_schemas import (
     InstrumentGenerationInput,
 )
 from models import Briefing
+from services.telegram_formatting import escape_markdown
 
 
 class BriefingPipeline:
@@ -135,7 +136,7 @@ class BriefingPipeline:
         markdown = f"# {title}\n\n{summary}"
         if payload.items:
             markdown += "\n\n" + "\n".join(
-                f"- {item.headline}: {item.fact_summary}" for item in payload.items
+                f"- {escape_markdown(item.headline)}: {item.fact_summary}" for item in payload.items
             )
         draft = BriefingDraft(
             report_type="weekly_digest" if weekly else "daily_digest",

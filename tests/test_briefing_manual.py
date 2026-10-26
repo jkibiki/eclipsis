@@ -1,5 +1,7 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from html import escape
+from html.parser import HTMLParser
 from types import SimpleNamespace
 
 import pytest
@@ -7,10 +9,13 @@ import httpx
 
 from briefing.manual_research import MODEL, ManualInstrumentResearch, research_window
 from briefing.manual_run import deliver_manual_digest, inspect_targets, run_manual_briefing
+from briefing.pipeline import BriefingPipeline
+from briefing.repository import BriefingRepository
 from briefing.storage_schemas import IncludedInstrument, InstrumentGenerationInput
 from services.llm.base import ServiceError
 from services.llm.gemini_api_service import GeminiAPIWebSearchEngine
 from services.llm.usage_ledger import current_search_purpose
+from services.telegram_formatting import format_ask_messages
 from models import Briefing, Instrument, Portfolio, WatchedInstrument
 from sqlalchemy import select
 
@@ -46,14 +51,127 @@ class Engine:
         return self.answer
 
 
-def generate(engine):
+def generate(engine, name="Test issuer", symbol="AAA"):
     research = ManualInstrumentResearch(engine, {
-        1: SimpleNamespace(id=1, symbol="AAA", name="Test issuer", asset_type="STOCK", currency="PLN"),
+        1: SimpleNamespace(id=1, symbol=symbol, name=name, asset_type="STOCK", currency="PLN"),
     })
     return research.generate(InstrumentGenerationInput(
         instrument_id=1, as_of=AS_OF,
         inclusions=(IncludedInstrument(instrument_id=1, included_reason="portfolio"),),
     ))
+
+
+@pytest.mark.parametrize("name,label", [
+    ("Apple Inc.", "Apple Inc. AAPL"),
+    (" \tApple  Inc.\n", "Apple Inc. AAPL"),
+    ("Apple\x00 Inc.", "Apple Inc. AAPL"),
+    (None, "AAPL"),
+    ("", "AAPL"),
+    (" \t\n", "AAPL"),
+    (" AAPL ", "AAPL"),
+    ("aapl", "AAPL"),
+])
+def test_instrument_briefing_starts_with_name_then_ticker(name, label, caplog):
+    with caplog.at_level("INFO", logger="eclipsis.ai.bot"):
+        result = generate(Engine(content()), name=name, symbol="AAPL")
+    assert result.title == f"Briefing {label}"
+    assert result.rendered_markdown.splitlines()[0] == f"# Briefing {label}"
+    assert format_ask_messages(result.rendered_markdown)[0].startswith(
+        f"<b>Briefing {label}</b>\n"
+    )
+    assert result.payload.items[0].headline == f"Research: {label}"
+    record = next(record for record in caplog.records if record.action == "research_start")
+    assert record.levelname == "INFO"
+    assert record.getMessage() == f"Instrument research started: {label}"
+    assert record.context == {
+        "instrument_id": 1, "symbol": "AAPL", "name": (
+            "" if name is None else " ".join(name.replace("\x00", " ").split())
+        ),
+    }
+    assert content() not in caplog.text
+
+
+def test_instrument_name_is_literal_in_markdown_and_telegram():
+    name = r'<b>Apple</b> & **Inc.** [link](https://example.com) `code` \ share'
+    result = generate(Engine(content()), name=name, symbol="AAPL")
+    heading = format_ask_messages(result.rendered_markdown)[0].split("\n", 1)[0]
+    assert heading == f"<b>{escape('Briefing ' + name + ' AAPL')}</b>"
+    assert result.title == f"Briefing {name} AAPL"
+    assert r"\[link\]" in result.rendered_markdown.splitlines()[0]
+    assert "<b>Apple</b>" not in heading
+    assert "<a " not in heading
+
+
+@pytest.mark.parametrize("name", ["Apple Inc.", '"' * 255])
+def test_named_briefing_delivery_and_digest_keep_identity_and_limits(db, session_factory, name):
+    db.add_all([
+        Instrument(symbol="AAPL", name=name, asset_type="STOCK", currency="USD"),
+        Portfolio(symbol="AAPL", quantity=1, avg_purchase_price=1, currency="USD"),
+    ])
+    db.commit()
+    answer = "Preserved research & < > 😀 " * 600
+    result = run_manual_briefing(
+        session_factory, lambda: Engine(answer), as_of=AS_OF, selection="AAPL",
+    )
+    note = db.get(Briefing, result["note_ids"][0])
+    title = f"Briefing {name} AAPL"
+    assert note.title == title
+    assert note.rendered_markdown.startswith(f"# {title}\n")
+    assert result["preview"].startswith("# Reczny briefing TESTOWY\n")
+    assert f"# {title}\n" in result["preview"]
+    digest = db.get(Briefing, result["daily_digest_id"])
+    assert digest.payload["items"][0]["headline"] == f"Research: {name} AAPL"
+
+    messages = []
+    assert deliver_manual_digest(session_factory, digest.id, messages.append) > 1
+
+    class Parser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.stack = []
+            self.text = ""
+
+        def handle_starttag(self, tag, attrs):
+            assert tag == "b"
+            self.stack.append(tag)
+
+        def handle_endtag(self, tag):
+            assert self.stack.pop() == tag
+
+        def handle_data(self, data):
+            self.text += data
+
+    texts = []
+    for message in messages:
+        assert message.startswith(f"<b>{escape(title)}</b>\n")
+        assert len(message.encode("utf-16-le")) // 2 <= 3900
+        parser = Parser()
+        parser.feed(message)
+        assert not parser.stack
+        texts.append(parser.text.removeprefix(title + "\n"))
+    assert "".join(texts).count("Preserved research") == 600
+
+
+def test_daily_and_weekly_digest_render_instrument_names_as_literal_data(db, session_factory):
+    name = 'Apple & **[issuer](https://example.com)** <b>`'
+    db.add_all([
+        Instrument(symbol="AAPL", name=name, asset_type="STOCK", currency="USD"),
+        Portfolio(symbol="AAPL", quantity=1, avg_purchase_price=1, currency="USD"),
+    ])
+    db.commit()
+    run_manual_briefing(session_factory, lambda: Engine(content()), as_of=AS_OF)
+    pipeline = BriefingPipeline(BriefingRepository(db))
+    for assemble, title in (
+        (pipeline.assemble_daily, "Daily digest"),
+        (pipeline.assemble_weekly, "Weekly digest"),
+    ):
+        digest = assemble(start=AS_OF, end=AS_OF + timedelta(days=1))
+        assert digest.title == title
+        rendered = "\n".join(format_ask_messages(digest.rendered_markdown))
+        assert rendered.startswith(f"<b>{title}</b>")
+        assert escape(f"Research: {name} AAPL") in rendered
+        assert "<a " not in rendered
+        assert "<b>`" not in rendered
 
 
 def test_manual_research_is_one_call_partial_and_retains_sources():

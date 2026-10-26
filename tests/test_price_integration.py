@@ -1,3 +1,4 @@
+import logging
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
@@ -5,11 +6,11 @@ import pytest
 from sqlalchemy import create_engine, select, text
 
 from main import app
-from models import Instrument, Log, Portfolio, PriceHistory, upgrade_price_history
-from prices.providers import PriceQuote, ProviderNetworkError, SymbolNotFoundError
+from models import Instrument, Log, Portfolio, PriceHistory, WatchedInstrument, upgrade_price_history
+from prices.providers import PriceQuote, ProviderNetworkError, RateLimitError, SymbolNotFoundError
 from prices.router import PriceProviderRouter
-from prices.scheduler import run_startup_refresh
-from prices.service import close_price_provider, get_price_provider, store_quote
+from prices.scheduler import JOB_ENDPOINT, JOB_USER_ACTION, run_scheduled_refresh, run_startup_refresh
+from prices.service import close_price_provider, get_price_provider, refresh_prices, store_quote
 
 
 def test_audit_fields_and_instrument_link_are_exposed(client, db):
@@ -73,6 +74,92 @@ def test_startup_recovers_missing_prices_and_logs(db, session_factory):
     assert [quote.symbol for quote in result.refreshed] == ["AAPL"]
     assert db.scalar(select(PriceHistory.symbol)) == "AAPL"
     assert any("missed run" in row.message for row in db.scalars(select(Log)))
+
+
+def test_scheduled_price_logs_include_names_through_router_fallback(
+    db, session_factory, caplog, monkeypatch,
+):
+    monkeypatch.setenv("BASE_CURRENCY", "USD")
+    caplog.set_level(logging.DEBUG, logger="eclipsis")
+    db.add_all([
+        Instrument(symbol="AAPL", name="Apple\nInc.\u202e", asset_type="STOCK", currency="USD"),
+        Instrument(symbol="MSFT", name="Microsoft", asset_type="STOCK", currency="USD"),
+        WatchedInstrument(symbol="AAPL"),
+        WatchedInstrument(symbol="MSFT"),
+    ])
+    db.commit()
+
+    class Primary:
+        def get_daily_quote(self, symbol):
+            raise SymbolNotFoundError("unsupported")
+
+    class Secondary:
+        def get_daily_quote(self, symbol):
+            if symbol == "MSFT":
+                raise SymbolNotFoundError("unsupported")
+            return PriceQuote(
+                symbol, Decimal("101"), "USD", datetime(2026, 10, 2), "yfinance",
+            )
+
+    router = PriceProviderRouter(
+        {"twelvedata": Primary(), "yfinance": Secondary()},
+        today=lambda: date(2026, 10, 5), max_retries=0,
+    )
+    summary = run_scheduled_refresh(session_factory, lambda: router)
+    assert [quote.symbol for quote in summary.refreshed] == ["AAPL"]
+    assert [failure.symbol for failure in summary.failed] == ["MSFT"]
+    assert "Price fallback provider=twelvedata symbol=AAPL (Apple Inc.) reason=unsupported" in caplog.text
+    assert "Price quote provider=yfinance source=yfinance symbol=AAPL (Apple Inc.) trading_date=2026-10-02" in caplog.text
+    assert "Price refreshed: symbol=AAPL (Apple Inc.) price=101 currency=USD" in caplog.text
+    failure = next(
+        record for record in caplog.records
+        if record.getMessage().startswith("Price not refreshed:")
+    )
+    assert "symbol=MSFT (Microsoft)" in failure.getMessage()
+    assert failure.levelno == logging.WARNING
+    assert failure.user_action == "prices.refresh"
+    job = db.scalars(select(Log).where(Log.user_action == JOB_USER_ACTION)).one()
+    assert job.endpoint == JOB_ENDPOINT
+    assert job.level == "WARNING"
+    assert "requested=2 refreshed=1 failed=1" in job.message
+    assert "failures: MSFT (Microsoft)" in job.message
+    assert "\n" not in job.message
+
+    caplog.clear()
+    router.get_daily_quote("AAPL")
+    assert "symbol=AAPL trading_date=" in caplog.text
+    assert "Apple" not in caplog.text
+
+
+@pytest.mark.parametrize("name", [None, "", " \n\t", "AAPL", "Apple"])
+@pytest.mark.parametrize("limited", [False, True])
+def test_runtime_price_logs_handle_missing_or_redundant_names(
+    db, caplog, name, limited,
+):
+    caplog.set_level(logging.DEBUG, logger="eclipsis")
+    if name is not None:
+        db.add(Instrument(symbol="AAPL", name=name, asset_type="STOCK", currency="PLN"))
+        db.commit()
+
+    class Provider:
+        def get_daily_quote(self, symbol):
+            if limited:
+                raise RateLimitError("limited")
+            return PriceQuote(
+                symbol, Decimal("101"), "PLN", datetime(2026, 10, 2), "test",
+            )
+
+    refresh_prices(db, Provider(), symbols=["AAPL"])
+    messages = [
+        record.getMessage() for record in caplog.records
+        if record.name == "eclipsis.prices.service"
+    ]
+    label = "AAPL (Apple)" if name == "Apple" else "AAPL"
+    if limited:
+        assert f"Price refresh stopped by rate limit at {label}: limited" in messages
+    else:
+        assert any(message.startswith(f"Price refreshed: symbol={label} price=") for message in messages)
+    assert all("None" not in message and "AAPL (AAPL)" not in message for message in messages)
 
 
 def test_startup_does_not_refresh_since_latest_scheduled_run(db, session_factory):
