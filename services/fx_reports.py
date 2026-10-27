@@ -58,6 +58,7 @@ class CurrencyReport(BaseModel):
 def _observation(row: PriceHistory) -> dict:
     return {
         "symbol": row.symbol, "timestamp": row.timestamp,
+        "fetched_at": row.fetched_at,
         "source": row.source, "currency": row.currency, "price": Decimal(row.price),
     }
 
@@ -72,9 +73,9 @@ class StoredQuotes:
         if key not in self.cache:
             self.cache[key] = self.db.scalar(
                 select(PriceHistory)
-                .where(PriceHistory.symbol == symbol, PriceHistory.timestamp <= timestamp)
+                .where(PriceHistory.symbol == symbol, PriceHistory.fetched_at <= timestamp)
                 .order_by(
-                    PriceHistory.timestamp.desc(), PriceHistory.fetched_at.desc(),
+                    PriceHistory.fetched_at.desc(), PriceHistory.timestamp.desc(),
                     PriceHistory.source.asc(), PriceHistory.id.desc(),
                 ).limit(1)
             )
@@ -114,11 +115,11 @@ def _report(db: Session, impact: bool) -> CurrencyReport:
             select(Instrument).where(Instrument.symbol.in_([h.symbol for h in holdings]))
         )
     }
-    # FX timestamps cannot create spurious comparison windows during a refresh.
+    # FX snapshots cannot create spurious comparison windows during a refresh.
     times = list(db.scalars(
-        select(PriceHistory.timestamp)
+        select(PriceHistory.fetched_at)
         .where(PriceHistory.symbol.in_([h.symbol for h in holdings]))
-        .distinct().order_by(PriceHistory.timestamp.desc()).limit(2)
+        .distinct().order_by(PriceHistory.fetched_at.desc()).limit(2)
     ))
     end = times[0] if times else None
     start = times[1] if len(times) > 1 else None

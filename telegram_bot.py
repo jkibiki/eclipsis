@@ -536,7 +536,12 @@ def _currency_report_html_chunks(report: str) -> list[str]:
 def _report_date(value: Any) -> str:
     text = _clean_text(value or "brak danych", 40)
     try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).strftime("%d.%m.%Y")
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        parsed = (
+            parsed.replace(tzinfo=timezone.utc)
+            if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+        )
+        return parsed.strftime("%d.%m.%Y %H:%M UTC")
     except ValueError:
         return text
 
@@ -656,8 +661,8 @@ def _format_currency_report(payload: dict[str, Any], kind: str) -> str:
         return _format_fx_impact_report(payload)
     base = _clean_text(payload.get("base_currency") or "PLN", 3)
     period = payload.get("period") or {}
-    start = _clean_text(period.get("from") or "brak danych")
-    end = _clean_text(period.get("to") or "brak danych")
+    start = _report_date(period.get("from"))
+    end = _report_date(period.get("to"))
     lines = [
         f"{'Wpływ FX na portfel' if impact else 'Ekspozycja portfela na waluty'} ({base})",
         f"Okres: {start} → {end}",

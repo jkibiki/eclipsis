@@ -85,9 +85,9 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
     answer = telegram.messages[0][1]
     assert ("Wpływ FX" if kind == "fx" else "Ekspozycja") in answer
     if kind == "fx":
-        assert "01.10.2026" in answer and "26.10.2026" in answer
+        assert "01.10.2026 12:00 UTC" in answer and "26.10.2026 12:00 UTC" in answer
     else:
-        assert "2026-10-01" in answer and "2026-10-26" in answer
+        assert "01.10.2026 12:00 UTC" in answer and "26.10.2026 12:00 UTC" in answer
     assert "4 620,00 PLN" in answer
     assert ("Vanguard &amp; Global" in answer and "VWCE" not in answer) if kind == "fx" else ("VWCE (EUR; waluta zastępcza)" in answer)
     assert ("Pary dodane: EUR/PLN" in answer) if kind == "fx" else ("Automatycznie dodane pary FX: EUR/PLN" in answer)
@@ -164,7 +164,7 @@ def test_fx_report_separates_table_and_currency_blocks_without_changing_values()
 
     assert answer == "\n".join([
         "Wpływ FX · PLN",
-        "Okres: 01.10.2026 → 26.10.2026",
+        "Okres: 01.10.2026 12:00 UTC → 26.10.2026 12:00 UTC",
         "Suma: 4 000,00 → 4 620,00 PLN",
         "Δ +620,00 | C +400,00 | FX +220,00",
         "",

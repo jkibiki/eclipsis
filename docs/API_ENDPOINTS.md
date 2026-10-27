@@ -34,10 +34,13 @@ Backend udostępnia obecnie `GET /health`, `GET /portfolio` oraz CRUD watchlisty
 Raporty są deterministyczne, bez LLM i bez dodatkowych snapshotów portfela.
 Bazą raportów jest zawsze PLN. Ilość pochodzi z bieżącego portfela, bez
 rekonstrukcji transakcji. Okno `period.from`–`period.to` to dwa ostatnie różne
-znaczniki czasu notowań instrumentów obecnych w portfelu (nie dni kalendarzowe,
-nie czas pobrania). Kursy FX nie tworzą samodzielnie nowych granic okna.
-Ceny pozycji i kursy dobierane są jako ostatnie dostępne **nie później niż**
-granica okna. Raport ekspozycji wymaga tylko ostatniej granicy (`from=null`).
+czasy snapshotów pobrania (`fetched_at`) cen instrumentów obecnych w portfelu;
+wszystkie ceny zapisane przez jedno odświeżenie mają wspólną granicę snapshotu.
+Kursy FX nie tworzą samodzielnie nowych granic okna. Ceny pozycji i kursy
+dobierane są jako ostatnie dostępne **nie później niż** granica snapshotu.
+Raport ekspozycji wymaga tylko ostatniej granicy (`from=null`). W
+`price_observations` i `fx_observations` `timestamp` nadal oznacza czas notowania
+podany przez dostawcę, a `fetched_at` — czas pobrania snapshotu (UTC).
 Brak pomiarów daje `null` w okresie i jawne pozycje `unpriced`.
 
 `POST /instruments` weryfikuje symbol przez skonfigurowane źródła cen. Telegram,

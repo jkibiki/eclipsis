@@ -1,5 +1,5 @@
 from collections.abc import Callable, Generator
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import httpx
@@ -14,6 +14,7 @@ from prices import scheduler as price_scheduler
 from prices.providers import (
     MissingPriceDataError,
     PriceProviderError,
+    PriceQuote,
     ProviderConfigurationError,
     ProviderNetworkError,
     RateLimitError,
@@ -28,6 +29,7 @@ from prices.service import (
     get_price_provider,
     latest_fx_rate,
     refresh_prices,
+    refresh_now,
     refresh_yesterday,
 )
 
@@ -302,6 +304,41 @@ def test_refresh_is_idempotent_for_the_same_day(db: Session) -> None:
     assert Decimal(rows[0].price) == Decimal("228.00")
 
 
+def test_refresh_now_snapshots_latest_quote_at_request_time(db, monkeypatch):
+    request_time = [datetime(2026, 10, 27, 18, 0)]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return request_time[0].replace(tzinfo=timezone.utc) if tz else request_time[0]
+
+    class Provider:
+        def get_daily_quote(self, symbol):
+            return PriceQuote(
+                symbol, Decimal("100"), "PLN", datetime(2026, 10, 26), "test",
+            )
+
+    monkeypatch.setattr("prices.service.datetime", Clock)
+    db.add_all([WatchedInstrument(symbol="AAPL"), WatchedInstrument(symbol="MSFT")])
+    db.commit()
+
+    summary = refresh_now(db, Provider())
+
+    rows = list(db.scalars(select(PriceHistory).order_by(PriceHistory.symbol)))
+    assert not summary.failed
+    assert [row.symbol for row in rows] == ["AAPL", "MSFT"]
+    assert all(row.timestamp == datetime(2026, 10, 26) for row in rows)
+    assert all(row.fetched_at == request_time[0] for row in rows)
+    assert summary.started_at == request_time[0]
+
+    request_time[0] += timedelta(hours=1)
+    refresh_now(db, Provider())
+
+    rows = list(db.scalars(select(PriceHistory).order_by(PriceHistory.symbol)))
+    assert len(rows) == 2
+    assert all(row.fetched_at == request_time[0] for row in rows)
+
+
 def test_refresh_continues_after_unknown_symbol_and_missing_data(
     db: Session,
 ) -> None:
@@ -424,6 +461,29 @@ def test_refresh_yesterday_uses_utc_calendar_day_and_updates_history(db, monkeyp
         assert request.url.path == "/time_series"
         assert request.url.params["start_date"] == yesterday.isoformat()
         assert request.url.params["end_date"] == yesterday.isoformat()
+
+
+def test_refresh_yesterday_rejects_a_different_trading_day(db, monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 10, 27, tzinfo=timezone.utc)
+
+    class Provider:
+        def get_daily_quote(self, symbol, *, trading_date=None):
+            return PriceQuote(
+                symbol, Decimal("100"), "PLN", datetime(2026, 10, 25), "test",
+            )
+
+    monkeypatch.setattr("prices.service.datetime", Clock)
+    db.add(WatchedInstrument(symbol="AAPL"))
+    db.commit()
+
+    summary = refresh_yesterday(db, Provider())
+
+    assert summary.refreshed == []
+    assert [failure.symbol for failure in summary.failed] == ["AAPL"]
+    assert db.scalar(select(PriceHistory)) is None
 
 
 @pytest.mark.parametrize("path", ["/prices/refresh", "/prices/refresh-yesterday"])

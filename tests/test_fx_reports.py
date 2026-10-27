@@ -9,10 +9,10 @@ T0 = datetime(2026, 10, 20)
 T1 = datetime(2026, 10, 23)
 
 
-def quote(db, symbol, price, currency, timestamp):
+def quote(db, symbol, price, currency, timestamp, fetched_at=None):
     db.add(PriceHistory(
         symbol=symbol, price=Decimal(price), currency=currency,
-        timestamp=timestamp, source="test",
+        timestamp=timestamp, fetched_at=fetched_at or timestamp, source="test",
     ))
 
 
@@ -123,6 +123,25 @@ def test_exposure_needs_one_reading_and_pln_needs_no_fx(db):
     assert result.missing_fx_pairs == []
 
 
+def test_report_boundaries_and_quote_selection_use_snapshot_time(db):
+    holding(db, currency="PLN")
+    fetched0 = datetime(2026, 10, 24, 18)
+    fetched1 = datetime(2026, 10, 25, 18)
+    quote(db, "TEST", "100", "PLN", T1, fetched0)
+    quote(db, "TEST", "110", "PLN", T0, fetched1)
+    db.commit()
+
+    result = fx_impact(db)
+
+    assert result.period == {"from": fetched0, "to": fetched1}
+    assert result.positions[0].price_observations[0]["timestamp"] == T1
+    assert result.positions[0].price_observations[0]["fetched_at"] == fetched0
+    assert result.positions[0].price_observations[1]["timestamp"] == T0
+    assert result.positions[0].price_observations[1]["fetched_at"] == fetched1
+    assert result.total.value_start == Decimal(200)
+    assert result.total.value_end == Decimal(220)
+
+
 def test_reports_endpoints_empty_and_legacy_portfolio(client, db):
     assert client.get("/portfolio/fx-impact").status_code == 200
     assert client.get("/portfolio/currency-exposure").json()["total"]["value"] == "0"
@@ -144,7 +163,8 @@ def test_duplicate_provider_timestamp_not_a_second_measurement(db):
     holding(db, currency="PLN")
     quote(db, "TEST", "10", "PLN", T1)
     db.add(PriceHistory(
-        symbol="TEST", price=11, currency="PLN", timestamp=T1, source="other",
+        symbol="TEST", price=11, currency="PLN", timestamp=T1, fetched_at=T1,
+        source="other",
     ))
     db.commit()
     assert fx_impact(db).positions[0].status == "unpriced"

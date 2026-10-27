@@ -128,7 +128,10 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def store_quote(db: Session, quote: PriceQuote, currency: str | None) -> PriceHistory:
+def store_quote(
+    db: Session, quote: PriceQuote, currency: str | None, *,
+    fetched_at: datetime | None = None,
+) -> PriceHistory:
     """Insert or update the price for (symbol, timestamp, source)."""
     row = db.scalar(
         select(PriceHistory).where(
@@ -144,7 +147,7 @@ def store_quote(db: Session, quote: PriceQuote, currency: str | None) -> PriceHi
         db.add(row)
     row.price = quote.price
     row.currency = currency
-    row.fetched_at = _utcnow()
+    row.fetched_at = fetched_at if fetched_at is not None else _utcnow()
     row.trading_date = quote.timestamp.date()
     row.adjusted = quote.adjusted
     row.instrument_id = db.scalar(
@@ -264,7 +267,8 @@ def _refresh(
     trading_date: date | None,
 ) -> RefreshSummary:
     date_args = {"trading_date": trading_date} if trading_date is not None else {}
-    summary = RefreshSummary(base_currency=base_currency, started_at=_utcnow())
+    snapshot_at = _utcnow()
+    summary = RefreshSummary(base_currency=base_currency, started_at=snapshot_at)
     summary.requested = symbols if symbols is not None else tracked_symbols(db)
     known_currencies = _known_currencies(db)
     instruments = {
@@ -325,7 +329,7 @@ def _refresh(
             summary.failed.append(RefreshFailure(symbol, str(exc)))
             return
         currency = quote.currency or fallback_currency
-        store_quote(db, quote, currency)
+        store_quote(db, quote, currency, fetched_at=snapshot_at)
         db.commit()
         summary.refreshed.append(
             PriceQuote(
