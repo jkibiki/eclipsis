@@ -421,10 +421,14 @@ def _format_list(payload: dict[str, Any], portfolio: bool, backend: BackendClien
     return "\n".join(lines)
 
 
-def _currency_report_intent(text: str) -> str | None:
-    normalized = " ".join(text.casefold().split()).translate(
+def _normalize_alias_text(text: str) -> str:
+    return " ".join(text.casefold().split()).translate(
         str.maketrans("ąćęłńóśźż", "acelnoszz")
     ).rstrip(".!?")
+
+
+def _currency_report_intent(text: str) -> str | None:
+    normalized = _normalize_alias_text(text)
     prefix = r"(?:(?:podaj|daj|pokaz) (?:mi )?)?"
     if re.fullmatch(prefix + r"(?:raport )?wplyw(?:u)? fx", normalized):
         return "fx"
@@ -433,6 +437,32 @@ def _currency_report_intent(text: str) -> str | None:
         normalized,
     ):
         return "exposure"
+    return None
+
+
+def _read_only_alias(text: str) -> str | None:
+    normalized = _normalize_alias_text(text)
+    if normalized.startswith("/"):
+        return None
+    report_kind = _currency_report_intent(text)
+    if report_kind:
+        return f"/{report_kind}"
+    prefix = r"(?:(?:podaj|daj|pokaz|poka|pokaza) (?:mi |ma )?)?"
+    daily = r"(?:daily|raport dzienn?y)"
+    rules = (
+        (rf"(?:{daily}|raport) (?:portfela|portfolio)", "/daily portfolio"),
+        (rf"(?:{daily}|raport) (?:watchlisty|watchlist)", "/daily watchlist"),
+        (rf"(?:{daily}|raport) "
+         r"(?:portfela i watchlisty|watchlisty i portfela|obu list|both)", "/daily"),
+        (daily, "/daily"),
+        (r"(?:fx|walut|wplyw(?:u)? (?:kursu|walut))", "/fx"),
+        (r"(?:portfel dzis(?:iaj)?|pozycje)", "/exposure"),
+        (r"(?:uzycie|uzycue|limity)", "/quota"),
+        (r"ile zostalo limitu", "/quota"),
+    )
+    for pattern, command in rules:
+        if re.fullmatch(prefix + pattern, normalized):
+            return command
     return None
 
 
@@ -695,6 +725,14 @@ def handle_message(
         telegram.send_message(chat_id, "Dla bezpieczeństwa użyj bota w prywatnej rozmowie.")
         return
 
+    if not text.startswith("/"):
+        alias = _read_only_alias(text)
+        if alias:
+            logger.info("Telegram read-only alias resolved", extra={
+                "action": "nl_alias",
+                "context": {"source_text": _normalize_alias_text(text), "command": alias},
+            })
+            text = alias
     command = text.strip().split(maxsplit=1)[0].split("@", maxsplit=1)[0].lower()
     logger.info("Telegram command", extra={
         "action": "command", "context": {"command": command, "update_id": message.get("message_id")},
@@ -729,6 +767,7 @@ def handle_message(
         elif command == "/start":
             answer = (
                 f"Eclipsis jest gotowy. Komendy: {COMMANDS}. "
+                "Raporty bez slash: „podaj mi daily”, „pokaż wpływ kursu”, „pokaż limity”. "
                 "Możesz też napisać „dodaj PKO do watcha”; zapis wymaga potwierdzenia."
             )
         elif command == "/health":

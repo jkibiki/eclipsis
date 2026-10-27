@@ -115,10 +115,35 @@ synchronicznie; w tym czasie inne komendy czekają.
 
 ### Polecenia naturalnym językiem (zaimplementowany MVP)
 
-Zwykłe wiadomości bez `/` trafiają do ścieżki **intencja → plan → rozpoznanie
+#### Aliasy komend raportowych
+
+Przed interpretatorem intencji bot dopasowuje całe frazy do komend odczytu,
+bez modelu i bez zmian portfela lub watchlisty. Wielkość liter, polskie znaki,
+nadmiarowe odstępy i końcowe `.!?` nie mają znaczenia.
+
+| Przykłady | Komenda |
+|---|---|
+| `podaj mi daily`, `podaj raport dzienny`, `podaj ma raport dzienny`, `raport dzieny` | `/daily` (obie listy) |
+| `pokaz raport watchlisty` | `/daily watchlist` |
+| `pokaż raport portfela` | `/daily portfolio` |
+| `raport portfela i watchlisty`, `daily obu list` | `/daily` (obie listy) |
+| `pokaż wpływ kursu`, `poka wpływ kursu`, `walut`, `wpływ walut`, `fx` | `/fx` |
+| `pokaż mi portfel dziś`, `pokaż pozycje` | `/exposure` |
+| `pokaz uzycie`, `pokaz limity`, `ile zostało limitu` | `/quota` |
+
+Jednoznaczna reguła: frazy „portfel dziś” i „pozycje” oznaczają raport
+ekspozycji, nie listę portfela. Do listy pozycji nadal służy `/portfolio`.
+`/daily` uruchamia ten sam nowy briefing co komenda slash, może zużywać
+limit Search/Gemini i na końcu wysyła quota. Aliasy zachowują kontrolę dostępu.
+Komendy slash mają pierwszeństwo; nowe aliasy nie interpretują ich argumentów.
+Dotychczasowe frazy raportów FX/ekspozycji w `/ask` pozostają obsługiwane.
+Rozwiązanie aliasu zapisuje zdarzenie `nl_alias` z dopasowaną, znormalizowaną
+frazą i komendą; niedopasowane wiadomości nie są logowane w tym zdarzeniu.
+
+Pozostałe wiadomości bez `/` trafiają do ścieżki **intencja → plan → rozpoznanie
 instrumentu → walidacja → potwierdzenie → wykonanie**. Komendy slash zachowują
 dotychczasowe znaczenie; `/portfolio` nadal tylko wyświetla portfel.
-Każda wiadomość bez początkowego `/` trafia do interpretatora, także gdy
+Wiadomość bez dopasowanego aliasu trafia do interpretatora, także gdy
 zaczyna się od słowa `portfolio`, `health` lub `quota`. Nierozpoznana intencja
 wymaga doprecyzowania, nie trafia automatycznie do `/ask`.
 `/ask` nie zapisuje zmian. Rozpoznane polecenia zarządzania listami wysłane
