@@ -27,7 +27,7 @@ from services.llm.factory import GeminiIntentLLM
 from services.llm.usage_limit import DailyUsageLimiter, LIMIT_TIMEZONE
 from services.logging_config import get_logger, request_id, setup_logging
 from services.telegram_actions import (
-    ActionPlan, Clarification, InstrumentSuggestion, IntentParser,
+    ActionPlan, Clarification, InstrumentSuggestion, IntentDecision, IntentParser,
     MIN_CONFIDENCE, UnknownInstrument, describe_action, is_action_request,
     prepare_plan,
 )
@@ -738,6 +738,15 @@ def handle_message(
         "action": "command", "context": {"command": command, "update_id": message.get("message_id")},
     })
     try:
+        if not text.startswith("/") and _currency_report_intent(text) is None:
+            routed_command = _propose_natural_action(
+                text, allowed_user_id, chat_id, backend, telegram, confirmations,
+                intent_parser, llm, monitor, web_search,
+            )
+            if routed_command is None:
+                return
+            text = routed_command
+            command = text.split(maxsplit=1)[0]
         report_text = text
         if command == "/ask":
             parts = text.split(maxsplit=1)
@@ -758,13 +767,7 @@ def handle_message(
                 for start in range(0, len(report), MAX_MESSAGE_LENGTH):
                     telegram.send_message(chat_id, report[start:start + MAX_MESSAGE_LENGTH])
             return
-        if not text.startswith("/"):
-            _propose_natural_action(
-                text, allowed_user_id, chat_id, backend, telegram, confirmations,
-                intent_parser, llm, monitor, web_search,
-            )
-            return
-        elif command == "/start":
+        if command == "/start":
             answer = (
                 f"Eclipsis jest gotowy. Komendy: {COMMANDS}. "
                 "Raporty bez slash: „podaj mi daily”, „pokaż wpływ kursu”, „pokaż limity”. "
@@ -876,10 +879,8 @@ def _propose_natural_action(
     web_search,
 ):
     # A fresh NL request invalidates old buttons, including after clarification.
-    if confirmations is None:
-        telegram.send_message(chat_id, "Potwierdzenia niedostępne; nic nie zapisano.")
-        return
-    confirmations.pending = None
+    if confirmations is not None:
+        confirmations.pending = None
     catalog_instrument = None
     sources = ()
     error_component, error_stage = "IntentParser", "intent_parse"
@@ -897,9 +898,33 @@ def _propose_natural_action(
                 )
             parser = IntentParser(intent_llm, fallback=GeminiIntentLLM() if use_llm else None)
         plan = parser.parse(text)
+        if isinstance(plan, IntentDecision):
+            decision = IntentDecision.model_validate_json(plan.model_dump_json())
+            decision.check_ready()
+            if decision.intent != "write":
+                commands = {
+                    "quota.get": "/quota",
+                    "fx.impact": "/fx",
+                    "currency.exposure": "/exposure",
+                    "portfolio.list": "/portfolio",
+                    "watchlist.list": "/watchlist",
+                    "daily.run": "/daily",
+                    "ask.query": "/ask",
+                }
+                command = commands[decision.method]
+                if decision.method == "ask.query":
+                    # Preserve the user's question rather than a model paraphrase.
+                    return f"{command} {text}"
+                if decision.method == "daily.run" and decision.args.get("selection"):
+                    return f"{command} {decision.args['selection']}"
+                return command
+            plan = decision.action_plan()
         plan = ActionPlan.model_validate_json(plan.model_dump_json())
         if plan.confidence < MIN_CONFIDENCE:
             raise Clarification("Nie jestem pewien intencji. Podaj działanie i dokładny symbol.")
+        if confirmations is None:
+            telegram.send_message(chat_id, "Potwierdzenia niedostępne; nic nie zapisano.")
+            return
         try:
             plan = backend.prepare_action_plan(plan)
         except UnknownInstrument as exc:

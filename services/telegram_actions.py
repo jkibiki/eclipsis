@@ -3,9 +3,10 @@
 import json
 import re
 from decimal import Decimal
+from types import MappingProxyType
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from schemas import Currency, Price, Quantity, SYMBOL_PATTERN
 from services.llm.base import LocalLLMService, ServiceError
@@ -13,6 +14,22 @@ from services.logging_config import get_logger
 
 MIN_CONFIDENCE = 0.85
 MAX_INPUT_LENGTH = 1000
+
+CONFIRMATION_POLICY = MappingProxyType({
+    "quota.get": False,
+    "fx.impact": False,
+    "currency.exposure": False,
+    "portfolio.list": False,
+    "watchlist.list": False,
+    "daily.run": False,
+    "ask.query": False,
+    "clarify.request": False,
+    "watchlist.add": True,
+    "watchlist.remove": True,
+    "portfolio.add": True,
+    "portfolio.remove": True,
+    "instrument.create": True,
+})
 
 
 class Clarification(ValueError):
@@ -60,6 +77,99 @@ class ActionPlan(BaseModel):
     needs_confirmation: Literal[True]
 
 
+class IntentArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+
+class InstrumentArgs(IntentArgs):
+    instrument_query: str | None = Field(default=None, min_length=1, max_length=255)
+    symbol: str | None = Field(default=None, max_length=20, pattern=SYMBOL_PATTERN)
+
+
+class PortfolioArgs(InstrumentArgs):
+    quantity: Quantity | None = None
+    avg_price: Price | None = None
+    currency: Currency | None = None
+
+
+class DailyArgs(IntentArgs):
+    selection: str | None = Field(
+        default=None, min_length=1, max_length=20,
+        pattern=rf"^(?:portfolio|watchlist|{SYMBOL_PATTERN[1:-1]})$",
+    )
+
+
+class QuestionArgs(IntentArgs):
+    question: str | None = Field(default=None, min_length=1, max_length=1000)
+
+
+class IntentDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    intent: Literal["read", "write", "ask", "clarify"]
+    method: str
+    args: dict
+    confidence: float = Field(ge=0, le=1, allow_inf_nan=False)
+    requires_confirmation: bool
+    missing_fields: tuple[str, ...] = Field(max_length=12)
+    reason: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def check_method(self):
+        # Registration is only offered by the existing grounded instrument search.
+        if self.method not in CONFIRMATION_POLICY or self.method == "instrument.create":
+            raise ValueError("Unsupported intent method")
+        expected = (
+            "write" if CONFIRMATION_POLICY[self.method] else
+            "ask" if self.method == "ask.query" else
+            "clarify" if self.method == "clarify.request" else "read"
+        )
+        if self.intent not in {expected, "clarify"}:
+            raise ValueError("Intent does not match method")
+        args_type = (
+            PortfolioArgs if self.method == "portfolio.add" else
+            InstrumentArgs if expected == "write" else
+            DailyArgs if self.method == "daily.run" else
+            QuestionArgs if expected in {"ask", "clarify"} else IntentArgs
+        )
+        args_type.model_validate_json(json.dumps(self.args))
+        object.__setattr__(
+            self, "requires_confirmation", CONFIRMATION_POLICY[self.method],
+        )
+        return self
+
+    def check_ready(self) -> None:
+        if self.intent == "clarify":
+            raise Clarification(
+                self.args.get("question") if self.method == "clarify.request"
+                and (self.args.get("question") or "").strip()
+                else "Doprecyzuj polecenie: " + (self.reason or "co chcesz sprawdzić lub zmienić?")
+            )
+        if self.confidence < MIN_CONFIDENCE:
+            raise Clarification("Nie jestem pewien intencji. Doprecyzuj polecenie.")
+        if self.missing_fields and self.intent != "write":
+            raise Clarification("Brakuje danych: " + ", ".join(self.missing_fields))
+        if self.method == "ask.query" and not (self.args.get("question") or "").strip():
+            raise Clarification("Jakie pytanie chcesz zadać? Brakuje args.question.")
+
+    def action_plan(self) -> ActionPlan:
+        self.check_ready()
+        if not CONFIRMATION_POLICY[self.method]:
+            raise ValueError("Not a write method")
+        if not (self.args.get("instrument_query") or "").strip():
+            raise Clarification("Podaj instrument. Brakuje args.instrument_query.")
+        action = Action.model_validate_json(json.dumps({
+            "type": self.method.replace(".", "_"), **self.args,
+        }))
+        return ActionPlan(
+            confidence=self.confidence, actions=(action,),
+            missing_fields=tuple(
+                field.replace("args.", "actions[0].", 1) for field in self.missing_fields
+            ),
+            needs_confirmation=CONFIRMATION_POLICY[self.method],
+        )
+
+
 class InstrumentSuggestion(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
@@ -72,21 +182,24 @@ class InstrumentSuggestion(BaseModel):
 
 
 PROMPT = (
-    "Polish command -> JSON only, no Markdown. Do not execute.\n"
-    "Types: watchlist_add, watchlist_remove, portfolio_add (new holding, not a trade), "
-    "portfolio_remove (entire holding).\n"
+    "Polish text -> JSON only, no Markdown. Map intent only; do not execute.\n"
+    "Return intent (read|write|ask|clarify), method, args (object), confidence (0..1), "
+    "requires_confirmation (bool), missing_fields (array), reason (optional string).\n"
+    "Read methods: quota.get, fx.impact, currency.exposure, portfolio.list, watchlist.list "
+    "(args={}); daily.run (args.selection=null|portfolio|watchlist|SYMBOL).\n"
+    "Write methods: watchlist.add, watchlist.remove, portfolio.add (new holding, not trade), "
+    "portfolio.remove (entire holding). args.instrument_query required. Only portfolio.add "
+    "has quantity, avg_price, currency. Write requires_confirmation=true; read/ask=false.\n"
+    "Open questions/research -> ask.query, args.question=original question. "
+    "Ambiguity -> clarify.request, args.question=clarifying question.\n"
     "Preserve instrument_query. Omit symbol; Python resolves it. Confidence is clarity "
-    "of intent, not ticker knowledge; unsupported intent => 0.\n"
-    "Every action requires type and instrument_query. "
-    "Only portfolio_add has quantity, avg_price, currency. Copy supplied values; never invent them. "
-    "Missing values=null; list paths like actions[0].quantity in missing_fields "
-    "using the correct index.\n"
-    'usun z watchlisty BSP -> {"confidence":1.0,"actions":[{"type":"watchlist_remove",'
-    '"instrument_query":"BSP"}],"missing_fields":[],"needs_confirmation":true}\n'
-    'dodaj PZU do portfela 144 akcje po 51.70 PLN -> '
-    'Output: {"confidence":1.0,"actions":[{"type":"portfolio_add","instrument_query":"PZU",'
-    '"quantity":144,"avg_price":51.70,"currency":"PLN"}],'
-    '"missing_fields":[],"needs_confirmation":true}'
+    "of intent, not ticker knowledge. Copy supplied values; never invent. "
+    "Missing values=null, list paths like args.quantity in missing_fields. "
+    "For multiple writes use the legacy plan: confidence, actions (max 4, each type="
+    "watchlist_add|watchlist_remove|portfolio_add|portfolio_remove plus the same args), "
+    "missing_fields (actions[0].quantity etc.), needs_confirmation=true.\n"
+    'Output: {"intent":"read","method":"portfolio.list","args":{},'
+    '"confidence":1.0,"requires_confirmation":false,"missing_fields":[]}'
 )
 
 _QUERY = r"(?P<query>[\w .&/-]{1,255}?)"
@@ -123,7 +236,10 @@ def _plan(*actions: Action) -> ActionPlan:
         if getattr(action, field) is None
     )
     return ActionPlan(
-        confidence=1.0, actions=actions, missing_fields=missing, needs_confirmation=True,
+        confidence=1.0, actions=actions, missing_fields=missing,
+        needs_confirmation=all(
+            CONFIRMATION_POLICY[action.type.replace("_", ".")] for action in actions
+        ),
     )
 
 
@@ -177,7 +293,7 @@ class IntentParser:
         self.llm = llm
         self.fallback = fallback
 
-    def parse(self, text: str) -> ActionPlan:
+    def parse(self, text: str) -> ActionPlan | IntentDecision:
         if not 0 < len(text) <= MAX_INPUT_LENGTH or text.lstrip().startswith("/"):
             raise Clarification("Podaj krótkie polecenie (maks. 1000 znaków).")
         plan = deterministic_plan(text)
@@ -186,7 +302,7 @@ class IntentParser:
         if self.llm is None:
             raise Clarification(
                 "Doprecyzuj polecenie, np. „dodaj PKO do watcha” lub "
-                "„kupiłem 5 akcji PKO po 51,20 PLN”. Pytania kieruj przez /ask."
+                "„kupiłem 5 akcji PKO po 51,20 PLN”. Możesz też użyć /ask lub /portfolio."
             )
         try:
             return self._model_plan(self.llm, text)
@@ -211,7 +327,7 @@ class IntentParser:
             raise ServiceError("Intent model failed", "response", component="IntentParser")
         if not isinstance(raw, str) or len(raw) > 16000:
             raise Clarification("Nieprawidłowy plan. Podaj symbol i działanie ponownie.")
-        return ActionPlan.model_validate_json(raw)
+        return TypeAdapter(IntentDecision | ActionPlan).validate_json(raw)
 
 
 def _normalized(value: str) -> str:
@@ -301,7 +417,9 @@ def prepare_plan(
             )
     return ActionPlan(
         confidence=plan.confidence, actions=actions,
-        missing_fields=(), needs_confirmation=True,
+        missing_fields=(), needs_confirmation=all(
+            CONFIRMATION_POLICY[action.type.replace("_", ".")] for action in actions
+        ),
     )
 
 

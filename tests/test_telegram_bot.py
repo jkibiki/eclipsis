@@ -10,7 +10,7 @@ from models import Instrument, PriceHistory
 from services.llm import GeminiAPIWebSearchEngine, OllamaLLMService
 from services.error_handling import RetryPolicy
 from services.llm.base import ServiceError, ServiceTimeoutError
-from services.telegram_actions import prepare_plan
+from services.telegram_actions import IntentParser, prepare_plan
 from telegram_bot import (
     BackendClient, BackendError, Confirmations, Settings, TelegramApiError, TelegramClient,
     _ask_question, _format_list, _format_price, handle_callback, handle_message, main,
@@ -91,6 +91,89 @@ def telegram_message(text="/start", user_id=42, chat_type="private"):
         "chat": {"id": 100, "type": chat_type},
         "text": text,
     }
+
+
+def mapped_intent_parser(mapped_method, args=None, **overrides):
+    payload = {
+        "intent": "ask" if mapped_method == "ask.query" else "read",
+        "method": mapped_method, "args": args or {}, "confidence": 0.99,
+        "requires_confirmation": True, "missing_fields": [], **overrides,
+    }
+    return IntentParser(SimpleNamespace(format_response=lambda *_: json.dumps(payload)))
+
+
+@pytest.mark.parametrize("method,command,args", [
+    ("quota.get", "/quota", {}),
+    ("portfolio.list", "/portfolio", {}),
+    ("watchlist.list", "/watchlist", {}),
+    ("fx.impact", "/fx", {}),
+    ("currency.exposure", "/exposure", {}),
+    ("daily.run", "/daily", {}),
+    ("daily.run", "/daily portfolio", {"selection": "portfolio"}),
+    ("daily.run", "/daily watchlist", {"selection": "watchlist"}),
+    ("daily.run", "/daily VWCE", {"selection": "VWCE"}),
+])
+def test_unmatched_read_nl_uses_slash_response_without_confirmation(monkeypatch, method, command, args):
+    backend = FakeBackend()
+
+    def report(kind):
+        backend.calls.append(kind)
+        return {"base_currency": "PLN", "total": {"value": "4620", "fx_effect": "220"}}
+
+    backend.fx_impact = lambda: report("fx")
+    backend.currency_exposure = lambda: report("exposure")
+    daily_selections = []
+
+    def daily(send, *, selection):
+        daily_selections.append(selection)
+        send(f"<b>Briefing {selection}</b>")
+
+    monkeypatch.setattr("telegram_bot._run_daily_briefing", daily)
+    monkeypatch.setattr("telegram_bot._quota_status", lambda _: "Status limitów: 12")
+    natural, slash = FakeTelegram(), FakeTelegram()
+    # Read routing must work even when the confirmation store is unavailable.
+    handle_message(
+        telegram_message("Przedstaw mi aktualny stan finansów"), 42, backend, natural,
+        intent_parser=mapped_intent_parser(method, args),
+    )
+    calls = list(backend.calls)
+    backend.calls.clear()
+    handle_message(telegram_message(command), 42, backend, slash)
+    assert natural.messages == slash.messages
+    assert natural.parse_modes == slash.parse_modes
+    assert natural.messages
+    assert all(markup is None for markup in natural.markups)
+    assert backend.calls == calls
+    if method == "daily.run":
+        assert daily_selections == [args.get("selection")] * 2
+
+
+@pytest.mark.parametrize("overrides,expected", [
+    ({"confidence": 0.4}, "pewien"),
+    ({"missing_fields": ["args.selection"]}, "Brakuje"),
+    ({"intent": "clarify", "method": "clarify.request",
+      "args": {"question": "Czy chodzi o listę portfela czy ekspozycję?"}}, "Czy chodzi"),
+])
+def test_nl_clarification_does_not_execute_or_confirm(overrides, expected):
+    backend, telegram, confirmations = FakeBackend(), FakeTelegram(), Confirmations()
+    handle_message(
+        telegram_message("Niejasne polecenie"), 42, backend, telegram, confirmations,
+        intent_parser=mapped_intent_parser("portfolio.list", **overrides),
+    )
+    assert backend.calls == []
+    assert confirmations.pending is None
+    assert telegram.markups == [None]
+    assert expected in telegram.messages[-1][1]
+
+
+def test_nl_read_uses_existing_backend_error_handling():
+    telegram = FakeTelegram()
+    handle_message(
+        telegram_message("Przedstaw moje inwestycje"), 42,
+        FakeBackend(error=BackendError("HTTP 503", 503)), telegram,
+        intent_parser=mapped_intent_parser("portfolio.list"),
+    )
+    assert telegram.messages == [(100, "Błąd backendu: HTTP 503")]
 
 
 def test_unauthorized_user_is_rejected_without_backend_call():
@@ -314,13 +397,16 @@ def test_daily_uses_real_runner_with_mocked_gemini_and_no_local_llm(
         )
 
 
-def test_ask_runs_gemini_then_ollama_end_to_end(monkeypatch):
+@pytest.mark.parametrize("text", ["/ask@eclipsis Dlaczego PKO spada?", "Dlaczego PKO spada?"])
+def test_ask_runs_gemini_then_ollama_end_to_end(monkeypatch, text):
     monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
     calls = []
 
     def respond(request):
         if request.url.host == "generativelanguage.googleapis.com":
             assert request.headers["x-goog-api-key"] == "test-api-key"
+            assert "Dlaczego PKO spada?" in request.content.decode()
+            assert "Model paraphrase" not in request.content.decode()
             calls.append(json.loads(request.content))
             return httpx.Response(200, json={"candidates": [{"content": {
                 "parts": [{"text": "Web answer"}],
@@ -335,8 +421,10 @@ def test_ask_runs_gemini_then_ollama_end_to_end(monkeypatch):
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         search = GeminiAPIWebSearchEngine(client=client)
         llm = OllamaLLMService(client=client)
-        handle_message(telegram_message("/ask@eclipsis Dlaczego PKO spada?"),
-                       42, backend, telegram, web_search=search, llm=llm)
+        handle_message(
+            telegram_message(text), 42, backend, telegram, web_search=search, llm=llm,
+            intent_parser=mapped_intent_parser("ask.query", {"question": "Model paraphrase"}),
+        )
     assert telegram.messages == [(100, "Podsumowanie")]
     assert calls and backend.calls == []
 
@@ -357,7 +445,8 @@ def test_ask_checks_authorization_and_input_before_calling_engines(text, user_id
 
 
 @pytest.mark.parametrize("search_fails", [True, False])
-def test_ask_handles_search_failure_and_local_fallback(search_fails, monkeypatch):
+@pytest.mark.parametrize("text", ["/ask Question", "Question"])
+def test_ask_handles_search_failure_and_local_fallback(search_fails, monkeypatch, text):
     monkeypatch.setenv("RETRY_BACKOFF_SECONDS", "0")
 
     class Search:
@@ -371,8 +460,11 @@ def test_ask_handles_search_failure_and_local_fallback(search_fails, monkeypatch
             raise ServiceError("offline", "connection")
 
     telegram = FakeTelegram()
-    handle_message(telegram_message("/ask Question"), 42, FakeBackend(), telegram,
-                   web_search=Search(), llm=Formatter())
+    handle_message(
+        telegram_message(text), 42, FakeBackend(), telegram,
+        web_search=Search(), llm=Formatter(),
+        intent_parser=mapped_intent_parser("ask.query", {"question": "Question"}),
+    )
     if search_fails:
         # One retry notice for the transient timeout, then the error card.
         assert len(telegram.messages) == 2

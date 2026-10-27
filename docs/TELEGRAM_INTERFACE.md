@@ -140,14 +140,66 @@ Dotychczasowe frazy raportów FX/ekspozycji w `/ask` pozostają obsługiwane.
 Rozwiązanie aliasu zapisuje zdarzenie `nl_alias` z dopasowaną, znormalizowaną
 frazą i komendą; niedopasowane wiadomości nie są logowane w tym zdarzeniu.
 
-Pozostałe wiadomości bez `/` trafiają do ścieżki **intencja → plan → rozpoznanie
-instrumentu → walidacja → potwierdzenie → wykonanie**. Komendy slash zachowują
-dotychczasowe znaczenie; `/portfolio` nadal tylko wyświetla portfel.
-Wiadomość bez dopasowanego aliasu trafia do interpretatora, także gdy
-zaczyna się od słowa `portfolio`, `health` lub `quota`. Nierozpoznana intencja
-wymaga doprecyzowania, nie trafia automatycznie do `/ask`.
+Pozostałe wiadomości bez `/` trafiają do interpretera wszystkich obsługiwanych
+intencji. Zachowane regexy zapisów mają pierwszeństwo przed modelem.
+Komendy slash zachowują dotychczasowe znaczenie; `/portfolio` nadal tylko
+wyświetla portfel. Wiadomość bez dopasowanego aliasu trafia do interpretatora,
+także gdy zaczyna się od słowa `portfolio`, `health` lub `quota`.
+
+| Metoda kanoniczna | Routing | Potwierdzenie |
+|---|---|---|
+| `quota.get`, `fx.impact`, `currency.exposure` | `/quota`, `/fx`, `/exposure` | Nie |
+| `portfolio.list`, `watchlist.list` | `/portfolio`, `/watchlist` | Nie |
+| `daily.run` | `/daily [portfolio\|watchlist\|SYMBOL]` | Nie (nowy briefing zużywa limity) |
+| `ask.query` | `/ask` z oryginalnym pytaniem użytkownika | Nie |
+| `watchlist.add`, `watchlist.remove`, `portfolio.add`, `portfolio.remove` | Plan → rozpoznanie instrumentu → walidacja → confirm/cancel | Tak |
+| `clarify.request` | Pytanie doprecyzowujące | Bez wykonania |
+
+Odczyty i pytania korzystają z tych samych handlerów, formatowania i obsługi
+błędów co komendy slash, również gdy magazyn potwierdzeń jest niedostępny.
+Pytania otwarte i research bez slash są mapowane na `ask.query`; nierozpoznana
+lub niejednoznaczna intencja wymaga doprecyzowania, nie automatycznego researchu.
 `/ask` nie zapisuje zmian. Rozpoznane polecenia zarządzania listami wysłane
 przez `/ask` są odrzucane bez wywołania modelu, z prośbą o wiadomość bez `/ask`.
+
+#### Kontrakt decyzji i policy
+
+`services/telegram_actions.py` definiuje `IntentDecision`:
+
+```json
+{
+  "intent": "read",
+  "method": "portfolio.list",
+  "args": {},
+  "confidence": 0.97,
+  "requires_confirmation": false,
+  "missing_fields": [],
+  "reason": null
+}
+```
+
+`intent` dopuszcza `read | write | ask | clarify`; metoda pochodzi z powyższej
+zamkniętej listy. Argumenty są walidowane osobno dla metody: odczyty mają `{}`,
+`daily.run` opcjonalne `selection`, `ask.query`/`clarify.request` — `question`,
+a zapisy — `instrument_query` i opcjonalny `symbol`; tylko `portfolio.add`
+przyjmuje `quantity`, `avg_price`, `currency`. Nieznane pola na każdym poziomie,
+błędne typy i niezgodność intencji z metodą są odrzucane przez restrykcyjny
+Pydantic. Pewność musi być skończoną liczbą 0–1.
+
+Centralna `CONFIRMATION_POLICY` jest źródłem prawdy: wszystkie dopuszczone
+zapisy/usunięcia (w tym rejestracja `instrument.create` w istniejącym flow
+wyszukiwania) mają `true`, odczyty, `ask` i doprecyzowanie — `false`.
+Backend nadpisuje `requires_confirmation` modelu; model nie wybiera endpointów
+ani nie wykonuje działań. Bezpośrednie `instrument.create` z modelu nie jest
+obsługiwane: rejestracja nadal wymaga zweryfikowanego wyszukiwania i potwierdzenia
+razem z dodaniem do listy. Aktualizacja istniejącej pozycji pozostaje poza MVP.
+
+`confidence < 0.85`, jawna intencja `clarify` lub brak wymaganych danych
+kończą się doprecyzowaniem bez wykonania i bez dodatkowej próby Gemini.
+Braki mają ścieżki `args.quantity` itd.; waluta może być uzupełniona wyłącznie
+z lokalnego katalogu. Zachowano `ActionPlan` dla regexów i maksymalnie czterech
+powiązanych zapisów (pola braków `actions[0].quantity`); taki plan zawsze
+wymaga potwierdzenia. MVP nie łączy odczytu/researchu i zapisu w jednym planie.
 
 Przykłady obsługiwane bez modelu:
 
@@ -184,7 +236,7 @@ Reguły bezpieczeństwa:
   Po zatwierdzeniu i poprawnym zapisie pozycja jest widoczna w `/portfolio`
   oraz wybierana do `/daily`; sam wpis w katalogu lub tekst odpowiedzi AI
   nie tworzy pozycji portfela.
-- Każdy gotowy plan wymaga przycisku **Zatwierdź**, również gdy parser uważa
+- Każdy gotowy plan zapisu wymaga przycisku **Zatwierdź**, również gdy parser uważa
   intencję za pewną. Wykorzystuje ten sam token, właściciela, prywatny czat,
   termin 5 minut i jednorazowe zużycie co `/watch`. Nowa wiadomość naturalnym
   językiem unieważnia poprzednią propozycję nawet wtedy, gdy wymaga doprecyzowania.
