@@ -22,6 +22,8 @@ CONFIRMATION_POLICY = MappingProxyType({
     "portfolio.list": False,
     "watchlist.list": False,
     "daily.run": False,
+    "prices.refresh_now": False,
+    "prices.refresh_yesterday": False,
     "ask.query": False,
     "clarify.request": False,
     "watchlist.add": True,
@@ -187,6 +189,10 @@ PROMPT = (
     "requires_confirmation (bool), missing_fields (array), reason (optional string).\n"
     "Read methods: quota.get, fx.impact, currency.exposure, portfolio.list, watchlist.list "
     "(args={}); daily.run (args.selection=null|portfolio|watchlist|SYMBOL).\n"
+    "Manual price collection (no portfolio changes, no confirmation): "
+    "prices.refresh_now (odśwież ceny, wymuś refresh cen); "
+    "prices.refresh_yesterday (pobierz ceny za wczoraj, uzupełnij wczorajsze ceny). "
+    "Both use intent=read, args={}. Never map yesterday to refresh_now.\n"
     "Write methods: watchlist.add, watchlist.remove, portfolio.add (new holding, not trade), "
     "portfolio.remove (entire holding). args.instrument_query required. Only portfolio.add "
     "has quantity, avg_price, currency. Write requires_confirmation=true; read/ask=false.\n"
@@ -288,6 +294,25 @@ def is_action_request(text: str) -> bool:
         return True
 
 
+def _price_refresh_intent(text: str) -> IntentDecision | None:
+    text = " ".join(text.casefold().strip().rstrip(".!?").split())
+    action = r"(?:odśwież|odswiez|pobierz|uzupełnij|uzupelnij|wymuś refresh|wymus refresh)"
+    match = re.fullmatch(
+        rf"(?:proszę |prosze )?{action} "
+        r"(?:(?:ceny|cen)(?: (?P<day>za wczoraj|wczoraj|teraz))?|"
+        r"(?P<yesterday>wczorajsze) ceny)",
+        text,
+    )
+    if match is None:
+        return None
+    yesterday = match["yesterday"] is not None or match["day"] in {"za wczoraj", "wczoraj"}
+    return IntentDecision(
+        intent="read",
+        method="prices.refresh_yesterday" if yesterday else "prices.refresh_now",
+        args={}, confidence=1.0, requires_confirmation=False, missing_fields=(),
+    )
+
+
 class IntentParser:
     def __init__(self, llm: LocalLLMService | None = None, *, fallback: LocalLLMService | None = None):
         self.llm = llm
@@ -296,6 +321,9 @@ class IntentParser:
     def parse(self, text: str) -> ActionPlan | IntentDecision:
         if not 0 < len(text) <= MAX_INPUT_LENGTH or text.lstrip().startswith("/"):
             raise Clarification("Podaj krótkie polecenie (maks. 1000 znaków).")
+        price_intent = _price_refresh_intent(text)
+        if price_intent is not None:
+            return price_intent
         plan = deterministic_plan(text)
         if plan is not None:
             return plan

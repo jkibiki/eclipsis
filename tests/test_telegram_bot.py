@@ -6,7 +6,9 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from models import Instrument, PriceHistory
+from models import Instrument, PriceHistory, WatchedInstrument
+from main import app
+from prices.service import get_price_provider
 from services.llm import GeminiAPIWebSearchEngine, OllamaLLMService
 from services.error_handling import RetryPolicy
 from services.llm.base import ServiceError, ServiceTimeoutError
@@ -100,6 +102,134 @@ def mapped_intent_parser(mapped_method, args=None, **overrides):
         "requires_confirmation": True, "missing_fields": [], **overrides,
     }
     return IntentParser(SimpleNamespace(format_response=lambda *_: json.dumps(payload)))
+
+
+@pytest.mark.parametrize("text,yesterday", [
+    ("/refresh_prices@eclipsis", False),
+    ("/refresh_prices_yesterday", True),
+    ("odśwież ceny", False),
+    ("wymuś refresh cen", False),
+    ("pobierz ceny za wczoraj", True),
+    ("uzupełnij wczorajsze ceny", True),
+])
+def test_price_refresh_telegram_to_service_and_database(client, db, monkeypatch, text, yesterday):
+    from sqlalchemy import select
+    from test_prices import make_provider
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 10, 3, 0, 1, tzinfo=timezone.utc)
+
+    monkeypatch.setattr("prices.service.datetime", Clock)
+    day = datetime(2026, 10, 2).date()
+    calls = []
+    provider = make_provider({"CDR": {
+        "symbol": "CDR", "close": "150.50", "currency": "PLN", "datetime": day.isoformat(),
+        "meta": {"symbol": "CDR", "currency": "PLN"},
+        "values": [{"datetime": day.isoformat(), "close": "150.50"}],
+    }}, calls)
+    app.dependency_overrides[get_price_provider] = lambda: provider
+    db.add(WatchedInstrument(symbol="CDR"))
+    db.commit()
+    telegram = FakeTelegram()
+
+    handle_message(
+        telegram_message(text), 42, BackendClient("http://testserver", client=client),
+        telegram, intent_parser=IntentParser(),
+    )
+
+    assert len(calls) == 1
+    assert calls[0].url.path == ("/time_series" if yesterday else "/quote")
+    if yesterday:
+        assert calls[0].url.params["start_date"] == day.isoformat()
+    stored = db.scalar(select(PriceHistory).where(PriceHistory.symbol == "CDR"))
+    assert stored is not None
+    assert stored.trading_date == day
+    answer = telegram.messages[-1][1]
+    assert "Zapisano: 1; braki/błędy: 0" in answer
+    assert ("za wczoraj (UTC)" if yesterday else "teraz") in answer
+    assert all(markup is None for markup in telegram.markups)
+
+
+@pytest.mark.parametrize("method,command", [
+    ("prices.refresh_now", "/refresh_prices"),
+    ("prices.refresh_yesterday", "/refresh_prices_yesterday"),
+])
+def test_price_refresh_llm_decision_uses_same_handler(client, method, command):
+    backend = BackendClient("http://testserver", client=client)
+    natural, slash = FakeTelegram(), FakeTelegram()
+    handle_message(
+        telegram_message("Wykonaj kolekcję notowań"), 42, backend, natural,
+        intent_parser=mapped_intent_parser(method),
+    )
+    handle_message(telegram_message(command), 42, backend, slash)
+    assert natural.messages == slash.messages
+    assert "Dostawcy cen są niedostępni" in slash.messages[-1][1]
+
+
+@pytest.mark.parametrize("text", [
+    "/refresh_prices", "/refresh_prices_yesterday", "odśwież ceny", "pobierz ceny za wczoraj",
+])
+@pytest.mark.parametrize("user_id,chat_type", [(7, "private"), (42, "group")])
+def test_price_refresh_rejects_unauthorized_requests(text, user_id, chat_type):
+    handle_message(
+        telegram_message(text, user_id=user_id, chat_type=chat_type),
+        42, object(), FakeTelegram(), intent_parser=IntentParser(),
+    )
+
+
+@pytest.mark.parametrize("command", ["/refresh_prices", "/refresh_prices_yesterday"])
+def test_price_refresh_rejects_arguments_without_backend_call(command):
+    telegram = FakeTelegram()
+    handle_message(telegram_message(command + " AAPL"), 42, object(), telegram)
+    assert "bez argumentów" in telegram.messages[-1][1]
+
+
+@pytest.mark.parametrize("status,expected", [
+    (409, "Odświeżanie cen już trwa"),
+    (503, "Dostawcy cen są niedostępni"),
+    (500, "Wynik odświeżenia może być częściowy lub nieznany"),
+])
+@pytest.mark.parametrize("method", ["refresh_now", "refresh_yesterday"])
+def test_backend_price_refresh_reports_failures_without_retries(status, expected, method):
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(status, json={"detail": "upstream internal details"})
+
+    backend = BackendClient("", client=httpx.Client(
+        base_url="http://backend", transport=httpx.MockTransport(handle),
+    ))
+    with pytest.raises(BackendError, match=expected):
+        getattr(backend, method)()
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("payload", [{}, [], {"failed": []}])
+def test_backend_price_refresh_rejects_invalid_summary(payload):
+    backend = BackendClient("", client=httpx.Client(
+        base_url="http://backend", transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, json=payload),
+        ),
+    ))
+    with pytest.raises(BackendError, match="nieprawidłowe podsumowanie"):
+        backend.refresh_now()
+
+
+@pytest.mark.parametrize("requested,refreshed,failed,expected", [
+    ([], [], [], "Brak śledzonych instrumentów"),
+    (["CDR"], [], [{"symbol": "CDR", "reason": "missing"}], "Nie pobrano: CDR"),
+])
+def test_price_refresh_reports_empty_portfolio_or_missing_quotes(requested, refreshed, failed, expected):
+    backend = SimpleNamespace(refresh_yesterday=lambda: {
+        "requested": requested, "refreshed": refreshed, "failed": failed,
+    })
+    telegram = FakeTelegram()
+    handle_message(telegram_message("/refresh_prices_yesterday"), 42, backend, telegram)
+    assert expected in telegram.messages[-1][1]
+    assert "Zapisano: 0" in telegram.messages[-1][1]
 
 
 @pytest.mark.parametrize("method,command,args", [

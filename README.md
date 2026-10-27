@@ -367,6 +367,31 @@ The bot supports `/start`, `/health`, `/portfolio`, `/watchlist`, `/watch SYMBOL
 and `/unwatch SYMBOL`. Watchlist mutations require explicit inline confirmation
 within five minutes. Lists include stored price source, quote/fetch times (UTC),
 and an explicit daily-data freshness or missing-data status; these are not live quotes.
+
+Manual price collection (authorized user, private chat only; no confirmation):
+
+- `/refresh_prices`: force collection of the latest available daily prices now.
+  NL equivalents: “odśwież ceny”, “wymuś refresh cen”, “odśwież ceny teraz”.
+- `/refresh_prices_yesterday`: fetch/update prices for the previous calendar day
+  in UTC, including required FX rates. NL equivalents: “pobierz ceny za wczoraj”,
+  “uzupełnij wczorajsze ceny”, “odśwież ceny za wczoraj”.
+
+These commands take no arguments and work through the same handlers as NL intents
+`prices.refresh_now` and `prices.refresh_yesterday`. Collection can take several
+minutes due to provider throttling; concurrent refreshes are rejected. Replies
+report saved quotes and missing/failed symbols. A non-trading day or unavailable
+historical quote is reported as missing, never replaced with a different day's price.
+“Now” does not promise live/intraday quotes.
+
+Integration modules: `telegram_bot.py`, `services/telegram_actions.py`,
+`routes/prices.py` (`POST /prices/refresh`, `POST /prices/refresh-yesterday`),
+and `prices/service.py`, `prices/router.py`, `prices/providers.py`.
+Tests (mocked providers and isolated test database; no live Telegram calls):
+
+```sh
+python -m pytest -q tests/test_prices.py tests/test_price_providers.py tests/test_price_integration.py tests/test_telegram_bot.py tests/test_telegram_actions.py tests/test_telegram_aliases.py
+```
+
 On Raspberry Pi, the deploy workflow runs the Telegram poller as a host
 `systemd --user` service so Selenium can use the desktop Chromium profile. It
 does not start the legacy Compose `telegram` profile. Check it with

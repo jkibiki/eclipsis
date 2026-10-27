@@ -67,6 +67,75 @@ def csv_quote(day="2026-10-02", close="51.20"):
     )
 
 
+def test_twelve_data_historical_quote_requests_exact_day_and_never_uses_latest():
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(200, json={
+            "meta": {"symbol": "EUR/PLN", "currency_quote": "PLN"},
+            "values": [{"datetime": "2026-10-02", "close": "4.25"}],
+        })
+
+    provider = TwelveDataProvider(
+        "test-key", requests_per_minute=0,
+        client=httpx.Client(transport=httpx.MockTransport(handle)),
+    )
+    day = date(2026, 10, 2)
+    quote = provider.get_exchange_rate("EUR", "PLN", trading_date=day)
+    assert quote.trading_date == day
+    assert quote.price == Decimal("4.25")
+    assert calls[0].url.path == "/time_series"
+    assert dict(calls[0].url.params) == {
+        "symbol": "EUR/PLN", "interval": "1day", "adjust": "none",
+        "start_date": "2026-10-02", "end_date": "2026-10-02",
+    }
+    with pytest.raises(PriceProviderError):
+        provider.get_daily_quote("EUR/PLN", trading_date=date(2026, 10, 4))
+
+
+def test_stooq_historical_quote_requests_exact_day():
+    calls = []
+    day = date(2026, 10, 2)
+    quote = stooq(csv_quote(), calls).get_daily_quote("PKO.WA", trading_date=day)
+    assert quote.trading_date == day
+    assert calls[0].url.params["d1"] == calls[0].url.params["d2"] == "20261002"
+    with pytest.raises(PriceProviderError):
+        stooq(csv_quote()).get_daily_quote("PKO.WA", trading_date=date(2026, 10, 4))
+
+
+def test_yahoo_historical_quote_filters_exact_day_and_bounds_request():
+    import pandas as pd
+
+    ticker = Mock()
+    ticker.history.return_value = pd.DataFrame(
+        {"Close": [123, 456]}, index=pd.to_datetime(["2026-10-01", "2026-10-02"]),
+    )
+    ticker._price_history._history_metadata = {"currency": "USD"}
+    provider = YFinanceProvider(ticker_factory=lambda _: ticker, requests_per_minute=0)
+    quote = provider.get_daily_quote("AAPL", trading_date=date(2026, 10, 1))
+    assert quote.price == Decimal("123")
+    assert quote.trading_date == date(2026, 10, 1)
+    ticker.history.assert_called_once_with(
+        start="2026-10-01", end="2026-10-02", interval="1d",
+        auto_adjust=False, timeout=10, raise_errors=True,
+    )
+    with pytest.raises(PriceProviderError):
+        provider.get_daily_quote("AAPL", trading_date=date(2026, 10, 4))
+
+
+def test_historical_router_falls_back_on_wrong_date_and_passes_date_to_provider():
+    twelve = adapter(daily(source="twelvedata"))
+    yahoo = adapter(daily(timestamp=datetime(2026, 10, 1)))
+    day = date(2026, 10, 1)
+    quote = router({"twelvedata": twelve, "yfinance": yahoo}).get_daily_quote(
+        "AAPL", trading_date=day,
+    )
+    assert quote.trading_date == day
+    twelve.get_daily_quote.assert_called_once_with("AAPL", trading_date=day)
+    yahoo.get_daily_quote.assert_called_once_with("AAPL", trading_date=day)
+
+
 @pytest.mark.parametrize(
     ("symbol", "mapped", "currency"),
     [("PKO.WA", "pko", "PLN"), ("vwce.de", "vwce.de", "EUR")],
