@@ -2,6 +2,20 @@
 
 Ostatnia aktualizacja: 2026-10-27.
 
+- 2026-10-27: rozszerzony routing NL Telegram: restrykcyjny `IntentDecision`
+  i centralna `CONFIRMATION_POLICY`. Odczyty i pytania korzystają z handlerów
+  slash bez confirm; zapisy zachowują plan i confirm/cancel. Regexy oraz
+  fallback local → Gemini tylko przy błędzie/niepoprawnym JSON/schemacie
+  pozostają; niska pewność i braki wymagają doprecyzowania bez fallbacku.
+  Zachowano wieloetapowe `ActionPlan`; rejestracja instrumentu nadal tylko
+  przez zweryfikowane wyszukiwanie i potwierdzony plan, bez nowych aktualizacji.
+  Python 3.12, izolowany SQLite: moduły Telegram, formatowanie i kontrakty
+  briefingów — 422 passed; `python -m pytest -q` — 1244 passed.
+  Smoke offline: odczyt/ask bez confirm, zapis z confirm, niska pewność
+  bez wykonania. `git diff --check` i skan sekretów czyste; przegląd kodu
+  bez istotnych uwag. Bez nowych zależności, wywołań live i wdrożenia na Pi;
+  PostgreSQL i jakość/latencja rzeczywistych modeli nie były testowane.
+
 - 2026-10-27: deterministyczne aliasy Telegram dla `/daily` (obie listy lub
   wybrana lista), `/fx`, `/exposure` i `/quota`, przed parserem mutacji.
   Komendy slash i dotychczasowe raporty w `/ask` zachowuja pierwszenstwo.

@@ -13,7 +13,8 @@ from services.llm.base import ServiceError
 from services.llm.factory import LOCAL_LLM_ENGINES, llm_factory
 from services.llm.usage_ledger import current_search_purpose
 from services.telegram_actions import (
-    ActionPlan, Clarification, IntentParser, deterministic_plan, prepare_plan,
+    ActionPlan, Clarification, CONFIRMATION_POLICY, IntentDecision, IntentParser,
+    deterministic_plan, prepare_plan,
 )
 from telegram_bot import BackendClient, BackendError, Confirmations, handle_callback, handle_message
 from test_telegram_bot import FakeTelegram, callback_for, telegram_message
@@ -69,6 +70,125 @@ def model_plan(**overrides):
         "needs_confirmation": True,
         **overrides,
     })
+
+
+def model_decision(**overrides):
+    return json.dumps({
+        "intent": "read", "method": "portfolio.list", "args": {},
+        "confidence": 0.99, "requires_confirmation": False, "missing_fields": [],
+        **overrides,
+    })
+
+
+@pytest.mark.parametrize("method,args,expected", [
+    ("quota.get", {}, False),
+    ("fx.impact", {}, False),
+    ("currency.exposure", {}, False),
+    ("portfolio.list", {}, False),
+    ("watchlist.list", {}, False),
+    ("daily.run", {"selection": "portfolio"}, False),
+    ("ask.query", {"question": "Dlaczego kurs spada?"}, False),
+    ("watchlist.add", {"instrument_query": "PKO"}, True),
+    ("watchlist.remove", {"instrument_query": "PKO"}, True),
+    ("portfolio.add", {"instrument_query": "PKO", "quantity": 5, "avg_price": 51.2}, True),
+    ("portfolio.remove", {"instrument_query": "PKO"}, True),
+])
+def test_method_policy_overrides_model_confirmation(method, args, expected):
+    intent = "write" if expected else "ask" if method == "ask.query" else "read"
+    decision = IntentDecision.model_validate_json(model_decision(
+        intent=intent, method=method, args=args, requires_confirmation=not expected,
+    ))
+    assert decision.requires_confirmation is expected
+    assert CONFIRMATION_POLICY[method] is expected
+
+
+@pytest.mark.parametrize("overrides", [
+    {"endpoint": "/portfolio"},
+    {"args": {"endpoint": "/portfolio"}},
+    {"args": []},
+    {"method": "execute_sql"},
+    {"method": "instrument.create", "intent": "write"},
+    {"method": "portfolio.remove"},
+    {"confidence": True},
+    {"confidence": float("nan")},
+    {"confidence": 1.1},
+    {"requires_confirmation": "false"},
+    {"method": "daily.run", "args": {"selection": "portfolio /watch PKO"}},
+    {"method": "ask.query", "intent": "ask", "args": {"question": 123}},
+    {"method": "watchlist.add", "intent": "write", "args": {"instrument_query": "PKO", "quantity": 5}},
+    {"method": "portfolio.add", "intent": "write", "args": {"quantity": True}},
+])
+def test_intent_decision_rejects_untrusted_schema(overrides):
+    with pytest.raises(ValidationError):
+        IntentDecision.model_validate_json(model_decision(**overrides))
+
+
+@pytest.mark.parametrize("reply", [
+    ServiceError("local timeout", "timeout"),
+    "",
+    "not JSON",
+    model_decision(args={"extra": True}),
+])
+def test_intent_decision_fallback_on_local_failure_only(reply):
+    local, cloud = Model(reply), Model(model_decision())
+    decision = IntentParser(local, fallback=cloud).parse("Przedstaw stan moich inwestycji")
+    assert decision.method == "portfolio.list"
+    assert len(local.calls) == len(cloud.calls) == 1
+
+
+@pytest.mark.parametrize("overrides", [
+    {"confidence": 0.4},
+    {"missing_fields": ["args.selection"], "method": "daily.run"},
+    {"intent": "ask", "method": "ask.query", "args": {}},
+    {"intent": "clarify", "method": "clarify.request", "args": {"question": "Który raport?"}},
+])
+def test_valid_uncertain_decisions_do_not_use_cloud(overrides):
+    local = Model(model_decision(**overrides))
+    cloud = Model(AssertionError("Clarification must not trigger fallback"))
+    decision = IntentParser(local, fallback=cloud).parse("Niejasne polecenie")
+    with pytest.raises(Clarification):
+        decision.check_ready()
+    assert len(local.calls) == 1
+    assert cloud.calls == []
+
+
+def test_model_write_decision_still_requires_confirmation(bot, client):
+    send(bot, "Chcę obserwować PKO BP", intent_parser=IntentParser(Model(model_decision(
+        intent="write", method="watchlist.add", args={"instrument_query": "PKO BP"},
+        requires_confirmation=False,
+    ))))
+    assert bot[2].pending is not None
+    assert client.get("/watchlist").json()["total"] == 0
+    confirm(bot)
+    assert client.get("/watchlist/PKO").status_code == 200
+
+
+@pytest.mark.parametrize("args,missing_fields", [
+    ({}, []),
+    ({"instrument_query": "PKO"}, []),
+    ({"instrument_query": "PKO", "quantity": 5, "avg_price": 51.2}, ["args.quantity"]),
+])
+def test_model_write_missing_data_clarifies_without_cloud(bot, client, args, missing_fields):
+    cloud = Model(AssertionError("Missing data must not trigger fallback"))
+    send(bot, "Chcę zarejestrować zakup", intent_parser=IntentParser(
+        Model(model_decision(
+            intent="write", method="portfolio.add", args=args, missing_fields=missing_fields,
+        )), fallback=cloud,
+    ))
+    assert bot[2].pending is None
+    assert bot[1].markups[-1] is None
+    assert "Brakuje" in bot[1].messages[-1][1]
+    assert client.get("/portfolio").json()["total"] == 0
+    assert cloud.calls == []
+
+
+def test_model_portfolio_decision_can_use_verified_catalog_currency(bot):
+    send(bot, "Zarejestruj zakup PKO", intent_parser=IntentParser(Model(model_decision(
+        intent="write", method="portfolio.add",
+        args={"instrument_query": "PKO", "quantity": 5, "avg_price": 51.2},
+        missing_fields=["args.currency"],
+    ))))
+    assert bot[2].pending.plan.actions[0].currency == "PLN"
 
 
 @pytest.fixture
@@ -132,15 +252,15 @@ def test_intent_prompt_is_compact_and_keeps_validated_output_contract():
     model = Model(model_plan())
     IntentParser(model).parse("prosze obserwowac PKO")
     prompt = model.calls[0][1]
-    assert len(prompt) < 1100
+    assert len(prompt) < 2000
     assert '"$defs"' not in prompt
     assert "Omit symbol" in prompt
     assert "never invent" in prompt
     assert "actions[0].quantity" in prompt
-    example = ActionPlan.model_validate_json(prompt.split("Output: ", 1)[1])
-    assert example.needs_confirmation is True
-    assert example.actions[0].type == "portfolio_add"
-    assert example.actions[0].symbol is None
+    example = IntentDecision.model_validate_json(prompt.split("Output: ", 1)[1])
+    assert example.requires_confirmation is False
+    assert example.method == "portfolio.list"
+    assert all(method in prompt for method in CONFIRMATION_POLICY if method != "instrument.create")
 
 
 def test_multi_action_parse_and_missing_fields():
@@ -758,13 +878,15 @@ def test_exact_symbol_takes_priority_over_company_name():
     assert plan.actions[0].symbol == "PKO"
 
 
-def test_confirmation_unavailable_never_invokes_parser(bot, client):
+def test_confirmation_unavailable_blocks_write_after_intent_mapping(bot, client):
     model = Model(model_plan())
     handle_message(
         telegram_message("proszę obserwować PKO"), 42, bot[0], bot[1],
         intent_parser=IntentParser(model),
     )
-    assert model.calls == []
+    assert len(model.calls) == 1
+    assert "Potwierdzenia niedostępne" in bot[1].messages[-1][1]
+    assert bot[1].markups == [None]
     assert client.get("/watchlist").json()["total"] == 0
 
 
