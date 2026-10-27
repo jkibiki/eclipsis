@@ -15,7 +15,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from dotenv import load_dotenv
 
-from schemas import SYMBOL_PATTERN
+from schemas import PriceRefreshResponse, SYMBOL_PATTERN
 
 from services.error_handling import (
     ErrorRateMonitor, RetryPolicy, call_with_retry, check_services, classify, error_cause,
@@ -41,7 +41,8 @@ MAX_MESSAGE_LENGTH = 3900
 CONFIRMATION_TTL = 300
 COMMANDS = (
     "/health, /status, /quota, /portfolio, /fx, /exposure, /watchlist, /watch SYMBOL, "
-    "/unwatch SYMBOL, /ask QUESTION, /daily [portfolio|watchlist|SYMBOL]"
+    "/unwatch SYMBOL, /ask QUESTION, /daily [portfolio|watchlist|SYMBOL], "
+    "/refresh_prices, /refresh_prices_yesterday"
 )
 FORMAT_PROMPT = (
     "Podsumuj materiał dla inwestora po polsku, krótko i czytelnie. "
@@ -195,6 +196,29 @@ class BackendClient:
 
     def prices(self, symbol: str) -> dict[str, Any]:
         return self._get_json(f"/instruments/{quote(symbol, safe='')}/prices?limit=1")
+
+    def refresh_now(self) -> dict[str, Any]:
+        return self._refresh_prices("/prices/refresh")
+
+    def refresh_yesterday(self) -> dict[str, Any]:
+        return self._refresh_prices("/prices/refresh-yesterday")
+
+    def _refresh_prices(self, path: str) -> dict[str, Any]:
+        try:
+            response = self._request("POST", path, timeout=600)
+        except BackendError as exc:
+            if exc.status_code == 409:
+                raise BackendError("Odświeżanie cen już trwa; spróbuj później.", 409) from None
+            if exc.status_code == 503:
+                raise BackendError("Dostawcy cen są niedostępni; sprawdź konfigurację.", 503) from None
+            raise BackendError(
+                f"{exc} Wynik odświeżenia może być częściowy lub nieznany; "
+                "sprawdź ceny przed ponowną próbą.", exc.status_code,
+            ) from None
+        try:
+            return PriceRefreshResponse.model_validate(response.json()).model_dump(mode="json")
+        except ValueError:
+            raise BackendError("Backend zwrócił nieprawidłowe podsumowanie odświeżenia cen.") from None
 
     def mutate_watchlist(self, action: str, symbol: str) -> None:
         try:
@@ -787,6 +811,26 @@ def handle_message(
             answer = _format_list(backend.portfolio(), portfolio=True, backend=backend)
         elif command == "/watchlist":
             answer = _format_list(backend.watchlist(), portfolio=False, backend=backend)
+        elif command in {"/refresh_prices", "/refresh_prices_yesterday"}:
+            if len(text.split()) != 1:
+                telegram.send_message(chat_id, f"Użycie: {command} (bez argumentów).")
+                return
+            yesterday = command == "/refresh_prices_yesterday"
+            context = "za wczoraj (UTC)" if yesterday else "teraz (najnowsze dostępne)"
+            telegram.send_message(chat_id, f"Pobieram ceny {context}; może to potrwać kilka minut.")
+            summary = backend.refresh_yesterday() if yesterday else backend.refresh_now()
+            refreshed, failed = summary["refreshed"], summary["failed"]
+            status = "Zakończono" if not failed else "Zakończono z brakami/błędami"
+            answer = (
+                f"{status} odświeżanie cen {context}. "
+                f"Zapisano: {len(refreshed)}; braki/błędy: {len(failed)}."
+            )
+            if not summary["requested"]:
+                answer += " Brak śledzonych instrumentów."
+            if failed:
+                answer += " Nie pobrano: " + ", ".join(
+                    _clean_text(item["symbol"], 20) for item in failed[:10]
+                ) + ". Dostawca nie zwrócił ceny lub wystąpił błąd."
         elif command == "/daily":
             try:
                 parts = text.split()
@@ -909,6 +953,8 @@ def _propose_natural_action(
                     "portfolio.list": "/portfolio",
                     "watchlist.list": "/watchlist",
                     "daily.run": "/daily",
+                    "prices.refresh_now": "/refresh_prices",
+                    "prices.refresh_yesterday": "/refresh_prices_yesterday",
                     "ask.query": "/ask",
                 }
                 command = commands[decision.method]

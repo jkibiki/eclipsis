@@ -87,6 +87,8 @@ def model_decision(**overrides):
     ("portfolio.list", {}, False),
     ("watchlist.list", {}, False),
     ("daily.run", {"selection": "portfolio"}, False),
+    ("prices.refresh_now", {}, False),
+    ("prices.refresh_yesterday", {}, False),
     ("ask.query", {"question": "Dlaczego kurs spada?"}, False),
     ("watchlist.add", {"instrument_query": "PKO"}, True),
     ("watchlist.remove", {"instrument_query": "PKO"}, True),
@@ -114,6 +116,8 @@ def test_method_policy_overrides_model_confirmation(method, args, expected):
     {"confidence": 1.1},
     {"requires_confirmation": "false"},
     {"method": "daily.run", "args": {"selection": "portfolio /watch PKO"}},
+    {"method": "prices.refresh_now", "args": {"symbol": "PKO"}},
+    {"method": "prices.refresh_yesterday", "args": {"date": "2026-10-02"}},
     {"method": "ask.query", "intent": "ask", "args": {"question": 123}},
     {"method": "watchlist.add", "intent": "write", "args": {"instrument_query": "PKO", "quantity": 5}},
     {"method": "portfolio.add", "intent": "write", "args": {"quantity": True}},
@@ -121,6 +125,35 @@ def test_method_policy_overrides_model_confirmation(method, args, expected):
 def test_intent_decision_rejects_untrusted_schema(overrides):
     with pytest.raises(ValidationError):
         IntentDecision.model_validate_json(model_decision(**overrides))
+
+
+@pytest.mark.parametrize("text,method", [
+    ("odśwież ceny", "prices.refresh_now"),
+    ("wymuś refresh cen", "prices.refresh_now"),
+    ("Proszę odśwież ceny teraz!", "prices.refresh_now"),
+    ("odswiez ceny", "prices.refresh_now"),
+    ("pobierz ceny za wczoraj", "prices.refresh_yesterday"),
+    ("uzupełnij wczorajsze ceny", "prices.refresh_yesterday"),
+    ("odśwież ceny za wczoraj", "prices.refresh_yesterday"),
+    ("uzupelnij wczorajsze ceny", "prices.refresh_yesterday"),
+])
+def test_price_intents_are_deterministic_without_model_calls(text, method):
+    model = Model(AssertionError("Model must not be used"))
+    decision = IntentParser(model).parse(text)
+    decision.check_ready()
+    assert decision.method == method
+    assert decision.args == {}
+    assert not decision.requires_confirmation
+    assert not model.calls
+
+
+@pytest.mark.parametrize("text", [
+    "nie odświeżaj cen", "czy można odświeżyć ceny?", "pobierz ceny za jutro",
+    "pobierz ceny za wczoraj i usuń portfel",
+])
+def test_unmatched_price_phrases_do_not_execute_deterministic_refresh(text):
+    with pytest.raises(Clarification):
+        IntentParser().parse(text)
 
 
 @pytest.mark.parametrize("reply", [

@@ -6,7 +6,7 @@ import os
 import re
 import threading
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import select
@@ -18,6 +18,7 @@ from models import Instrument, Portfolio, PriceHistory, WatchedInstrument
 from prices.fx import _register_pairs, ensure_fx_pairs, instrument_currencies
 from prices.providers import (
     TWELVE_DATA_FREE_REQUESTS_PER_MINUTE,
+    MissingPriceDataError,
     PriceProviderError,
     PriceQuote,
     ProviderConfigurationError,
@@ -225,6 +226,8 @@ def refresh_prices(
     provider: TwelveDataProvider | PriceProviderRouter,
     base_currency: str | None = None,
     symbols: list[str] | None = None,
+    *,
+    trading_date: date | None = None,
 ) -> RefreshSummary:
     """Fetch and store daily prices; a provider error for one symbol does not
     stop the others. The router handles provider cooldowns and fallback.
@@ -233,9 +236,24 @@ def refresh_prices(
     if not _refresh_lock.acquire(blocking=False):
         raise RefreshInProgressError("A price refresh is already running")
     try:
-        return _refresh(db, provider, base_currency or get_base_currency(), symbols)
+        return _refresh(db, provider, base_currency or get_base_currency(), symbols, trading_date)
     finally:
         _refresh_lock.release()
+
+
+def refresh_now(
+    db: Session, provider: TwelveDataProvider | PriceProviderRouter,
+    base_currency: str | None = None,
+) -> RefreshSummary:
+    return refresh_prices(db, provider, base_currency)
+
+
+def refresh_yesterday(
+    db: Session, provider: TwelveDataProvider | PriceProviderRouter,
+    base_currency: str | None = None,
+) -> RefreshSummary:
+    yesterday = datetime.now(timezone.utc).date() - timedelta(days=1)
+    return refresh_prices(db, provider, base_currency, trading_date=yesterday)
 
 
 def _refresh(
@@ -243,7 +261,9 @@ def _refresh(
     provider: TwelveDataProvider | PriceProviderRouter,
     base_currency: str,
     symbols: list[str] | None,
+    trading_date: date | None,
 ) -> RefreshSummary:
+    date_args = {"trading_date": trading_date} if trading_date is not None else {}
     summary = RefreshSummary(base_currency=base_currency, started_at=_utcnow())
     summary.requested = symbols if symbols is not None else tracked_symbols(db)
     known_currencies = _known_currencies(db)
@@ -278,6 +298,8 @@ def _refresh(
         try:
             with instrument_log_context(symbol, names.get(symbol)):
                 quote = fetcher()
+                if trading_date is not None and quote.trading_date != trading_date:
+                    raise MissingPriceDataError("No price for the requested trading date")
         except RateLimitError as exc:
             rate_limited = True
             logger.warning(
@@ -327,7 +349,7 @@ def _refresh(
         from_currency, to_currency = pair.split("/")
         quote = fetch(
             pair,
-            lambda: provider.get_exchange_rate(from_currency, to_currency),
+            lambda: provider.get_exchange_rate(from_currency, to_currency, **date_args),
             to_currency,
         )
         if (
@@ -343,7 +365,7 @@ def _refresh(
             fetch(
                 cross_pair,
                 lambda source_currency=source_currency, quote_currency=quote_currency:
-                    provider.get_exchange_rate(source_currency, quote_currency),
+                    provider.get_exchange_rate(source_currency, quote_currency, **date_args),
                 quote_currency,
             )
 
@@ -364,7 +386,7 @@ def _refresh(
             else:
                 fetch(
                     symbol,
-                    lambda symbol=symbol: provider.get_daily_quote(symbol),
+                    lambda symbol=symbol: provider.get_daily_quote(symbol, **date_args),
                     known_currencies.get(symbol),
                 )
         ensure_fx_pairs(db, needed_currencies)

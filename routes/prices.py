@@ -10,7 +10,8 @@ from prices.service import (
     RefreshSummary,
     get_base_currency,
     get_price_provider,
-    refresh_prices,
+    refresh_now,
+    refresh_yesterday,
 )
 from schemas import PriceRefreshResponse
 
@@ -28,6 +29,19 @@ def refresh(
     """Fetch the latest daily price of every portfolio and watchlist symbol
     (plus FX rates to the base currency). Partial failures are reported in
     ``failed``; requests are throttled separately for each provider."""
+    return _run_refresh(db, provider, refresh_now)
+
+
+@router.post("/refresh-yesterday", response_model=PriceRefreshResponse)
+def refresh_previous_day(
+    db: Session = Depends(get_db),
+    provider: TwelveDataProvider | PriceProviderRouter | None = Depends(get_price_provider),
+) -> RefreshSummary:
+    """Fetch prices for yesterday (UTC), without substituting other trading dates."""
+    return _run_refresh(db, provider, refresh_yesterday)
+
+
+def _run_refresh(db, provider, action) -> RefreshSummary:
     if provider is None:
         logger.warning(
             "Price refresh rejected: provider not configured",
@@ -38,7 +52,7 @@ def refresh(
             detail=NOT_CONFIGURED_DETAIL,
         )
     try:
-        return refresh_prices(db, provider, get_base_currency())
+        return action(db, provider, get_base_currency())
     except RefreshInProgressError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

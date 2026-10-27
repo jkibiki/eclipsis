@@ -315,17 +315,22 @@ class TwelveDataProvider:
             raise ProviderNetworkError(detail)
         raise PriceProviderError(detail)
 
-    def get_daily_quote(self, symbol: str) -> PriceQuote:
+    def get_daily_quote(self, symbol: str, *, trading_date: date | None = None) -> PriceQuote:
         """Return the latest daily close for a stock, ETF or forex pair."""
         symbol = validate_symbol(symbol)
-        payload = self._request("/quote", {"symbol": symbol, "interval": "1day"})
+        payload = self._request("/quote", {"symbol": symbol, "interval": "1day"}) if trading_date is None else {}
         if "symbol" in payload:
             returned_symbol = payload["symbol"]
             if not isinstance(returned_symbol, str) or returned_symbol.strip().upper() != symbol:
                 raise InvalidResponseError("Twelve Data returned a different symbol")
-        if payload.get("is_market_open") is True:
+        if trading_date is not None or payload.get("is_market_open") is True:
+            params = {"symbol": symbol, "interval": "1day", "adjust": "none"}
+            if trading_date is None:
+                params["outputsize"] = "3"
+            else:
+                params.update(start_date=trading_date.isoformat(), end_date=trading_date.isoformat())
             bars = self._request(
-                "/time_series", {"symbol": symbol, "interval": "1day", "outputsize": "3", "adjust": "none"},
+                "/time_series", params,
             )
             meta = bars.get("meta")
             values = bars.get("values")
@@ -340,7 +345,10 @@ class TwelveDataProvider:
                 if not isinstance(bar, dict):
                     raise InvalidResponseError("Invalid Twelve Data historical bar")
                 timestamp = _parse_timestamp(bar, symbol)
-                if timestamp.date() < self._today():
+                if (
+                    timestamp.date() == trading_date if trading_date is not None
+                    else timestamp.date() < self._today()
+                ):
                     completed.append((timestamp, bar))
             if not completed:
                 raise MissingPriceDataError("Twelve Data has no completed daily close")
@@ -360,9 +368,13 @@ class TwelveDataProvider:
             source=self.source,
         )
 
-    def get_exchange_rate(self, from_currency: str, to_currency: str) -> PriceQuote:
+    def get_exchange_rate(
+        self, from_currency: str, to_currency: str, *, trading_date: date | None = None,
+    ) -> PriceQuote:
         """Return the daily rate: 1 ``from_currency`` = rate ``to_currency``."""
-        quote = self.get_daily_quote(f"{from_currency}/{to_currency}")
+        quote = self.get_daily_quote(
+            f"{from_currency}/{to_currency}", **({"trading_date": trading_date} if trading_date else {}),
+        )
         return PriceQuote(
             symbol=quote.symbol,
             price=quote.price,
@@ -393,7 +405,7 @@ class StooqProvider:
     def close(self) -> None:
         self._client.close()
 
-    def get_daily_quote(self, symbol: str) -> PriceQuote:
+    def get_daily_quote(self, symbol: str, *, trading_date: date | None = None) -> PriceQuote:
         symbol = validate_symbol(symbol)
         ticker, separator, exchange = symbol.rpartition(".")
         if not separator or exchange not in self._currencies or "/" in symbol:
@@ -402,14 +414,15 @@ class StooqProvider:
             raise SymbolNotFoundError("Stooq does not support nested Warsaw suffixes")
         mapped = ticker.lower() if exchange == "WA" else symbol.lower()
         today = self._today()
-        earliest = today - timedelta(days=31)
+        earliest = trading_date or today - timedelta(days=31)
+        latest = trading_date or today - timedelta(days=1)
         self._limiter.wait()
         try:
             response = self._client.get(
                 "https://stooq.pl/q/d/l/",
                 params={
                     "s": mapped, "i": "d", "d1": earliest.strftime("%Y%m%d"),
-                    "d2": (today - timedelta(days=1)).strftime("%Y%m%d"),
+                    "d2": latest.strftime("%Y%m%d"),
                 },
                 timeout=self._timeout,
             )
@@ -435,7 +448,7 @@ class StooqProvider:
                 if row["Close"] in ("N/D", "-", ""):
                     raise SymbolNotFoundError("Stooq has no daily data")
                 day = date.fromisoformat(row["Date"])
-                if len(row["Date"]) != 10 or not earliest <= day < today:
+                if len(row["Date"]) != 10 or not earliest <= day <= latest:
                     raise InvalidResponseError("Invalid Stooq trading date")
                 bars.append((day, _parse_price(row["Close"], symbol)))
             day, price = max(bars, key=lambda bar: bar[0])
@@ -507,15 +520,19 @@ class YFinanceProvider:
         except (KeyError, TypeError, ValueError, OverflowError, OSError, ZoneInfoNotFoundError):
             return False
 
-    def get_daily_quote(self, symbol: str) -> PriceQuote:
+    def get_daily_quote(self, symbol: str, *, trading_date: date | None = None) -> PriceQuote:
         symbol = validate_symbol(symbol)
         if "/" in symbol:
             raise SymbolNotFoundError("Yahoo forex is not supported")
         self._limiter.wait()
         try:
             ticker = self._ticker(symbol)
+            period = {"period": "1mo"} if trading_date is None else {
+                "start": trading_date.isoformat(),
+                "end": (trading_date + timedelta(days=1)).isoformat(),
+            }
             history = ticker.history(
-                period="1mo", interval="1d", auto_adjust=False,
+                **period, interval="1d", auto_adjust=False,
                 timeout=10, raise_errors=True,
             )
             if history.empty:
@@ -535,8 +552,11 @@ class YFinanceProvider:
             candidates = [
                 (index.date(), row["Close"])
                 for index, row in history.iterrows()
-                if index.date() < self._today()
-                or (index.date() == self._today() and self._completed_today(metadata, index.date()))
+                if (
+                    index.date() == trading_date if trading_date is not None else
+                    index.date() < self._today()
+                    or (index.date() == self._today() and self._completed_today(metadata, index.date()))
+                )
             ]
             if not candidates:
                 raise MissingPriceDataError("Yahoo has no completed daily close")

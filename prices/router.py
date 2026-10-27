@@ -95,7 +95,7 @@ class PriceProviderRouter:
             return "invalid_response"
         return "missing_or_provider_error"
 
-    def get_daily_quote(self, symbol: str) -> PriceQuote:
+    def get_daily_quote(self, symbol: str, *, trading_date: date | None = None) -> PriceQuote:
         symbol = validate_symbol(symbol)
         label = instrument_label(symbol)
         errors: list[PriceProviderError] = []
@@ -112,7 +112,11 @@ class PriceProviderRouter:
                 continue
             for attempt in range(self.max_retries + 1):
                 try:
-                    quote = self._validate(provider.get_daily_quote(symbol), symbol, source)
+                    quote = self._validate(provider.get_daily_quote(
+                        symbol, **({"trading_date": trading_date} if trading_date else {}),
+                    ), symbol, source)
+                    if trading_date is not None and quote.trading_date != trading_date:
+                        raise InvalidResponseError("Provider returned a different trading date")
                     logger.info(
                         "Price quote provider=%s source=%s symbol=%s trading_date=%s",
                         source, quote.source, label, quote.trading_date.isoformat(),
@@ -144,5 +148,9 @@ class PriceProviderRouter:
         reasons = ", ".join(sorted({self._reason(error) for error in errors}))
         raise PriceProviderError(f"No daily quote for {symbol} ({reasons})") from None
 
-    def get_exchange_rate(self, from_currency: str, to_currency: str) -> PriceQuote:
-        return self.get_daily_quote(f"{from_currency}/{to_currency}")
+    def get_exchange_rate(
+        self, from_currency: str, to_currency: str, *, trading_date: date | None = None,
+    ) -> PriceQuote:
+        return self.get_daily_quote(
+            f"{from_currency}/{to_currency}", **({"trading_date": trading_date} if trading_date else {}),
+        )

@@ -1,5 +1,5 @@
 from collections.abc import Callable, Generator
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import httpx
@@ -28,6 +28,7 @@ from prices.service import (
     get_price_provider,
     latest_fx_rate,
     refresh_prices,
+    refresh_yesterday,
 )
 
 
@@ -386,6 +387,90 @@ def test_refresh_endpoint_requires_api_key(client: TestClient) -> None:
 
     assert response.status_code == 503
     assert "TWELVE_DATA_API_KEY" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("now,yesterday", [
+    (datetime(2026, 1, 1, 0, 1, tzinfo=timezone.utc), date(2025, 12, 31)),
+    (datetime(2024, 3, 1, tzinfo=timezone.utc), date(2024, 2, 29)),
+    (datetime(2026, 10, 25, 0, 1, tzinfo=timezone.utc), date(2026, 10, 24)),
+])
+def test_refresh_yesterday_uses_utc_calendar_day_and_updates_history(db, monkeypatch, now, yesterday):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz is timezone.utc
+            return now
+
+    monkeypatch.setattr("prices.service.datetime", Clock)
+    calls = []
+    responses = {
+        symbol: {"meta": {"symbol": symbol, "currency": currency}, "values": [{
+            "datetime": yesterday.isoformat(), "close": close,
+        }]}
+        for symbol, currency, close in [("AAPL", "USD", "227.79"), ("USD/PLN", "PLN", "3.95")]
+    }
+    db.add(WatchedInstrument(symbol="AAPL"))
+    db.commit()
+    provider = make_provider(responses, calls)
+
+    first = refresh_yesterday(db, provider)
+    second = refresh_yesterday(db, provider)
+
+    assert not first.failed and not second.failed
+    assert {q.symbol for q in first.refreshed} == {"AAPL", "USD/PLN"}
+    assert all(q.trading_date == yesterday for q in first.refreshed)
+    assert len(list(db.scalars(select(PriceHistory)))) == 2
+    for request in calls:
+        assert request.url.path == "/time_series"
+        assert request.url.params["start_date"] == yesterday.isoformat()
+        assert request.url.params["end_date"] == yesterday.isoformat()
+
+
+@pytest.mark.parametrize("path", ["/prices/refresh", "/prices/refresh-yesterday"])
+def test_manual_refresh_endpoints_share_configuration_and_lock_errors(client, use_provider, path):
+    assert client.post(path).status_code == 503
+    use_provider({})
+    with _refresh_lock:
+        assert client.post(path).status_code == 409
+
+
+@pytest.mark.parametrize("path,method", [
+    ("/prices/refresh", "refresh_now"),
+    ("/prices/refresh-yesterday", "refresh_yesterday"),
+])
+def test_manual_refresh_endpoints_call_correct_service(client, use_provider, monkeypatch, path, method):
+    from prices.service import RefreshSummary
+
+    provider = use_provider({})
+    calls = []
+
+    def action(db, supplied_provider, base_currency):
+        calls.append((supplied_provider, base_currency))
+        return RefreshSummary(
+            base_currency=base_currency, started_at=datetime(2026, 10, 5),
+            finished_at=datetime(2026, 10, 5),
+        )
+
+    monkeypatch.setattr(f"routes.prices.{method}", action)
+    assert client.post(path).status_code == 200
+    assert calls == [(provider, "PLN")]
+
+
+@pytest.mark.parametrize("values", [
+    [],
+    [{"datetime": "2000-01-01", "close": "150.50"}],
+])
+def test_refresh_yesterday_reports_missing_day_without_storing_another_date(client, db, use_provider, values):
+    db.add(WatchedInstrument(symbol="CDR"))
+    db.commit()
+    use_provider({"CDR": {
+        "meta": {"symbol": "CDR", "currency": "PLN"}, "values": values,
+    }})
+    response = client.post("/prices/refresh-yesterday")
+    assert response.status_code == 200
+    assert response.json()["refreshed"] == []
+    assert [item["symbol"] for item in response.json()["failed"]] == ["CDR"]
+    assert db.scalar(select(PriceHistory)) is None
 
 
 def test_refresh_endpoint_and_price_history(
