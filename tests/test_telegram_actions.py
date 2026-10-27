@@ -425,6 +425,50 @@ def test_unknown_portfolio_instrument_uses_grounded_search_and_confirmation(bot,
     assert holding["avg_purchase_price"] == "51.7000"
 
 
+def test_search_confirmed_portfolio_candidate_does_not_require_price_provider(
+    bot, client, monkeypatch,
+):
+    from prices.providers import SymbolNotFoundError
+    from prices.router import PriceProviderRouter
+
+    class UnsupportedProvider:
+        def get_daily_quote(self, symbol):
+            raise SymbolNotFoundError(f"unsupported: {symbol}")
+
+    router = PriceProviderRouter({
+        "yfinance": UnsupportedProvider(), "stooq": UnsupportedProvider(),
+    }, max_retries=0)
+    monkeypatch.setitem(
+        app.dependency_overrides, get_price_provider, lambda: router,
+    )
+    search = InstrumentSearch(json.dumps({
+        "confidence": 0.99, "symbol": "X7PS.DE",
+        "name": "Invesco STOXX Europe 600 Optimised Banks UCITS ETF",
+        "asset_type": "ETF", "currency": "EUR", "exchange": "XETRA",
+    }))
+    model = Model(model_plan(actions=[{
+        "type": "portfolio_add", "instrument_query": "X7PS.DE",
+        "quantity": "3.8813", "avg_price": "241.70", "currency": "EUR",
+    }]))
+    send(
+        bot,
+        "dodaj do portfolio X7PS.DE STOXX Europe 600 Optim Banks ilość 3.8813 "
+        "po cenie 241.70 EUR",
+        llm=model, web_search=search,
+    )
+
+    assert bot[2].pending.catalog_instrument.symbol == "X7PS.DE"
+    assert client.get("/instruments/X7PS.DE").status_code == 404
+    confirm(bot)
+
+    instrument = client.get("/instruments/X7PS.DE").json()
+    holding = client.get("/portfolio/X7PS.DE").json()
+    assert instrument["currency"] == "EUR"
+    assert holding["quantity"] == "3.8813"
+    assert holding["avg_purchase_price"] == "241.7000"
+    assert holding["currency"] == "EUR"
+
+
 @pytest.mark.parametrize("symbol,exchange", [("7XPS.DE", "XETRA"), ("BSP", "OTHER")])
 @pytest.mark.parametrize("template", ["/watch {}", "dodaj {} do watcha"])
 def test_watchlist_add_registers_search_mapping_before_daily(bot, client, session_factory, symbol, exchange, template):
@@ -454,7 +498,7 @@ def test_watchlist_add_registers_search_mapping_before_daily(bot, client, sessio
 @pytest.mark.parametrize("candidate,exchange", [
     ("2B77", "XETRA"), ("2B77", "Deutsche Boerse Xetra"), ("2B77.DE", "XETRA"),
 ])
-def test_xetra_search_candidate_uses_provider_suffix_before_registration(bot, client, monkeypatch, candidate, exchange):
+def test_xetra_search_candidate_registers_without_provider_quote(bot, client, monkeypatch, candidate, exchange):
     from prices.router import PriceProviderRouter
 
     class Provider:
@@ -486,7 +530,7 @@ def test_xetra_search_candidate_uses_provider_suffix_before_registration(bot, cl
     assert bot[2].pending.catalog_instrument.symbol == "2B77.DE"
     assert client.get("/portfolio/2B77.DE").status_code == 404
     confirm(bot)
-    assert provider.symbols == ["2B77.DE"]
+    assert provider.symbols == []
     holding = client.get("/portfolio/2B77.DE").json()
     assert holding["quantity"] == "234.4352"
     assert holding["avg_purchase_price"] == "9.1410"

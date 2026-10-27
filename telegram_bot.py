@@ -152,7 +152,7 @@ class BackendClient:
 
     def create_instrument(self, instrument: InstrumentSuggestion) -> None:
         response = self._request(
-            "POST", "/instruments", json={
+            "POST", "/instruments/manual", json={
                 "symbol": instrument.symbol, "name": instrument.name,
                 "asset_type": instrument.asset_type, "currency": instrument.currency,
             },

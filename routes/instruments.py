@@ -253,6 +253,28 @@ def create_instrument(
     db: Session = Depends(get_db),
     provider: TwelveDataProvider | PriceProviderRouter | None = Depends(get_price_provider),
 ) -> Instrument:
+    return _create_instrument(payload, db, provider, verify_symbol=True)
+
+
+@router.post(
+    "/manual",
+    response_model=InstrumentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_manual_instrument(
+    payload: InstrumentCreate,
+    db: Session = Depends(get_db),
+) -> Instrument:
+    return _create_instrument(payload, db, None, verify_symbol=False)
+
+
+def _create_instrument(
+    payload: InstrumentCreate,
+    db: Session,
+    provider: TwelveDataProvider | PriceProviderRouter | None,
+    *,
+    verify_symbol: bool,
+) -> Instrument:
     label = instrument_label(payload.symbol, payload.name)
     logger.debug("Creating instrument: symbol=%s", label)
     if db.scalar(select(Instrument.id).where(Instrument.symbol == payload.symbol)):
@@ -265,7 +287,7 @@ def create_instrument(
             status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_DETAIL
         )
     _ensure_isin_available(db, payload.isin, "instrument.create", label)
-    provider_currency = _verify_symbol(provider, payload)
+    provider_currency = _verify_symbol(provider, payload) if verify_symbol else None
 
     data = payload.model_dump()
     if provider_currency is not None:

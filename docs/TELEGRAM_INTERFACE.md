@@ -223,8 +223,11 @@ Reguły bezpieczeństwa:
   otrzyma wymyślonego tickera, jeśli nie ma jednoznacznego lokalnego wpisu.
 - Dodawany instrument jest rozpoznawany z katalogu lub wyszukiwany przez
   Google Search. Po zatwierdzeniu kandydata bot najpierw rejestruje instrument
-  przez `POST /instruments`, potem dodaje pozycję. `/watch` używa tej samej
-  ścieżki co tekstowe dodawanie do watchlisty i portfela; `/unwatch` bez zmian.
+  przez `POST /instruments/manual`, potem dodaje pozycję. Ten endpoint nie
+  wymaga obsługi tickera przez providerów cenowych; instrument może być
+  niezaceniony do czasu dostępności notowań. Zwykłe `POST /instruments` nadal
+  weryfikuje symbol przez providerów. `/watch` używa tej samej ścieżki co
+  tekstowe dodawanie do watchlisty i portfela; `/unwatch` bez zmian.
 - Waluta pochodzi z polecenia lub, przy jej braku, z katalogu. Ilość i średnia
   cena nigdy nie są domyślane. Braki są sprawdzane w kodzie niezależnie od
   modelu. Odpowiedź na pytanie uzupełniające to **całe polecenie ponownie**,

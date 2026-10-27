@@ -40,6 +40,12 @@ Ceny pozycji i kursy dobierane są jako ostatnie dostępne **nie później niż*
 granica okna. Raport ekspozycji wymaga tylko ostatniej granicy (`from=null`).
 Brak pomiarów daje `null` w okresie i jawne pozycje `unpriced`.
 
+`POST /instruments` weryfikuje symbol przez skonfigurowane źródła cen. Telegram,
+po potwierdzeniu kandydata z Google Search, używa `POST /instruments/manual`:
+endpoint waliduje metadane i duplikaty, ale nie wymaga obsługi symbolu przez
+providerów. Taka pozycja może pozostać `unpriced`, dopóki źródło cen nie zwróci
+notowania.
+
 `POST /instruments` i `PATCH /instruments/{symbol}` przyjmują opcjonalne
 `nominal_currency` i `economic_currency` (trzyliterowe kody, np. USD i JPY).
 Dotychczasowe `currency` pozostaje walutą kwotowania/legacy; brak nowych pól
