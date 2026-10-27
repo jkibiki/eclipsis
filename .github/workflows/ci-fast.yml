@@ -73,4 +73,5 @@ jobs:
           tests/test_transactions.py
           tests/test_watchlist.py
           tests/test_telegram_formatting.py
+          tests/test_telegram_preview.py
           tests/test_ci_workflows.py
