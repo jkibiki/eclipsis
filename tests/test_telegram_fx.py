@@ -139,9 +139,70 @@ def test_fx_report_is_compact_sorted_and_uses_fixed_name_width():
     assert "WIG20TR Portfelowy" in answer and "BETA" not in answer
     assert "PZU.WA" in answer and "Powszechny Zakład" not in answer
     assert all(symbol not in answer for symbol in ("AAA", "BBB", "CCC", "DDD", "FFF"))
-    assert "\nEUR | Δ +620,00 | C +400,00 | FX +220,00\n\n" in answer
+    assert "\nEUR | Δ +620,00 | C +400,00 | FX +220,00\n---- | ---- | ---- | ----\n" in answer
     rows = [line for line in answer.splitlines() if line.startswith(("Europe", "Core", "World", "Nikkei", "WIG20TR", "PZU.WA"))]
     assert all(len(line) == 51 for line in rows)
+
+
+def test_fx_report_separates_table_and_currency_blocks_without_changing_values():
+    payload = report()
+    payload["auto_added_fx_pairs"] = []
+    numbers = {
+        "status": "priced", "total_change": "-38.49",
+        "price_effect": "-40.50", "fx_effect": "2.01",
+    }
+    payload["positions"] = [
+        {**numbers, "symbol": currency, "currency": currency}
+        for currency in ("PLN", "JPY", "GBP", "EUR")
+    ]
+    payload["by_currency"] = [
+        {**numbers, "currency": currency}
+        for currency in ("PLN", "JPY", "GBP", "EUR")
+    ]
+
+    answer = _format_currency_report(payload, "fx")
+
+    assert answer == "\n".join([
+        "Wpływ FX · PLN",
+        "Okres: 01.10.2026 → 26.10.2026",
+        "Suma: 4 000,00 → 4 620,00 PLN",
+        "Δ +620,00 | C +400,00 | FX +220,00",
+        "",
+        "Nazwa                       Δ          C         FX",
+        "---- | ---- | ---- | ----",
+        "EUR | Δ -38,49 | C -40,50 | FX +2,01",
+        "---- | ---- | ---- | ----",
+        "EUR                    -38,49     -40,50      +2,01",
+        "",
+        "GBP | Δ -38,49 | C -40,50 | FX +2,01",
+        "---- | ---- | ---- | ----",
+        "GBP                    -38,49     -40,50      +2,01",
+        "",
+        "JPY | Δ -38,49 | C -40,50 | FX +2,01",
+        "---- | ---- | ---- | ----",
+        "JPY                    -38,49     -40,50      +2,01",
+        "",
+        "PLN | Δ -38,49 | C -40,50 | FX +2,01",
+        "---- | ---- | ---- | ----",
+        "PLN                    -38,49     -40,50      +2,01",
+    ])
+
+
+def test_fx_report_separators_preserve_telegram_html_escaping():
+    payload = report()
+    payload["positions"][0]["name"] = "A&B <C>_D* [E]"
+    telegram = FakeTelegram()
+
+    handle_message(telegram_message("/fx"), 42, ReportBackend(payload), telegram)
+
+    answer = telegram.messages[0][1]
+    assert telegram.parse_modes == ["HTML"]
+    assert answer.startswith("<pre>") and answer.endswith("</pre>")
+    assert "A&amp;B &lt;C&gt;_D* [E]" in answer
+    assert answer.count("---- | ---- | ---- | ----") == 2
+    assert unescape(answer.removeprefix("<pre>").removesuffix("</pre>")) == (
+        _format_currency_report(payload, "fx")
+    )
 
 
 def test_exposure_shares_are_percentages_not_monetary_values():
