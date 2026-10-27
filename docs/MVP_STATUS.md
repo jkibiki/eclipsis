@@ -1,6 +1,16 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-10-26.
+Ostatnia aktualizacja: 2026-10-27.
+
+- 2026-10-27: deterministyczne aliasy Telegram dla `/daily` (obie listy lub
+  wybrana lista), `/fx`, `/exposure` i `/quota`, przed parserem mutacji.
+  Komendy slash i dotychczasowe raporty w `/ask` zachowuja pierwszenstwo.
+  „Pokaz mi portfel dzis” i „pokaz pozycje” oznaczaja `/exposure`.
+  Log `nl_alias` zawiera tylko dopasowana fraze i komende. Python 3.12,
+  izolowany SQLite: `python -m pytest -q tests/test_telegram_aliases.py
+  tests/test_telegram_fx.py tests/test_telegram_bot.py
+  tests/test_telegram_actions.py` — 348 passed. Bez wywolan uslug live
+  i bez wdrozenia na Pi.
 
 - 2026-10-26: lokalna poprawa `/fx`: zwarta tabela HTML `<pre>` z nazwami
   instrumentow ucinanymi do stalej szerokosci, bez tickerow i nazw emitentow;
