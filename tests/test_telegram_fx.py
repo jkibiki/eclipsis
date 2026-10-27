@@ -164,9 +164,18 @@ def test_fx_report_separates_table_and_currency_blocks_without_changing_values()
 
     assert answer == "\n".join([
         "Wpływ FX · PLN",
+        "",
         "Okres: 01.10.2026 12:00 UTC → 26.10.2026 12:00 UTC",
+        "",
         "Suma: 4 000,00 → 4 620,00 PLN",
+        "",
+        "Nazwa                       Δ          C         FX",
         "Δ +620,00 | C +400,00 | FX +220,00",
+        "---- | ---- | ---- | ----",
+        "EUR | Δ -38,49 | C -40,50 | FX +2,01",
+        "GBP | Δ -38,49 | C -40,50 | FX +2,01",
+        "JPY | Δ -38,49 | C -40,50 | FX +2,01",
+        "PLN | Δ -38,49 | C -40,50 | FX +2,01",
         "",
         "Nazwa                       Δ          C         FX",
         "---- | ---- | ---- | ----",
@@ -199,7 +208,7 @@ def test_fx_report_separators_preserve_telegram_html_escaping():
     assert telegram.parse_modes == ["HTML"]
     assert answer.startswith("<pre>") and answer.endswith("</pre>")
     assert "A&amp;B &lt;C&gt;_D* [E]" in answer
-    assert answer.count("---- | ---- | ---- | ----") == 2
+    assert answer.count("---- | ---- | ---- | ----") == 3
     assert unescape(answer.removeprefix("<pre>").removesuffix("</pre>")) == (
         _format_currency_report(payload, "fx")
     )

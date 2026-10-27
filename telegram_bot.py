@@ -573,18 +573,20 @@ def _format_fx_impact_report(payload: dict[str, Any]) -> str:
     end = _report_date(period.get("to"))
     total = payload.get("total")
     if total is None:
-        return f"Wpływ FX · {base}\nOkres: {start} → {end}\nBrak pozycji w raporcie."
+        return f"Wpływ FX · {base}\n\nOkres: {start} → {end}\n\nBrak pozycji w raporcie."
 
     lines = [
         f"Wpływ FX · {base}",
+        "",
         f"Okres: {start} → {end}",
+        "",
         f"Suma: {_report_number(total.get('value_start'))} → "
         f"{_report_number(total.get('value_end'))} {base}",
+        "",
+        _FX_TABLE_HEADER,
         f"Δ {_report_signed_number(total.get('total_change'))} | "
         f"C {_report_signed_number(total.get('price_effect'))} | "
         f"FX {_report_signed_number(total.get('fx_effect'))}",
-        "",
-        _FX_TABLE_HEADER,
         _FX_TABLE_SEPARATOR,
     ]
     positions = payload.get("positions") or []
@@ -600,6 +602,17 @@ def _format_fx_impact_report(payload: dict[str, Any]) -> str:
         set(positions_by_currency) | set(summaries),
         key=lambda currency: (currency == "PLN", currency == "?", currency),
     )
+    for currency in currencies:
+        group = summaries.get(currency, {})
+        lines.append(
+            f"{currency} | Δ {_report_signed_number(group.get('total_change'))} | "
+            f"C {_report_signed_number(group.get('price_effect'))} | "
+            f"FX {_report_signed_number(group.get('fx_effect'))}"
+        )
+
+    if currencies:
+        lines.extend(["", _FX_TABLE_HEADER, _FX_TABLE_SEPARATOR])
+
     for currency in currencies:
         if currency != currencies[0]:
             lines.append("")
