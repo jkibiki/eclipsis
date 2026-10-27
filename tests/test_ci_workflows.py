@@ -105,7 +105,7 @@ python() {{
         assert "-m ruff" not in result.stdout
 
 
-@pytest.mark.parametrize("name", ["ci-fast.yml", "ci-full.yml", "tests.yml"])
+@pytest.mark.parametrize("name", ["ci-fast.yml", "ci-full.yml", "tests.yml", "telegram-preview.yml"])
 def test_workflow_shell_syntax(name):
     for job in workflow(name)["jobs"].values():
         for step in job.get("steps", []):
@@ -114,6 +114,23 @@ def test_workflow_shell_syntax(name):
                     ["bash", "-n"], input=step["run"], text=True, capture_output=True,
                 )
                 assert result.returncode == 0, result.stderr
+
+
+def test_telegram_preview_is_manual_and_owner_only_on_feature_branches():
+    preview = workflow("telegram-preview.yml")
+    assert set(preview["on"]) == {"workflow_dispatch"}
+    assert preview["permissions"] == {"contents": "read"}
+    job = preview["jobs"]["preview"]
+    assert job["runs-on"] == "ubuntu-latest"
+    assert job["if"] == "${{ github.ref_type == 'branch' && github.ref_name != 'main' }}"
+    steps = {step["name"]: step for step in job["steps"]}
+    assert steps["Checkout"]["with"]["persist-credentials"] == "false"
+    send = steps["Send Telegram preview"]
+    assert send["run"] == "python -m scripts.send_telegram_preview"
+    assert send["env"] == {
+        "TELEGRAM_BOT_TOKEN": "${{ secrets.TELEGRAM_BOT_TOKEN }}",
+        "TELEGRAM_ALLOWED_USER_ID": "${{ secrets.TELEGRAM_ALLOWED_USER_ID }}",
+    }
 
 
 def test_full_reuses_complete_postgres_matrix_and_reports():

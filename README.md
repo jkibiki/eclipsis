@@ -39,6 +39,53 @@ Q&A works. The existing portfolio/watchlist commands remain unchanged.
 
 Interactive documentation (Swagger UI): `http://127.0.0.1:8000/docs`.
 
+## Telegram Preview (GitHub Actions)
+
+Podgląd korzysta z **istniejącego bota** i wysyła jedną cichą wiadomość testową
+wyłącznie do właściciela. Nie wdraża aplikacji, nie uruchamia Raspberry Pi,
+pollingu bota, bazy ani LLM. Runner GitHub używa standardowego Pythona i tego
+samego formattera HTML co `/ask`, ze stałymi, fikcyjnymi danymi.
+
+### Konfiguracja sekretów
+
+W repozytorium otwórz **Settings → Secrets and variables → Actions →
+New repository secret** i dodaj oba wymagane sekrety:
+
+| Secret | Wartość |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | Token istniejącego bota Telegram (ten sam co w aplikacji). |
+| `TELEGRAM_ALLOWED_USER_ID` | Własny dodatni numeryczny identyfikator użytkownika Telegram, np. `123456789`. Nie nazwa `@user`, ID grupy ani kanału. |
+
+Najpierw otwórz prywatny czat z tym botem i wyślij `/start` — bot nie może
+sam rozpocząć rozmowy. Sekrety lokalnego `.env` nie są automatycznie dostępne
+w Actions. **Nie commituj sekretów ani tokena**, nie wpisuj ich w YAML, treść
+PR ani logi. Workflow nie wymaga osobnego bota ani `TELEGRAM_CHAT_ID`;
+odbiorcą jest zawsze `TELEGRAM_ALLOWED_USER_ID`. Brak konfiguracji, niepoprawne
+ID lub błąd API kończą krok czytelnym błędem bez wypisywania tokena.
+
+### Uruchomienie i akceptacja
+
+1. Workflow `.github/workflows/telegram-preview.yml` musi najpierw znaleźć się
+   na domyślnej gałęzi repozytorium: GitHub udostępnia ręczne
+   `workflow_dispatch` dopiero wtedy. To jednorazowe dodanie infrastruktury;
+   pierwszego preview tego PR nie da się uruchomić przyciskiem przed tym krokiem.
+2. Na zaufanym feature branchu zmień formatter
+   `services/telegram_formatting.py` lub próbkę `SAMPLE` w
+   `scripts/send_telegram_preview.py` i wypchnij commit.
+3. Otwórz **Actions → Telegram Preview → Run workflow**, wybierz ten feature
+   branch i uruchom. Nie ma wysyłki przy każdym pushu. Wybranie `main` lub
+   tagu pomija zadanie i niczego nie wysyła.
+4. Sprawdź prywatną wiadomość `🧪 PREVIEW — TEST`: zawiera branch, pierwsze
+   7 znaków SHA i inicjatora uruchomienia (również przy ponownym uruchomieniu)
+   oraz sformatowaną próbkę z fikcyjnymi danymi. To test, nie raport produkcyjny.
+5. Oceń wygląd w Telegramie; w razie potrzeby popraw branch i uruchom ponownie.
+   **Zmiany formatowania mergujemy do `main` dopiero po akceptacji preview.**
+
+Uruchamiaj workflow wyłącznie na sprawdzonych branchach: kod wybranego brancha
+otrzymuje dostęp do tokena istniejącego bota. Nie uruchamiaj go na niezaufanym
+kodzie z forków/PR. Sukces kroku oznacza potwierdzenie `ok=true` z Bot API;
+ostatecznym sprawdzeniem wyglądu jest wiadomość w Telegramie.
+
 ## Business rules and tradeoffs
 
 - Quantities and prices are `Decimal` values and are returned as JSON strings.
