@@ -1,7 +1,9 @@
 from datetime import datetime
 from decimal import Decimal
 
-from models import Instrument, Portfolio, PriceHistory
+import pytest
+
+from models import Instrument, Portfolio, PriceHistory, WatchedInstrument
 from services.fx_reports import currency_exposure, fx_impact
 
 
@@ -216,3 +218,164 @@ def test_missing_historical_rate_falls_back_for_entire_window(db):
     assert position.currency == "USD"
     assert position.fallback_used
     assert any(T0.isoformat() in reason for reason in position.unpriced_reasons)
+
+
+@pytest.mark.parametrize("latest,expected", [
+    ("4.4", Decimal("10")), ("3.6", Decimal("-10")), ("4", Decimal("0")),
+])
+def test_daily_fx_uses_previous_quote_day_not_impact_fetch_window(db, latest, expected):
+    holding(db)
+    morning = datetime(2026, 10, 23, 8)
+    evening = datetime(2026, 10, 23, 18)
+    for fetched, price in ((morning, "100"), (evening, "110")):
+        quote(db, "TEST", price, "USD", fetched)
+    # Historical backfill is fetched after today's first observation.
+    quote(db, "USD/PLN", "4", "PLN", datetime(2026, 10, 22), evening)
+    quote(db, "USD/PLN", "9", "PLN", morning, morning)
+    quote(db, "USD/PLN", latest, "PLN", evening, evening)
+    db.commit()
+
+    result = fx_impact(db)
+
+    assert result.period == {"from": morning, "to": evening}
+    rate, = result.daily_fx_rates
+    assert rate.pair == "USD/PLN"
+    assert rate.latest_rate == Decimal(latest)
+    assert rate.change_percent == expected
+    assert rate.latest_date == evening.date()
+    assert rate.previous_date == datetime(2026, 10, 22).date()
+    assert rate.unavailable_reason is None
+
+
+def test_daily_fx_active_currencies_are_deduplicated_and_include_watchlist(db):
+    holding(db, economic="JPY")
+    db.add_all([
+        Portfolio(symbol="LEGACY", quantity=1, avg_purchase_price=1, currency="USD"),
+        Instrument(symbol="WATCH", name="Watch", asset_type="ETF", currency="EUR"),
+        WatchedInstrument(symbol="WATCH"),
+        WatchedInstrument(symbol="TEST"),
+        Instrument(symbol="INACTIVE", name="Inactive", asset_type="ETF", currency="CHF"),
+        Instrument(symbol="CHF/PLN", name="CHF/PLN", asset_type="FOREX", currency="PLN"),
+    ])
+    quote(db, "CHF/PLN", "4", "PLN", T1)
+    db.commit()
+
+    rates = fx_impact(db).daily_fx_rates
+
+    assert [rate.pair for rate in rates] == ["EUR/PLN", "JPY/PLN", "USD/PLN"]
+    assert all(rate.latest_rate is None for rate in rates)
+    assert all(rate.change_percent is None for rate in rates)
+    assert all(rate.unavailable_reason == "missing_latest" for rate in rates)
+    assert currency_exposure(db).daily_fx_rates == []
+
+
+@pytest.mark.parametrize("previous", [None, "0", "-1"])
+def test_daily_fx_missing_or_invalid_previous_is_not_zero_change(db, previous):
+    holding(db)
+    quote(db, "USD/PLN", "4.12345678", "PLN", T1)
+    # An older day must not stand in for the missing/invalid previous day.
+    quote(db, "USD/PLN", "4", "PLN", T0)
+    if previous is not None:
+        quote(db, "USD/PLN", previous, "PLN", datetime(2026, 10, 22))
+    db.commit()
+
+    rate, = fx_impact(db).daily_fx_rates
+
+    assert rate.latest_rate == Decimal("4.12345678")
+    assert rate.change_percent is None
+    assert rate.unavailable_reason == "missing_previous"
+
+
+def test_daily_fx_eur_cross_and_inverse_preserve_precision(db):
+    holding(db, currency="GBP")
+    for day, inverse in ((datetime(2026, 10, 22), ".8"), (T1, ".5")):
+        quote(db, "EUR/GBP", inverse, "GBP", day)
+        quote(db, "EUR/PLN", "4.12345678", "PLN", day)
+    db.commit()
+
+    rate, = fx_impact(db).daily_fx_rates
+
+    assert rate.pair == "GBP/PLN"
+    assert rate.latest_rate == Decimal("8.24691356")
+    assert rate.change_percent == Decimal("60")
+
+
+def test_daily_fx_cross_does_not_mix_quote_days_or_use_usd_bridge(db):
+    holding(db, currency="GBP")
+    quote(db, "GBP/EUR", "1.2", "EUR", T0)
+    quote(db, "EUR/PLN", "4", "PLN", T1)
+    quote(db, "GBP/USD", "1.3", "USD", T1)
+    quote(db, "USD/PLN", "4", "PLN", T1)
+    db.commit()
+
+    rate, = fx_impact(db).daily_fx_rates
+
+    assert rate.latest_rate is None
+    assert rate.change_percent is None
+    assert rate.unavailable_reason == "missing_latest"
+    assert rate.latest_date is None
+    assert rate.previous_date is None
+
+
+@pytest.mark.parametrize("latest", ["0", "-1"])
+def test_daily_fx_invalid_latest_is_unavailable(db, latest):
+    holding(db)
+    quote(db, "USD/PLN", "4", "PLN", datetime(2026, 10, 22))
+    quote(db, "USD/PLN", latest, "PLN", T1)
+    db.commit()
+
+    rate, = fx_impact(db).daily_fx_rates
+
+    assert rate.latest_rate is None
+    assert rate.change_percent is None
+    assert rate.unavailable_reason == "missing_latest"
+
+
+def test_daily_fx_uses_trading_date_when_present(db):
+    holding(db)
+    quote(db, "USD/PLN", "4", "PLN", datetime(2026, 10, 22))
+    quote(db, "USD/PLN", "4.4", "PLN", T1)
+    db.flush()
+    # Explicit trading dates take precedence over the provider timestamp.
+    for row in db.query(PriceHistory).all():
+        row.trading_date = row.timestamp.date()
+        row.timestamp = datetime(2026, 10, 24, row.timestamp.day - 20)
+    db.commit()
+
+    rate, = fx_impact(db).daily_fx_rates
+
+    assert rate.latest_date == T1.date()
+    assert rate.change_percent == Decimal("10")
+
+
+def test_daily_fx_includes_explicitly_active_pairs_without_catalog_only_pairs(db):
+    holding(db, currency="EUR")
+    db.add_all([
+        Instrument(symbol="EUR/PLN", name="EUR/PLN", asset_type="FOREX", currency="PLN"),
+        WatchedInstrument(symbol="EUR/PLN"),
+        Instrument(symbol="GBP/EUR", name="GBP/EUR", asset_type="FOREX", currency="EUR"),
+        WatchedInstrument(symbol="GBP/EUR"),
+        Instrument(symbol="CHF/PLN", name="CHF/PLN", asset_type="FOREX", currency="PLN"),
+    ])
+    for day, rate in ((datetime(2026, 10, 22), "4"), (T1, "4.4")):
+        quote(db, "EUR/PLN", rate, "PLN", day)
+        quote(db, "GBP/EUR", "1.2", "EUR", day)
+    db.commit()
+
+    rates = fx_impact(db).daily_fx_rates
+
+    assert [rate.pair for rate in rates] == ["EUR/PLN", "GBP/EUR"]
+    assert rates[0].change_percent == Decimal("10")
+    assert rates[1].latest_rate == Decimal("1.2")
+    assert rates[1].change_percent == Decimal("0")
+
+
+def test_fx_endpoint_exposes_optional_daily_rate_data(db, client):
+    holding(db)
+    quote(db, "USD/PLN", "4.12345678", "PLN", T1)
+    db.commit()
+
+    rate, = client.get("/portfolio/fx-impact").json()["daily_fx_rates"]
+
+    assert rate["latest_rate"] == "4.12345678"
+    assert rate["change_percent"] is None

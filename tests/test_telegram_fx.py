@@ -268,6 +268,69 @@ def test_fx_report_separators_preserve_telegram_html_escaping():
     )
 
 
+def test_daily_fx_section_contains_only_rates_and_signed_percentages():
+    payload = report()
+    payload["daily_fx_rates"] = [
+        {"pair": "EUR/PLN", "latest_rate": "4.12345678", "change_percent": "1.25"},
+        {"pair": "USD/PLN", "latest_rate": "3.9", "change_percent": "-2.5"},
+        {"pair": "JPY/PLN", "latest_rate": "0.025", "change_percent": "0"},
+        {"pair": "GBP/PLN", "latest_rate": "5", "change_percent": None},
+        {"pair": "CHF/PLN", "latest_rate": None, "change_percent": None},
+    ]
+    original = deepcopy(payload)
+
+    answer = _format_currency_report(payload, "fx")
+
+    summary, remainder = answer.split("Kursy FX — zmiana względem poprzedniego dnia\n")
+    section, impact = remainder.split("\n\n", 1)
+    assert "Suma: 4 000,00 → 4 620,00 PLN" in summary
+    assert impact.startswith("Nazwa")
+    lines = section.splitlines()
+    assert lines[0].split() == ["Para", "Ostatni", "kurs", "Zmiana", "%", "(1d)"]
+    assert lines[1].split() == ["EUR/PLN", "4,12345678", "+1,25%"]
+    assert lines[2].split() == ["USD/PLN", "3,9", "-2,50%"]
+    assert lines[3].split() == ["JPY/PLN", "0,025", "+0,00%"]
+    assert lines[4].split() == ["GBP/PLN", "5", "brak", "danych"]
+    assert lines[5].split() == ["CHF/PLN", "brak", "danych", "brak", "danych"]
+    assert len({len(line) for line in lines}) == 1
+    assert all(column not in section for column in ("Δ", " C ", "efekt"))
+    assert payload == original
+    del payload["daily_fx_rates"]
+    assert summary + impact == _format_currency_report(payload, "fx")
+
+
+@pytest.mark.parametrize("latest", [None, "0", "-1", "NaN", "Infinity", "invalid"])
+def test_daily_fx_unavailable_values_are_explicit(latest):
+    payload = report()
+    payload["daily_fx_rates"] = [
+        {"pair": "USD/PLN", "latest_rate": latest, "change_percent": None},
+    ]
+    section = _format_currency_report(payload, "fx").split("Kursy FX", 1)[1].split("\n\n")[0]
+    assert "brak danych" in section
+    assert "0,00%" not in section
+
+
+def test_daily_fx_rates_are_escaped_and_split_with_the_impact_report():
+    payload = report()
+    payload["daily_fx_rates"] = [
+        {"pair": f"{index}<&😀>/PLN", "latest_rate": "4", "change_percent": "1"}
+        for index in range(150)
+    ]
+    telegram = FakeTelegram()
+
+    handle_message(telegram_message("/fx"), 42, ReportBackend(payload), telegram)
+
+    chunks = [text for _, text in telegram.messages]
+    assert len(chunks) > 1
+    assert all(mode == "HTML" for mode in telegram.parse_modes)
+    assert all(len(chunk.encode("utf-16-le")) // 2 <= 3900 for chunk in chunks)
+    assert "&lt;&amp;😀&gt;" in chunks[0]
+    assert "\n".join(
+        unescape(chunk.removeprefix("<pre>").removesuffix("</pre>"))
+        for chunk in chunks
+    ) == _format_currency_report(payload, "fx")
+
+
 def test_exposure_shares_are_percentages_not_monetary_values():
     payload = report("exposure")
     payload["by_currency"][0]["share"] = "0.625"
