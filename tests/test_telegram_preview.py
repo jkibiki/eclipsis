@@ -171,6 +171,9 @@ def test_selected_fixture_matches_production_delivery(configured, monkeypatch, k
         if mode == "HTML":
             ElementTree.fromstring(f"<root>{text}</root>")
     combined = "\n".join(message["text"] for message in messages)
+    if kind == "fx":
+        assert "Kursy FX — zmiana względem poprzedniego dnia" in combined
+        assert ("+0,25%" if scenario == "happy" else "brak danych") in combined
     if scenario == "missing-data":
         if kind == "ask":
             assert "brak danych" in combined

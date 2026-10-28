@@ -1,5 +1,12 @@
 {
   "base_currency": "PLN",
+  "daily_fx_rates": [{
+    "pair": "EUR/PLN", "latest_rate": "4.2", "change_percent": null,
+    "unavailable_reason": "missing_previous"
+  }, {
+    "pair": "USD/PLN", "latest_rate": null, "change_percent": null,
+    "unavailable_reason": "missing_latest"
+  }],
   "period": {"from": "2026-10-01T12:00:00Z", "to": "2026-10-26T12:00:00Z"},
   "positions": [{
     "symbol": "DEMO", "name": "Fikcyjny & Global <ETF>", "asset_type": "ETF",

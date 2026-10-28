@@ -86,6 +86,26 @@ refreshu i ujawniana przez braki danych raportu.
 
 Odpowiedź zawiera `positions`, `by_currency`, `total`, `period`,
 `missing_fx_pairs`, `auto_added_fx_pairs` oraz `unpriced_reasons`.
+Raport FX dodaje opcjonalną listę `daily_fx_rates` (domyślnie `[]`; dla ekspozycji
+pusta). Obejmuje unikalne kursy walut ekonomicznych i nominowanych do PLN dla
+instrumentów w portfelu lub watchliście, także legacy, oraz jawnie aktywne pary
+FOREX. Sam wpis w katalogu nie oznacza aktywności. Kursy do PLN zachowują
+reguły direct/inverse i cross przez EUR opisane powyżej.
+
+Wiersz zawiera `pair`, `latest_rate`, `change_percent`, `latest_date`,
+`previous_date` i `unavailable_reason`. Zmiana jest procentem
+`(latest - previous) / previous * 100`, nie ułamkiem jak `share`.
+Porównujemy ostatni dzień notowania danej pary z **poprzednim dniem kalendarzowym**,
+nie dwa ostatnie pobrania ani okno `period` raportu wpływu. Używamy `trading_date`
+(dla legacy daty UTC z `timestamp`); obie nogi cross muszą pochodzić z tego samego
+dnia. Nie zastępujemy brakującego dnia wcześniejszą sesją. Brak lub niedodatni
+kurs daje `null`, nie 0%: `missing_latest` oznacza brak ostatniego kursu,
+`missing_previous` — brak prawidłowego mianownika z poprzedniego dnia.
+`previous_date` wskazuje dzień wymagany do porównania, nawet gdy danych brakuje;
+przy `missing_latest` obie daty są `null`. Kursy i procenty zachowują Decimal.
+Telegram pokazuje tę sekcję między „Suma:” a tabelą wpływu, bez kolumn Δ/C/FX;
+starsze payloady bez `daily_fx_rates` nadal są obsługiwane.
+
 Pozycja zawiera `status`, wybraną `currency`, `fallback_used`,
 `price_observations` i `fx_observations` (rzeczywiste daty, źródła, ceny).
 Przy fallbacku zachowane są także powody nieudanej wyceny ekonomicznej.

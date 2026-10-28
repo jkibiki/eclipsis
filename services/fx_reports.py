@@ -1,14 +1,15 @@
 """Deterministic PLN valuations from stored quotes and current quantities."""
 
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from models import Instrument, Portfolio, PriceHistory
+from models import Instrument, Portfolio, PriceHistory, WatchedInstrument
 from prices.fx import ensure_fx_pairs, instrument_currencies
+from prices.service import latest_price
 
 
 class Amounts(BaseModel):
@@ -44,6 +45,15 @@ class Position(BaseModel):
     fx_observations: list[dict] = Field(default_factory=list)
 
 
+class DailyFxRate(BaseModel):
+    pair: str
+    latest_rate: Decimal | None = None
+    change_percent: Decimal | None = None
+    latest_date: date | None = None
+    previous_date: date | None = None
+    unavailable_reason: str | None = None
+
+
 class CurrencyReport(BaseModel):
     base_currency: str = "PLN"
     period: dict[str, datetime | None]
@@ -53,6 +63,7 @@ class CurrencyReport(BaseModel):
     missing_fx_pairs: list[str]
     auto_added_fx_pairs: list[str]
     unpriced_reasons: list[dict]
+    daily_fx_rates: list[DailyFxRate] = Field(default_factory=list)
 
 
 def _observation(row: PriceHistory) -> dict:
@@ -106,6 +117,94 @@ class StoredQuotes:
             if second is None:
                 missing.add("EUR/PLN")
         return None, [], missing
+
+
+class DailyQuotes(StoredQuotes):
+    """Resolve the same direct/EUR crosses using exact quote days, not fetches."""
+
+    def at(self, symbol: str, timestamp: datetime | None) -> PriceHistory | None:
+        key = (symbol, timestamp)
+        if key not in self.cache:
+            if timestamp is None:
+                self.cache[key] = latest_price(self.db, symbol)
+            else:
+                day = timestamp.date()
+                start = datetime.combine(day, time.min)
+                self.cache[key] = self.db.scalar(
+                    select(PriceHistory).where(
+                        PriceHistory.symbol == symbol,
+                        or_(
+                            PriceHistory.trading_date == day,
+                            (PriceHistory.trading_date.is_(None))
+                            & (PriceHistory.timestamp >= start)
+                            & (PriceHistory.timestamp < start + timedelta(days=1)),
+                        ),
+                    ).order_by(
+                        PriceHistory.timestamp.desc(), PriceHistory.fetched_at.desc(),
+                        PriceHistory.source.asc(), PriceHistory.id.desc(),
+                    ).limit(1)
+                )
+        return self.cache[key]
+
+    def exchange_rate(self, pair: str, timestamp: datetime | None):
+        base, quote = pair.split("/")
+        if quote == "PLN":
+            rate, observations, _ = self.rate(base, timestamp)
+            return rate, observations
+        return self.pair(base, quote, timestamp)
+
+
+def _daily_fx_rates(db: Session) -> list[DailyFxRate]:
+    holdings = {row.symbol: row for row in db.scalars(select(Portfolio))}
+    active = set(holdings) | set(db.scalars(select(WatchedInstrument.symbol)))
+    instruments = {
+        row.symbol: row for row in db.scalars(
+            select(Instrument).where(Instrument.symbol.in_(active))
+        )
+    }
+    currencies = {
+        currency
+        for symbol in active
+        for currency in instrument_currencies(
+            instruments.get(symbol),
+            holdings[symbol].currency if symbol in holdings else None,
+        )
+        if currency and currency != "PLN"
+    }
+    quotes = DailyQuotes(db)
+    pairs = {f"{currency}/PLN" for currency in currencies}
+    pairs.update(
+        symbol for symbol in active
+        if symbol in instruments and instruments[symbol].asset_type == "FOREX"
+        and symbol.count("/") == 1
+    )
+    rates = []
+    for pair in sorted(pairs):
+        item = DailyFxRate(pair=pair)
+        rates.append(item)
+        _, observations = quotes.exchange_rate(pair, None)
+        if not observations:
+            item.unavailable_reason = "missing_latest"
+            continue
+        # Cross legs must describe the same quote day; never mix stale legs.
+        day = max(
+            quotes.at(row["symbol"], None).trading_date or row["timestamp"].date()
+            for row in observations
+        )
+        boundary = datetime.combine(day, time.min)
+        latest, _ = quotes.exchange_rate(pair, boundary)
+        if latest is None:
+            item.unavailable_reason = "missing_latest"
+            continue
+        item.latest_date = day
+        item.previous_date = day - timedelta(days=1)
+        item.latest_rate = latest
+        previous, _ = quotes.exchange_rate(pair, boundary - timedelta(days=1))
+        if previous is None:
+            item.unavailable_reason = "missing_previous"
+            continue
+        item.change_percent = (latest - previous) / previous * Decimal(100)
+    return rates
 
 
 def _report(db: Session, impact: bool) -> CurrencyReport:
@@ -236,6 +335,7 @@ def _report(db: Session, impact: bool) -> CurrencyReport:
             {"symbol": p.symbol, "reasons": p.unpriced_reasons}
             for p in positions if p.status == "unpriced"
         ],
+        daily_fx_rates=_daily_fx_rates(db) if impact else [],
     )
 
 
