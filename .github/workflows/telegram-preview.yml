@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   preview:
-    if: ${{ github.ref_type == 'branch' && github.ref_name != 'main' }}
+    # if: ${{ github.ref_type == 'branch' && github.ref_name != 'main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
