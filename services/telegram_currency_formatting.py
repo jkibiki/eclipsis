@@ -32,8 +32,8 @@ def _report_number(value: Any, *, percent: bool = False) -> str:
 
 
 _FX_NAME_WIDTH = 18
-_FX_TABLE_HEADER = f"{'Nazwa':<{_FX_NAME_WIDTH}} {'Δ':>10} {'C':>10} {'FX':>10}"
-_FX_TABLE_SEPARATOR = "---- | ---- | ---- | ----"
+_FX_VALUE_WIDTH = 10
+_FX_VALUE_FIELDS = ("total_change", "price_effect", "fx_effect")
 _FX_ISSUER_RE = re.compile(
     r"\b(?:Amundi|Xtrackers|BETA|iShares|SPDR|MSCI|State Street|UBS)\b",
     re.IGNORECASE,
@@ -108,6 +108,19 @@ def _report_signed_number(value: Any) -> str:
     return ("+" if Decimal(str(value)) >= 0 else "") + formatted
 
 
+def _fx_values(item: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(_report_signed_number(item.get(field)) for field in _FX_VALUE_FIELDS)
+
+
+def _fx_table_row(name: str, values: tuple[str, ...], widths: tuple[int, ...]) -> str:
+    if len(name) > widths[0]:
+        name = name[:widths[0] - 1].rstrip() + "…"
+    return " ".join(
+        f"{value:{'<' if index == 0 else '>'}{width}}"
+        for index, (value, width) in enumerate(zip((name, *values), widths))
+    )
+
+
 def _report_position_name(position: dict[str, Any]) -> str:
     symbol = _clean_text(position.get("symbol") or "?", 20)
     if _clean_text(position.get("asset_type") or "").upper() == "STOCK":
@@ -130,6 +143,21 @@ def _format_fx_impact_report(payload: dict[str, Any]) -> str:
     if total is None:
         return f"Wpływ FX · {base}\n\nOkres: {start} → {end}\n\nBrak pozycji w raporcie."
 
+    positions = payload.get("positions") or []
+    groups = payload.get("by_currency") or []
+    table_values = [
+        _fx_values(item)
+        for item in [total, *groups, *(
+            position for position in positions if position.get("status") == "priced"
+        )]
+    ]
+    # Keep every value intact, widening overflowing columns for the entire report.
+    widths = (_FX_NAME_WIDTH, *(
+        max(_FX_VALUE_WIDTH, *(len(values[index]) for values in table_values))
+        for index in range(len(_FX_VALUE_FIELDS))
+    ))
+    header = _fx_table_row("Nazwa", ("Δ", "C", "FX"), widths)
+    separator = _fx_table_row("-" * widths[0], tuple("-" * width for width in widths[1:]), widths)
     lines = [
         f"Wpływ FX · {base}",
         "",
@@ -138,20 +166,17 @@ def _format_fx_impact_report(payload: dict[str, Any]) -> str:
         f"Suma: {_report_number(total.get('value_start'))} → "
         f"{_report_number(total.get('value_end'))} {base}",
         "",
-        _FX_TABLE_HEADER,
-        f"Δ {_report_signed_number(total.get('total_change'))} | "
-        f"C {_report_signed_number(total.get('price_effect'))} | "
-        f"FX {_report_signed_number(total.get('fx_effect'))}",
-        _FX_TABLE_SEPARATOR,
+        header,
+        _fx_table_row("Suma", _fx_values(total), widths),
+        separator,
     ]
-    positions = payload.get("positions") or []
     positions_by_currency: dict[str, list[dict[str, Any]]] = {}
     for position in positions:
         currency = _clean_text(position.get("currency") or "?", 3)
         positions_by_currency.setdefault(currency, []).append(position)
     summaries = {
         _clean_text(group.get("currency") or "?", 3): group
-        for group in payload.get("by_currency") or []
+        for group in groups
     }
     currencies = sorted(
         set(positions_by_currency) | set(summaries),
@@ -159,25 +184,17 @@ def _format_fx_impact_report(payload: dict[str, Any]) -> str:
     )
     for currency in currencies:
         group = summaries.get(currency, {})
-        lines.append(
-            f"{currency} | Δ {_report_signed_number(group.get('total_change'))} | "
-            f"C {_report_signed_number(group.get('price_effect'))} | "
-            f"FX {_report_signed_number(group.get('fx_effect'))}"
-        )
+        lines.append(_fx_table_row(currency, _fx_values(group), widths))
 
     if currencies:
-        lines.extend(["", _FX_TABLE_HEADER, _FX_TABLE_SEPARATOR])
+        lines.extend(["", header, separator])
 
     for currency in currencies:
         if currency != currencies[0]:
             lines.append("")
         group = summaries.get(currency, {})
-        lines.append(
-            f"{currency} | Δ {_report_signed_number(group.get('total_change'))} | "
-            f"C {_report_signed_number(group.get('price_effect'))} | "
-            f"FX {_report_signed_number(group.get('fx_effect'))}"
-        )
-        lines.append(_FX_TABLE_SEPARATOR)
+        lines.append(_fx_table_row(currency, _fx_values(group), widths))
+        lines.append(separator)
         group_positions = sorted(
             positions_by_currency.get(currency, []),
             key=lambda item: _report_position_name(item).casefold(),
@@ -186,15 +203,8 @@ def _format_fx_impact_report(payload: dict[str, Any]) -> str:
             if position.get("status") != "priced":
                 values = ("—", "—", "—")
             else:
-                values = (
-                    _report_signed_number(position.get("total_change")),
-                    _report_signed_number(position.get("price_effect")),
-                    _report_signed_number(position.get("fx_effect")),
-                )
-            lines.append(
-                f"{_report_position_name(position):<{_FX_NAME_WIDTH}} "
-                f"{values[0]:>10} {values[1]:>10} {values[2]:>10}"
-            )
+                values = _fx_values(position)
+            lines.append(_fx_table_row(_report_position_name(position), values, widths))
 
     reasons = payload.get("unpriced_reasons") or []
     missing = payload.get("missing_fx_pairs") or []
