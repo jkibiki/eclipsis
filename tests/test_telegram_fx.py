@@ -111,7 +111,7 @@ def test_fx_values_preserve_decimal_precision_and_negative_effects():
     }
     answer = _format_currency_report(payload, "fx")
     assert "Suma: 9 007 199 254 740 993,01 → 9 007 199 254 740 992,00 PLN" in answer
-    assert "Δ -1,01 | C +0,00 | FX -1,01" in answer
+    assert "Suma                    -1,01      +0,00      -1,01" in answer
 
 
 def test_fx_report_is_compact_sorted_and_uses_fixed_name_width():
@@ -132,14 +132,14 @@ def test_fx_report_is_compact_sorted_and_uses_fixed_name_width():
 
     answer = _format_currency_report(payload, "fx")
 
-    assert answer.index("\nEUR |") < answer.index("\nJPY |") < answer.index("\nPLN |")
+    assert answer.index("\nEUR ") < answer.index("\nJPY ") < answer.index("\nPLN ")
     assert "World" in answer and "Xtrackers" not in answer
     assert "MSCI" not in answer and "State Street" not in answer and "UBS" not in answer
     assert "Europe Small Cap" in answer and "Core World" in answer
     assert "WIG20TR Portfelowy" in answer and "BETA" not in answer
     assert "PZU.WA" in answer and "Powszechny Zakład" not in answer
     assert all(symbol not in answer for symbol in ("AAA", "BBB", "CCC", "DDD", "FFF"))
-    assert "\nEUR | Δ +620,00 | C +400,00 | FX +220,00\n---- | ---- | ---- | ----\n" in answer
+    assert "\nEUR                   +620,00    +400,00    +220,00\n------------------ ---------- ---------- ----------\n" in answer
     rows = [line for line in answer.splitlines() if line.startswith(("Europe", "Core", "World", "Nikkei", "WIG20TR", "PZU.WA"))]
     assert all(len(line) == 51 for line in rows)
 
@@ -170,31 +170,85 @@ def test_fx_report_separates_table_and_currency_blocks_without_changing_values()
         "Suma: 4 000,00 → 4 620,00 PLN",
         "",
         "Nazwa                       Δ          C         FX",
-        "Δ +620,00 | C +400,00 | FX +220,00",
-        "---- | ---- | ---- | ----",
-        "EUR | Δ -38,49 | C -40,50 | FX +2,01",
-        "GBP | Δ -38,49 | C -40,50 | FX +2,01",
-        "JPY | Δ -38,49 | C -40,50 | FX +2,01",
-        "PLN | Δ -38,49 | C -40,50 | FX +2,01",
+        "Suma                  +620,00    +400,00    +220,00",
+        "------------------ ---------- ---------- ----------",
+        "EUR                    -38,49     -40,50      +2,01",
+        "GBP                    -38,49     -40,50      +2,01",
+        "JPY                    -38,49     -40,50      +2,01",
+        "PLN                    -38,49     -40,50      +2,01",
         "",
         "Nazwa                       Δ          C         FX",
-        "---- | ---- | ---- | ----",
-        "EUR | Δ -38,49 | C -40,50 | FX +2,01",
-        "---- | ---- | ---- | ----",
+        "------------------ ---------- ---------- ----------",
+        "EUR                    -38,49     -40,50      +2,01",
+        "------------------ ---------- ---------- ----------",
         "EUR                    -38,49     -40,50      +2,01",
         "",
-        "GBP | Δ -38,49 | C -40,50 | FX +2,01",
-        "---- | ---- | ---- | ----",
+        "GBP                    -38,49     -40,50      +2,01",
+        "------------------ ---------- ---------- ----------",
         "GBP                    -38,49     -40,50      +2,01",
         "",
-        "JPY | Δ -38,49 | C -40,50 | FX +2,01",
-        "---- | ---- | ---- | ----",
+        "JPY                    -38,49     -40,50      +2,01",
+        "------------------ ---------- ---------- ----------",
         "JPY                    -38,49     -40,50      +2,01",
         "",
-        "PLN | Δ -38,49 | C -40,50 | FX +2,01",
-        "---- | ---- | ---- | ----",
+        "PLN                    -38,49     -40,50      +2,01",
+        "------------------ ---------- ---------- ----------",
         "PLN                    -38,49     -40,50      +2,01",
     ])
+
+
+@pytest.mark.parametrize("field,column", [
+    ("total_change", 0), ("price_effect", 1), ("fx_effect", 2),
+])
+@pytest.mark.parametrize("amount,formatted", [
+    ("123.45", "123,45"),
+    ("123456789012345.67", "123 456 789 012 345,67"),
+])
+def test_fx_columns_align_for_all_rows_without_losing_values(field, column, amount, formatted):
+    payload = report()
+    payload["auto_added_fx_pairs"] = []
+    values = {"total_change": "0", "price_effect": "-2.01", "fx_effect": "3.02"}
+    values[field] = amount
+    payload["total"].update(values)
+    payload["by_currency"][0].update(values)
+    payload["positions"] = [
+        {"symbol": "A", "currency": "EUR", "status": "priced", **values},
+        {"symbol": "B", "currency": "EUR", "status": "priced", **{**values, field: "-" + amount}},
+        {"symbol": "C" * 20, "currency": "EUR", "asset_type": "STOCK", "status": "unpriced"},
+    ]
+    original = deepcopy(payload)
+    widths = [18, 10, 10, 10]
+    widths[column + 1] = max(10, len(formatted) + 1)
+
+    table = [
+        line for line in _format_currency_report(payload, "fx").splitlines()[6:]
+        if line
+    ]
+    cells = []
+    for line in table:
+        assert len(line) == sum(widths) + 3
+        start = 0
+        row = []
+        for index, width in enumerate(widths):
+            cell = line[start:start + width]
+            row.append(cell.strip())
+            assert cell == (cell.strip().ljust(width) if index == 0 else cell.strip().rjust(width))
+            start += width
+            if index < 3:
+                assert line[start] == " "
+                start += 1
+        cells.append(row)
+
+    assert cells[0] == ["Nazwa", "Δ", "C", "FX"]
+    assert cells[2] == ["-" * width for width in widths]
+    data = [row for row in cells if row[0] not in ("Nazwa", "-" * 18)]
+    assert [row[0] for row in data] == ["Suma", "EUR", "EUR", "A", "B", "C" * 17 + "…"]
+    expected = ["+0,00", "-2,01", "+3,02"]
+    expected[column] = "+" + formatted
+    assert all(row[1:] == expected for row in data[:4])
+    assert data[4][1:] == [*expected[:column], "-" + formatted, *expected[column + 1:]]
+    assert data[5][1:] == ["—", "—", "—"]
+    assert payload == original
 
 
 def test_fx_report_separators_preserve_telegram_html_escaping():
@@ -208,7 +262,7 @@ def test_fx_report_separators_preserve_telegram_html_escaping():
     assert telegram.parse_modes == ["HTML"]
     assert answer.startswith("<pre>") and answer.endswith("</pre>")
     assert "A&amp;B &lt;C&gt;_D* [E]" in answer
-    assert answer.count("---- | ---- | ---- | ----") == 3
+    assert answer.count("------------------ ---------- ---------- ----------") == 3
     assert unescape(answer.removeprefix("<pre>").removesuffix("</pre>")) == (
         _format_currency_report(payload, "fx")
     )
