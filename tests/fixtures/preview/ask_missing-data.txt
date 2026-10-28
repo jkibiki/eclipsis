@@ -1,0 +1,5 @@
+### Przykładowy raport — dane fikcyjne
+
+* **Portfel:** brak danych
+* Brak kursu USD/PLN i ceny DEMO.
+* To jest *test formatowania*, nie rekomendacja inwestycyjna.

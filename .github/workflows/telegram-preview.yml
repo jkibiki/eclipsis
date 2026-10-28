@@ -2,6 +2,24 @@ name: Telegram Preview
 
 on:
   workflow_dispatch:
+    inputs:
+      preview_kind:
+        description: Formatter to preview
+        type: choice
+        required: true
+        default: ask
+        options:
+          - ask
+          - fx
+          - exposure
+      scenario:
+        description: Fictional fixture scenario
+        type: choice
+        required: true
+        default: happy
+        options:
+          - happy
+          - missing-data
 
 permissions:
   contents: read
@@ -26,4 +44,6 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_ALLOWED_USER_ID: ${{ secrets.TELEGRAM_ALLOWED_USER_ID }}
+          PREVIEW_KIND: ${{ inputs.preview_kind }}
+          PREVIEW_SCENARIO: ${{ inputs.scenario }}
         run: python -m scripts.send_telegram_preview

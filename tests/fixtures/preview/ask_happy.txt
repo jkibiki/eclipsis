@@ -1,0 +1,8 @@
+### Przykładowy raport — dane fikcyjne
+
+* **Portfel:** 12 345,67 PLN
+* **Zmiana:** +1,23%
+* To jest *test formatowania*, nie rekomendacja inwestycyjna.
+
+`DEMO | 10 szt. | 123,45 EUR`
+[Przykładowe źródło](https://example.com)

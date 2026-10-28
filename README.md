@@ -41,10 +41,11 @@ Interactive documentation (Swagger UI): `http://127.0.0.1:8000/docs`.
 
 ## Telegram Preview (GitHub Actions)
 
-Podgląd korzysta z **istniejącego bota** i wysyła jedną cichą wiadomość testową
+Podgląd korzysta z **istniejącego bota** i wysyła ciche wiadomości testowe
 wyłącznie do właściciela. Nie wdraża aplikacji, nie uruchamia Raspberry Pi,
 pollingu bota, bazy ani LLM. Runner GitHub używa standardowego Pythona i tego
-samego formattera HTML co `/ask`, ze stałymi, fikcyjnymi danymi.
+samego formatowania i podziału wiadomości co `/ask`, `/fx` lub `/exposure`,
+ze stałymi, fikcyjnymi danymi. Exposure pozostaje zwykłym tekstem, FX — HTML.
 
 ### Konfiguracja sekretów
 
@@ -65,21 +66,30 @@ ID lub błąd API kończą krok czytelnym błędem bez wypisywania tokena.
 
 ### Uruchomienie i akceptacja
 
-1. Workflow `.github/workflows/telegram-preview.yml` musi najpierw znaleźć się
+1. Workflow `.github/workflows/telegram-preview.yml` wraz z nowymi inputami musi najpierw znaleźć się
    na domyślnej gałęzi repozytorium: GitHub udostępnia ręczne
    `workflow_dispatch` dopiero wtedy. To jednorazowe dodanie infrastruktury;
    pierwszego preview tego PR nie da się uruchomić przyciskiem przed tym krokiem.
-2. Na zaufanym feature branchu zmień formatter
-   `services/telegram_formatting.py` lub próbkę `SAMPLE` w
-   `scripts/send_telegram_preview.py` i wypchnij commit.
+2. Pracując ze Studio na zaufanym feature branchu, zmień formatter
+   `services/telegram_formatting.py` (ask) lub
+   `services/telegram_currency_formatting.py` (fx/exposure) i wypchnij commit.
+   Próbki edytuj na tym samym branchu w `tests/fixtures/preview/`:
+   `{metoda}_happy.json` lub `{metoda}_missing-data.json` (ask: pliki `.txt`
+   z Markdown). Zachowaj strukturę JSON; używaj wyłącznie fikcyjnych danych,
+   nigdy prywatnych raportów. `missing-data` pokazuje brak cen i par FX.
 3. Otwórz **Actions → Telegram Preview → Run workflow**, wybierz ten feature
-   branch i uruchom. Nie ma wysyłki przy każdym pushu. Wybranie `main` lub
+   branch, `preview_kind` (`ask`, `fx`, `exposure`) i `scenario`
+   (`happy`, `missing-data`), po czym uruchom. Nie ma wysyłki przy każdym pushu. Wybranie `main` lub
    tagu pomija zadanie i niczego nie wysyła.
 4. Sprawdź prywatną wiadomość `🧪 PREVIEW — TEST`: zawiera branch, pierwsze
    7 znaków SHA i inicjatora uruchomienia (również przy ponownym uruchomieniu)
-   oraz sformatowaną próbkę z fikcyjnymi danymi. To test, nie raport produkcyjny.
+   oraz metodę/scenariusz i sformatowaną próbkę z fikcyjnymi danymi.
+   Długie raporty są dzielone; każda wiadomość ma oznaczenie TEST.
 5. Oceń wygląd w Telegramie; w razie potrzeby popraw branch i uruchom ponownie.
    **Zmiany formatowania mergujemy do `main` dopiero po akceptacji preview.**
+
+To podgląd formatowania, nie test obliczeń ani uruchomienie bota z brancha.
+Komenda `/fx` wysłana do działającego bota nadal korzysta z wdrożonej wersji.
 
 Uruchamiaj workflow wyłącznie na sprawdzonych branchach: kod wybranego brancha
 otrzymuje dostęp do tokena istniejącego bota. Nie uruchamiaj go na niezaufanym

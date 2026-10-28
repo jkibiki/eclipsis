@@ -257,18 +257,25 @@ def test_empty_reports_allow_null_periods_and_totals(kind):
     assert "0,00" not in answer
 
 
-def test_long_reports_are_split_without_losing_positions_or_warnings():
-    payload = report()
+@pytest.mark.parametrize("kind", ["fx", "exposure"])
+def test_long_reports_are_split_without_losing_positions_or_warnings(kind):
+    payload = report(kind)
     payload["positions"] *= 100
+    payload["positions"][0]["symbol"] = "DEMO<&😀>"
     payload["missing_fx_pairs"] = ["USD/PLN"]
     backend, telegram = ReportBackend(payload), FakeTelegram()
-    handle_message(telegram_message("/fx"), 42, backend, telegram)
+    handle_message(telegram_message(f"/{kind}"), 42, backend, telegram)
     chunks = [text for _, text in telegram.messages]
     assert len(chunks) > 1
-    assert all(len(chunk) <= 3900 for chunk in chunks)
-    assert all(mode == "HTML" for mode in telegram.parse_modes)
-    plain_chunks = [unescape(chunk.removeprefix("<pre>").removesuffix("</pre>")) for chunk in chunks]
-    assert "\n".join(plain_chunks) == _format_currency_report(payload, "fx")
+    assert all(len(chunk.encode("utf-16-le")) // 2 <= 3900 for chunk in chunks)
+    if kind == "fx":
+        assert all(mode == "HTML" for mode in telegram.parse_modes)
+        plain_chunks = [unescape(chunk.removeprefix("<pre>").removesuffix("</pre>")) for chunk in chunks]
+        assert "\n".join(plain_chunks) == _format_currency_report(payload, kind)
+    else:
+        assert all(mode is None for mode in telegram.parse_modes)
+        plain_chunks = chunks
+        assert "".join(chunks) == _format_currency_report(payload, kind)
     assert "Brakujące kursy FX: USD/PLN" in "\n".join(plain_chunks)
 
 
