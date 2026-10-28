@@ -119,9 +119,20 @@ def test_workflow_shell_syntax(name):
 def test_telegram_preview_is_manual_and_owner_only_on_feature_branches():
     preview = workflow("telegram-preview.yml")
     assert set(preview["on"]) == {"workflow_dispatch"}
+    inputs = preview["on"]["workflow_dispatch"]["inputs"]
+    assert set(inputs) == {"preview_kind", "scenario"}
+    for name, options, default in [
+        ("preview_kind", ["ask", "fx", "exposure"], "ask"),
+        ("scenario", ["happy", "missing-data"], "happy"),
+    ]:
+        assert inputs[name]["type"] == "choice"
+        assert inputs[name]["required"] == "true"
+        assert inputs[name]["options"] == options
+        assert inputs[name]["default"] == default
     assert preview["permissions"] == {"contents": "read"}
     job = preview["jobs"]["preview"]
     assert job["runs-on"] == "ubuntu-latest"
+    assert job["timeout-minutes"] == "2"
     assert job["if"] == "${{ github.ref_type == 'branch' && github.ref_name != 'main' }}"
     steps = {step["name"]: step for step in job["steps"]}
     assert steps["Checkout"]["with"]["persist-credentials"] == "false"
@@ -130,7 +141,11 @@ def test_telegram_preview_is_manual_and_owner_only_on_feature_branches():
     assert send["env"] == {
         "TELEGRAM_BOT_TOKEN": "${{ secrets.TELEGRAM_BOT_TOKEN }}",
         "TELEGRAM_ALLOWED_USER_ID": "${{ secrets.TELEGRAM_ALLOWED_USER_ID }}",
+        "PREVIEW_KIND": "${{ inputs.preview_kind }}",
+        "PREVIEW_SCENARIO": "${{ inputs.scenario }}",
     }
+    assert all("${{" not in step.get("run", "") for step in job["steps"])
+    assert not any("pip install" in step.get("run", "") for step in job["steps"])
 
 
 def test_full_reuses_complete_postgres_matrix_and_reports():

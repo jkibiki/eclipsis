@@ -9,18 +9,11 @@ import sys
 import urllib.error
 import urllib.request
 
-from services.telegram_formatting import format_ask_messages
-
-
-SAMPLE = """### Przykładowy raport — dane fikcyjne
-
-* **Portfel:** 12 345,67 PLN
-* **Zmiana:** +1,23%
-* To jest *test formatowania*, nie rekomendacja inwestycyjna.
-
-`VWCE.DE | 10 szt. | 123,45 EUR`
-[Przykładowe źródło](https://example.com)
-"""
+from scripts.preview_payloads import load_payload
+from services.telegram_currency_formatting import (
+    _currency_report_html_chunks, _currency_report_plain_chunks, _format_currency_report,
+)
+from services.telegram_formatting import _length, format_ask_messages
 
 
 def required_env(name: str) -> str:
@@ -31,6 +24,9 @@ def required_env(name: str) -> str:
 
 
 def send_preview() -> None:
+    kind = os.environ.get("PREVIEW_KIND", "ask")
+    scenario = os.environ.get("PREVIEW_SCENARIO", "happy")
+    sample = load_payload(kind, scenario)
     token = required_env("TELEGRAM_BOT_TOKEN")
     chat_id = required_env("TELEGRAM_ALLOWED_USER_ID")
     if not re.fullmatch(r"[1-9][0-9]*", chat_id):
@@ -40,20 +36,43 @@ def send_preview() -> None:
     branch = required_env("GITHUB_REF_NAME")
     sha = required_env("GITHUB_SHA")
     actor = os.environ.get("GITHUB_TRIGGERING_ACTOR", "").strip() or required_env("GITHUB_ACTOR")
+    parse_mode = None if kind == "exposure" else "HTML"
+
+    def metadata(value: str) -> str:
+        value = value.replace("\r", " ").replace("\n", " ")
+        return f"<code>{html.escape(value)}</code>" if parse_mode else value
+
     header = (
         "🧪 PREVIEW — TEST\n"
-        f"Branch: <code>{html.escape(branch)}</code>\n"
-        f"Commit: <code>{html.escape(sha[:7])}</code>\n"
-        f"Actor: <code>{html.escape(actor)}</code>\n\n"
+        f"Branch: {metadata(branch)}\n"
+        f"Commit: {metadata(sha[:7])}\n"
+        f"Actor: {metadata(actor)}\n"
+        f"Method: {metadata(kind)} / {metadata(scenario)}\n\n"
     )
-    text = header + "\n".join(format_ask_messages(SAMPLE))
+    limit = 3900 - _length(header)
+    if limit < 100:
+        raise ValueError("Preview metadata is too long.")
+    if kind == "ask":
+        chunks = format_ask_messages(sample, limit=limit)
+    else:
+        report = _format_currency_report(sample, kind)
+        chunker = _currency_report_html_chunks if kind == "fx" else _currency_report_plain_chunks
+        chunks = chunker(report, limit=limit)
+    for chunk in chunks:
+        send_message(token, chat_id, header + chunk, parse_mode)
+
+
+def send_message(token: str, chat_id: str, text: str, parse_mode: str | None) -> None:
+    if _length(text) > 4096:
+        raise ValueError("Preview message exceeds the Telegram limit.")
     payload = {
         "chat_id": chat_id,
         "text": text,
-        "parse_mode": "HTML",
         "disable_notification": True,
         "disable_web_page_preview": True,
     }
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
     request = urllib.request.Request(
         f"https://api.telegram.org/bot{token}/sendMessage",
         data=json.dumps(payload).encode("utf-8"),

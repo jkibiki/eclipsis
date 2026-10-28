@@ -1,0 +1,13 @@
+{
+  "base_currency": "PLN",
+  "period": {"from": "2026-10-01T12:00:00Z", "to": "2026-10-26T12:00:00Z"},
+  "positions": [{
+    "symbol": "DEMO", "name": "Fikcyjny & Global <ETF>",
+    "status": "priced", "currency": "EUR", "fallback_used": true, "value": "4620"
+  }],
+  "by_currency": [{"currency": "EUR", "share": "1", "value": "4620"}],
+  "total": {"value": "4620"},
+  "missing_fx_pairs": [],
+  "auto_added_fx_pairs": ["EUR/PLN"],
+  "unpriced_reasons": []
+}

@@ -1,0 +1,27 @@
+{
+  "base_currency": "PLN",
+  "period": {"from": "2026-10-01T12:00:00Z", "to": "2026-10-26T12:00:00Z"},
+  "positions": [{
+    "symbol": "DEMO", "name": "Fikcyjny & Global <ETF>", "asset_type": "ETF",
+    "status": "priced", "currency": "EUR", "fallback_used": true,
+    "value_start": "4000", "value_end": "4620", "price_effect": "400",
+    "fx_effect": "220", "total_change": "620"
+  }, {
+    "symbol": "MISSING", "name": "Fikcyjny brak wyceny",
+    "status": "unpriced", "currency": "USD", "fallback_used": false,
+    "value_start": null, "value_end": null, "price_effect": null,
+    "fx_effect": null, "total_change": null
+  }],
+  "by_currency": [{
+    "currency": "EUR", "share": "1",
+    "value_start": "4000", "value_end": "4620", "price_effect": "400",
+    "fx_effect": "220", "total_change": "620"
+  }],
+  "total": {
+    "value_start": "4000", "value_end": "4620", "price_effect": "400",
+    "fx_effect": "220", "total_change": "620"
+  },
+  "missing_fx_pairs": ["USD/PLN"],
+  "auto_added_fx_pairs": ["EUR/PLN"],
+  "unpriced_reasons": [{"symbol": "MISSING", "reasons": ["missing_price", "missing_fx"]}]
+}
