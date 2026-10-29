@@ -2,6 +2,10 @@
 
 Ostatnia aktualizacja: 2026-10-29.
 
+- 2026-10-29: `/exposure` pokazuje samą datę stanu (bez „Okres: brak danych →”),
+  oraz wynik całego portfela vs poprzedni dzień notowania: kwota PLN i %.
+  Wynik tylko gdy wszystkie wycenione pozycje mają poprzedni odczyt.
+
 - 2026-10-29: `/exposure` w stylu `/fx` — tabela HTML `<pre>`, nazwy
   instrumentów (bez tickerów; STOCK zostaje tickerem), obcięte emitenci/
   UCITS/ETF, kolumny Wartość i Udział, waluty alfabetycznie z PLN na końcu.

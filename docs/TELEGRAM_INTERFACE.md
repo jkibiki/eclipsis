@@ -21,7 +21,7 @@ Obsługiwane komendy:
 | `/status` | Liczba błędów w ostatniej godzinie, ostatnie błędy i wynik health checku |
 | `/quota` | Polski raport Status limitów: Search, Gemini, tabela wywołań według celu i konfiguracja; bez monitoringu oraz importów billingowych |
 | `/fx` | Najpierw odświeża ceny, potem wpływ FX w zwartej tabeli monospace: nazwa instrumentu, zmiana (`Δ`), efekt ceny (`C`) i waluty (`FX`); okres = dwa ostatnie dni notowania; PLN na końcu |
-| `/exposure` | Ekspozycja walutowa w tej samej tabeli monospace: nazwa (bez tickerów, jak w `/fx`), wartość PLN i udział; PLN na końcu |
+| `/exposure` | Ekspozycja walutowa w tabeli monospace jak `/fx`: data stanu, suma i wynik portfela (PLN + %), nazwy (bez tickerów), wartość i udział; PLN na końcu |
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 

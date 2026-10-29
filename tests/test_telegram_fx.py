@@ -94,7 +94,11 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
     assert ("Wpływ FX" if kind == "fx" else "Ekspozycja") in answer
     if kind == "fx":
         assert "Odświeżam ceny przed raportem FX" in telegram.messages[0][1]
-    assert "01.10.2026" in answer and "26.10.2026" in answer
+        assert "01.10.2026" in answer and "26.10.2026" in answer
+    else:
+        assert "26.10.2026" in answer
+        assert "Okres:" not in answer
+        assert "Wynik: brak danych" in answer
     assert "12:00 UTC" not in answer
     assert "4 620,00" in answer
     assert "Vanguard &amp; Global" in answer
@@ -380,12 +384,13 @@ def test_exposure_report_uses_fx_style_names_and_table_layout():
 
     answer = _format_currency_report(payload, "exposure")
 
-    assert answer.splitlines()[:6] == [
+    assert answer.splitlines()[:7] == [
         "Ekspozycja · PLN",
         "",
-        "Okres: 01.10.2026 → 26.10.2026",
+        "26.10.2026",
         "",
         "Suma: 4 620,00 PLN",
+        "Wynik: brak danych",
         "",
     ]
     assert "Nazwa" in answer and "Wartość" in answer and "Udział" in answer
@@ -395,6 +400,23 @@ def test_exposure_report_uses_fx_style_names_and_table_layout():
     assert "PKO" in answer and "Powszechny" not in answer
     assert "VWCE" not in answer and "CSPX" not in answer
     assert answer.index("\nEUR ") < answer.index("\nUSD ") < answer.index("\nPLN ")
+
+
+def test_exposure_report_shows_portfolio_result_absolute_and_percent():
+    payload = report("exposure")
+    payload["auto_added_fx_pairs"] = []
+    payload["positions"] = [{
+        "symbol": "VWCE", "name": "Vanguard Global", "status": "priced",
+        "currency": "EUR", "value": "4620", "value_start": "4000", "total_change": "620",
+    }]
+    payload["by_currency"] = [{"currency": "EUR", "value": "4620", "share": "1"}]
+    payload["total"] = {"value": "4620", "value_start": "4000", "total_change": "620"}
+
+    answer = _format_currency_report(payload, "exposure")
+
+    assert "26.10.2026" in answer
+    assert "Okres:" not in answer
+    assert "Wynik: +620,00 PLN (+15,50%)" in answer
 
 
 @pytest.mark.parametrize("kind", ["fx", "exposure"])
@@ -424,7 +446,11 @@ def test_empty_reports_allow_null_periods_and_totals(kind):
         "missing_fx_pairs": [], "auto_added_fx_pairs": [], "unpriced_reasons": [],
     }
     answer = _format_currency_report(payload, kind)
-    assert "Okres: brak danych → brak danych" in answer
+    if kind == "fx":
+        assert "Okres: brak danych → brak danych" in answer
+    else:
+        assert "Ekspozycja · PLN\n\nbrak danych\n\nBrak pozycji w raporcie." == answer
+        assert "Okres:" not in answer
     assert "Brak pozycji w raporcie." in answer
     assert "0,00" not in answer
 

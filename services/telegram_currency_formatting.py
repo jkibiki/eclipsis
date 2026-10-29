@@ -281,14 +281,33 @@ def _exposure_values(item: dict[str, Any]) -> tuple[str, str]:
     return _exposure_value(item), _exposure_share(item)
 
 
+def _exposure_portfolio_result(
+    total: dict[str, Any], positions: list[dict[str, Any]], base: str,
+) -> str:
+    priced = [position for position in positions if position.get("status") == "priced"]
+    if not priced or any(position.get("value_start") is None for position in priced):
+        return "Wynik: brak danych"
+    change = total.get("total_change")
+    start_value = total.get("value_start")
+    absolute = _report_signed_number(change)
+    try:
+        start_number = Decimal(str(start_value))
+        change_number = Decimal(str(change))
+    except (InvalidOperation, TypeError):
+        return f"Wynik: {absolute} {base}"
+    if not start_number.is_finite() or start_number == 0 or not change_number.is_finite():
+        return f"Wynik: {absolute} {base} (—)"
+    percent = _report_signed_number(change_number / start_number * Decimal(100))
+    return f"Wynik: {absolute} {base} ({percent}%)"
+
+
 def _format_exposure_report(payload: dict[str, Any]) -> str:
     base = _clean_text(payload.get("base_currency") or "PLN", 3)
     period = payload.get("period") or {}
-    start = _report_date(period.get("from"), day_only=True)
-    end = _report_date(period.get("to"), day_only=True)
+    as_of = _report_date(period.get("to"), day_only=True)
     total = payload.get("total")
     if total is None:
-        return f"Ekspozycja · {base}\n\nOkres: {start} → {end}\n\nBrak pozycji w raporcie."
+        return f"Ekspozycja · {base}\n\n{as_of}\n\nBrak pozycji w raporcie."
 
     positions = payload.get("positions") or []
     groups = payload.get("by_currency") or []
@@ -307,9 +326,10 @@ def _format_exposure_report(payload: dict[str, Any]) -> str:
     lines = [
         f"Ekspozycja · {base}",
         "",
-        f"Okres: {start} → {end}",
+        as_of,
         "",
         f"Suma: {_report_number(total.get('value'))} {base}",
+        _exposure_portfolio_result(total, positions, base),
         "",
         header,
         _fx_table_row("Suma", _exposure_values(total), widths),

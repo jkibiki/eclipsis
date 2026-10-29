@@ -253,6 +253,34 @@ def _holding_quote_days(db: Session, symbols: list[str]) -> list[date]:
     ]
 
 
+def _position_base_value(
+    quotes: StoredQuotes,
+    holding: Portfolio,
+    instrument: Instrument | None,
+    currency: str,
+    at: datetime,
+    missing: set[str],
+) -> Decimal | None:
+    row = quotes.at(holding.symbol, at)
+    if row is None or Decimal(row.price) < 0:
+        return None
+    quote_currency = row.currency or (
+        instrument.currency if instrument else None
+    ) or holding.currency
+    rate, _, missing_pairs = quotes.rate(currency, at)
+    missing.update(missing_pairs)
+    if rate is None:
+        return None
+    if quote_currency == currency:
+        quote_rate = rate
+    else:
+        quote_rate, _, missing_pairs = quotes.rate(quote_currency, at)
+        missing.update(missing_pairs)
+        if quote_rate is None:
+            return None
+    return Decimal(holding.quantity) * Decimal(row.price) * quote_rate
+
+
 def _report(db: Session, impact: bool) -> CurrencyReport:
     holdings = list(db.scalars(select(Portfolio).order_by(Portfolio.symbol)))
     instruments = {
@@ -361,15 +389,39 @@ def _report(db: Session, impact: bool) -> CurrencyReport:
                 position.fx_effect = position.total_change - position.price_effect
             else:
                 position.value = base_values[0]
+                # Optional portfolio result vs previous trade day (as-of), not currency mix.
+                if start is not None:
+                    previous = _position_base_value(
+                        quotes, holding, instrument, currency, start, missing,
+                    )
+                    if previous is not None:
+                        position.value_start = previous
+                        position.total_change = position.value - previous
             aggregate = aggregates.setdefault(currency, CurrencyAmounts(currency=currency))
             for field in amount_fields:
                 value = getattr(position, field)
                 setattr(aggregate, field, getattr(aggregate, field) + value)
                 setattr(total, field, getattr(total, field) + value)
+            if not impact and position.value_start is not None:
+                aggregate.value_start += position.value_start
+                aggregate.total_change += position.total_change
+                total.value_start += position.value_start
+                total.total_change += position.total_change
             break
     if not impact and total.value:
         for aggregate in aggregates.values():
             aggregate.share = aggregate.value / total.value
+        priced = [p for p in positions if p.status == "priced"]
+        # Wynik only when every priced position has a previous-day value.
+        if not priced or any(p.value_start is None for p in priced):
+            for position in priced:
+                position.value_start = None
+                position.total_change = None
+            total.value_start = Decimal(0)
+            total.total_change = Decimal(0)
+            for aggregate in aggregates.values():
+                aggregate.value_start = Decimal(0)
+                aggregate.total_change = Decimal(0)
     db.commit()
     return CurrencyReport(
         period={"from": start if impact else None, "to": end},

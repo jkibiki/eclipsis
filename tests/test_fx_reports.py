@@ -118,11 +118,31 @@ def test_exposure_needs_one_reading_and_pln_needs_no_fx(db):
     holding(db, currency="PLN")
     quote(db, "TEST", "100", "PLN", T1)
     db.commit()
-    assert currency_exposure(db).total.value == Decimal(200)
+    exposure = currency_exposure(db)
+    assert exposure.total.value == Decimal(200)
+    assert exposure.period == {"from": None, "to": T1}
+    assert exposure.positions[0].value_start is None
+    assert exposure.total.total_change == 0
     result = fx_impact(db)
     assert result.period["from"] is None
     assert result.positions[0].status == "unpriced"
     assert result.missing_fx_pairs == []
+
+
+def test_exposure_portfolio_result_uses_previous_trade_day(db):
+    holding(db, currency="PLN")
+    quote(db, "TEST", "100", "PLN", T0)
+    quote(db, "TEST", "110", "PLN", T1)
+    db.commit()
+
+    result = currency_exposure(db)
+
+    assert result.period == {"from": None, "to": T1}
+    assert result.total.value == Decimal(220)
+    assert result.total.value_start == Decimal(200)
+    assert result.total.total_change == Decimal(20)
+    assert result.positions[0].value_start == Decimal(200)
+    assert result.positions[0].total_change == Decimal(20)
 
 
 def test_report_boundaries_and_quote_selection_use_trade_day_not_fetch_time(db):
