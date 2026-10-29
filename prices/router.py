@@ -63,7 +63,10 @@ class PriceProviderRouter:
             return ("yfinance", "stooq")
         raise SymbolNotFoundError("Unsupported exchange suffix")
 
-    def _validate(self, quote: PriceQuote, symbol: str, source: str) -> PriceQuote:
+    def _validate(
+        self, quote: PriceQuote, symbol: str, source: str, *,
+        trading_date: date | None = None,
+    ) -> PriceQuote:
         if (
             not isinstance(quote, PriceQuote) or quote.symbol != symbol
             or quote.source != source or not isinstance(quote.price, Decimal)
@@ -73,8 +76,13 @@ class PriceProviderRouter:
             or (quote.adjusted is not None and not isinstance(quote.adjusted, bool))
         ):
             raise InvalidResponseError("Invalid daily quote")
-        age = (self._today() - quote.trading_date).days
-        if age < 0 or age > 7:
+        # Exact historical requests skip the live freshness window; the caller
+        # still requires quote.trading_date == trading_date.
+        if trading_date is None:
+            age = (self._today() - quote.trading_date).days
+            if age < 0 or age > 7:
+                raise InvalidResponseError("Stale or future daily quote")
+        elif quote.trading_date > self._today():
             raise InvalidResponseError("Stale or future daily quote")
         if "/" in symbol and quote.currency != symbol.split("/")[1]:
             raise InvalidResponseError("Invalid exchange-rate currency")
@@ -114,9 +122,15 @@ class PriceProviderRouter:
                 continue
             for attempt in range(self.max_retries + 1):
                 try:
-                    quote = self._validate(provider.get_daily_quote(
-                        symbol, **({"trading_date": trading_date} if trading_date else {}),
-                    ), symbol, source)
+                    quote = self._validate(
+                        provider.get_daily_quote(
+                            symbol,
+                            **({"trading_date": trading_date} if trading_date else {}),
+                        ),
+                        symbol,
+                        source,
+                        trading_date=trading_date,
+                    )
                     if trading_date is not None and quote.trading_date != trading_date:
                         raise InvalidResponseError("Provider returned a different trading date")
                     logger.info(

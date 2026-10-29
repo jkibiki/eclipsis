@@ -50,7 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     ]
     print(
         f"Backfill weekdays {start.isoformat()} → {end.isoformat()} "
-        f"({len(days)} days, base {get_base_currency()})"
+        f"({len(days)} days, base {get_base_currency()})",
+        flush=True,
     )
     refreshed = failed = 0
     with SessionLocal() as db:
@@ -60,11 +61,12 @@ def main(argv: list[str] | None = None) -> int:
             failed += len(summary.failed)
             print(
                 f"  {day.isoformat()}: refreshed={len(summary.refreshed)} "
-                f"failed={len(summary.failed)}"
+                f"failed={len(summary.failed)}",
+                flush=True,
             )
             for failure in summary.failed[:3]:
-                print(f"    {failure.symbol}: {failure.reason}")
-    print(f"Done: quotes={refreshed}, failures={failed}")
+                print(f"    {failure.symbol}: {failure.reason}", flush=True)
+    print(f"Done: quotes={refreshed}, failures={failed}", flush=True)
     return 0
 
 

@@ -252,6 +252,18 @@ def test_historical_router_falls_back_on_wrong_date_and_passes_date_to_provider(
     yahoo.get_daily_quote.assert_called_once_with("AAPL", trading_date=day)
 
 
+def test_historical_router_accepts_quotes_older_than_live_freshness_window():
+    day = date(2026, 9, 14)  # more than 7 days before TODAY
+    quote = router({
+        "yfinance": adapter(daily(timestamp=datetime(2026, 9, 14))),
+    }).get_daily_quote("AAPL", trading_date=day)
+    assert quote.trading_date == day
+    with pytest.raises(PriceProviderError, match="No daily quote"):
+        router({
+            "yfinance": adapter(daily(timestamp=datetime(2026, 9, 14))),
+        }).get_daily_quote("AAPL")
+
+
 @pytest.mark.parametrize(
     ("symbol", "mapped", "currency"),
     [("PKO.WA", "pko", "PLN"), ("vwce.de", "vwce.de", "EUR")],
