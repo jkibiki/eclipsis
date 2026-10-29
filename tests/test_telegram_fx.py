@@ -94,15 +94,14 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
     assert ("Wpływ FX" if kind == "fx" else "Ekspozycja") in answer
     if kind == "fx":
         assert "Odświeżam ceny przed raportem FX" in telegram.messages[0][1]
-        assert "01.10.2026" in answer and "26.10.2026" in answer
-        assert "12:00 UTC" not in answer
-    else:
-        assert "01.10.2026 12:00 UTC" in answer and "26.10.2026 12:00 UTC" in answer
-    assert "4 620,00 PLN" in answer
-    assert ("Vanguard &amp; Global" in answer and "VWCE" not in answer) if kind == "fx" else ("VWCE (EUR; waluta zastępcza)" in answer)
-    assert ("Pary dodane: EUR/PLN" in answer) if kind == "fx" else ("Automatycznie dodane pary FX: EUR/PLN" in answer)
+    assert "01.10.2026" in answer and "26.10.2026" in answer
+    assert "12:00 UTC" not in answer
+    assert "4 620,00" in answer
+    assert "Vanguard &amp; Global" in answer
+    assert "VWCE" not in answer
+    assert "Pary dodane: EUR/PLN" in answer
     assert all(markup is None for markup in telegram.markups)
-    assert telegram.parse_modes[-1] == ("HTML" if kind == "fx" else None)
+    assert telegram.parse_modes[-1] == "HTML"
     assert all(mode is None for mode in telegram.parse_modes[:-1])
 
 
@@ -348,8 +347,54 @@ def test_exposure_shares_are_percentages_not_monetary_values():
     payload = report("exposure")
     payload["by_currency"][0]["share"] = "0.625"
     answer = _format_currency_report(payload, "exposure")
-    assert "udział: 62,50%" in answer
-    assert "Suma wycenionych pozycji: 4 620,00 PLN" in answer
+    assert "62,50%" in answer
+    assert "Suma: 4 620,00 PLN" in answer
+    assert "Wartość" in answer and "Udział" in answer
+    assert "Vanguard & Global" in answer
+    assert "VWCE" not in answer
+
+
+def test_exposure_report_uses_fx_style_names_and_table_layout():
+    payload = report("exposure")
+    payload["auto_added_fx_pairs"] = []
+    payload["positions"] = [
+        {
+            "symbol": "VWCE", "name": "Vanguard FTSE All-World UCITS ETF Acc",
+            "status": "priced", "currency": "EUR", "value": "3000",
+        },
+        {
+            "symbol": "CSPX", "name": "iShares Core S&P 500 UCITS ETF",
+            "status": "priced", "currency": "USD", "value": "1620",
+        },
+        {
+            "symbol": "PKO", "name": "Powszechny Zakład", "asset_type": "STOCK",
+            "status": "priced", "currency": "PLN", "value": "0",
+        },
+    ]
+    payload["by_currency"] = [
+        {"currency": "EUR", "value": "3000", "share": "0.649350649"},
+        {"currency": "USD", "value": "1620", "share": "0.350649351"},
+        {"currency": "PLN", "value": "0", "share": "0"},
+    ]
+    payload["total"] = {"value": "4620"}
+
+    answer = _format_currency_report(payload, "exposure")
+
+    assert answer.splitlines()[:6] == [
+        "Ekspozycja · PLN",
+        "",
+        "Okres: 01.10.2026 → 26.10.2026",
+        "",
+        "Suma: 4 620,00 PLN",
+        "",
+    ]
+    assert "Nazwa" in answer and "Wartość" in answer and "Udział" in answer
+    assert "Vanguard FTSE All…" in answer
+    assert "Core S&P 500" in answer
+    assert "iShares" not in answer and "UCITS" not in answer and "ETF" not in answer
+    assert "PKO" in answer and "Powszechny" not in answer
+    assert "VWCE" not in answer and "CSPX" not in answer
+    assert answer.index("\nEUR ") < answer.index("\nUSD ") < answer.index("\nPLN ")
 
 
 @pytest.mark.parametrize("kind", ["fx", "exposure"])
@@ -363,15 +408,12 @@ def test_partial_reports_warn_without_rendering_unpriced_values_as_zero(kind):
     payload["unpriced_reasons"] = [{"symbol": "MISSING", "reasons": ["missing_price", "missing_fx"]}]
     answer = _format_currency_report(payload, kind)
     assert "Raport niepełny" in answer
-    if kind == "fx":
-        assert "MISSING (USD): missing_price, missing_fx" in answer
-        assert "Brakujące kursy FX: USD/PLN" in answer
-        assert "MISSING" in answer
-    else:
-        assert "MISSING (USD): niewyceniona — brak danych" in answer
-        assert "Brakujące kursy FX: USD/PLN" in answer
-        assert "MISSING: missing_price, missing_fx" in answer
-    assert ("Suma:" in answer) if kind == "fx" else ("Suma wycenionych pozycji:" in answer)
+    assert "MISSING (USD): missing_price, missing_fx" in answer
+    assert "Brakujące kursy FX: USD/PLN" in answer
+    assert "MISSING" in answer
+    assert "Suma:" in answer
+    if kind == "exposure":
+        assert "—" in answer
 
 
 @pytest.mark.parametrize("kind", ["fx", "exposure"])
@@ -397,19 +439,12 @@ def test_long_reports_are_split_without_losing_positions_or_warnings(kind):
     handle_message(telegram_message(f"/{kind}"), 42, backend, telegram)
     if kind == "fx":
         assert "Odświeżam ceny przed raportem FX" in telegram.messages[0][1]
-        chunks = [text for _, text in telegram.messages if text.startswith("<pre>")]
-        assert len(chunks) > 1
-        assert all(len(chunk.encode("utf-16-le")) // 2 <= 3900 for chunk in chunks)
-        assert all(mode == "HTML" for mode in telegram.parse_modes if mode)
-        plain_chunks = [unescape(chunk.removeprefix("<pre>").removesuffix("</pre>")) for chunk in chunks]
-        assert "\n".join(plain_chunks) == _format_currency_report(payload, kind)
-    else:
-        chunks = [text for _, text in telegram.messages]
-        assert len(chunks) > 1
-        assert all(len(chunk.encode("utf-16-le")) // 2 <= 3900 for chunk in chunks)
-        assert all(mode is None for mode in telegram.parse_modes)
-        plain_chunks = chunks
-        assert "".join(chunks) == _format_currency_report(payload, kind)
+    chunks = [text for _, text in telegram.messages if text.startswith("<pre>")]
+    assert len(chunks) > 1
+    assert all(len(chunk.encode("utf-16-le")) // 2 <= 3900 for chunk in chunks)
+    assert all(mode == "HTML" for mode in telegram.parse_modes if mode)
+    plain_chunks = [unescape(chunk.removeprefix("<pre>").removesuffix("</pre>")) for chunk in chunks]
+    assert "\n".join(plain_chunks) == _format_currency_report(payload, kind)
     assert "Brakujące kursy FX: USD/PLN" in "\n".join(plain_chunks)
 
 

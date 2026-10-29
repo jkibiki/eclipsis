@@ -151,11 +151,8 @@ def test_selected_fixture_matches_production_delivery(configured, monkeypatch, k
         telegram = FakeTelegram()
         handle_message(telegram_message(f"/{kind}"), 42, ReportBackend(sample), telegram)
         # /fx may send a plain refresh status before the HTML report chunks.
-        expected = [
-            text for _, text in telegram.messages
-            if kind != "fx" or text.startswith("<pre>")
-        ]
-        mode = next(mode for mode in telegram.parse_modes if mode) if kind == "fx" else telegram.parse_modes[0]
+        expected = [text for _, text in telegram.messages if text.startswith("<pre>")]
+        mode = next(mode for mode in telegram.parse_modes if mode)
 
         def forbidden(*args, **kwargs):
             pytest.fail("Currency reports must not use the ask Markdown formatter")
@@ -186,10 +183,10 @@ def test_selected_fixture_matches_production_delivery(configured, monkeypatch, k
             assert "Brakujące kursy FX: USD/PLN" in combined
             assert "missing_price, missing_fx" in combined
             assert "MISSING" in combined
-    elif kind == "exposure":
-        assert "udział: 100,00%" in combined
-    elif kind == "fx":
+    elif kind in {"exposure", "fx"}:
         assert "<pre>" in combined and "Fikcyjny &amp;" in combined
+        if kind == "exposure":
+            assert "100,00%" in combined and "Wartość" in combined
 
 
 @pytest.mark.parametrize("kind,scenario", [
@@ -251,18 +248,14 @@ def test_long_previews_reserve_header_space_and_preserve_production_format(
         assert "Method:" in text and kind in text
         assert "\nspoofed" not in text
         body = text.split("\n\n", 1)[1]
-        if kind != "exposure":
+        if kind != "ask":
             root = ElementTree.fromstring(f"<root>{text}</root>")
-            if kind == "fx":
-                assert root.find("pre") is not None
-                assert body.startswith("<pre>") and body.endswith("</pre>")
-                body = root.find("pre").text
-        else:
-            assert "parse_mode" not in message
+            assert root.find("pre") is not None
+            assert body.startswith("<pre>") and body.endswith("</pre>")
+            body = root.find("pre").text
+            assert message.get("parse_mode") == "HTML"
         bodies.append(body)
-    if kind == "exposure":
-        assert "".join(bodies) == preview._format_currency_report(sample, kind)
-    elif kind == "fx":
+    if kind in {"fx", "exposure"}:
         assert "\n".join(bodies) == preview._format_currency_report(sample, kind)
     else:
         assert sum(body.count("<b>Portfel:</b>") for body in bodies) == 200

@@ -265,66 +265,120 @@ def _format_fx_impact_report(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _format_currency_report(payload: dict[str, Any], kind: str) -> str:
-    impact = kind == "fx"
-    if impact:
-        return _format_fx_impact_report(payload)
+def _exposure_value(item: dict[str, Any]) -> str:
+    formatted = _report_number(item.get("value"))
+    return "—" if formatted == "brak danych" else formatted
+
+
+def _exposure_share(item: dict[str, Any]) -> str:
+    if item.get("share") is None:
+        return "—"
+    formatted = _report_number(item.get("share"), percent=True)
+    return "—" if formatted == "brak danych" else formatted
+
+
+def _exposure_values(item: dict[str, Any]) -> tuple[str, str]:
+    return _exposure_value(item), _exposure_share(item)
+
+
+def _format_exposure_report(payload: dict[str, Any]) -> str:
     base = _clean_text(payload.get("base_currency") or "PLN", 3)
     period = payload.get("period") or {}
-    start = _report_date(period.get("from"))
-    end = _report_date(period.get("to"))
-    lines = [
-        f"{'Wpływ FX na portfel' if impact else 'Ekspozycja portfela na waluty'} ({base})",
-        f"Okres: {start} → {end}",
-    ]
+    start = _report_date(period.get("from"), day_only=True)
+    end = _report_date(period.get("to"), day_only=True)
+    total = payload.get("total")
+    if total is None:
+        return f"Ekspozycja · {base}\n\nOkres: {start} → {end}\n\nBrak pozycji w raporcie."
 
-    def values(item: dict[str, Any]) -> str:
-        if not impact:
-            return f"{_report_number(item.get('value'))} {base}"
-        return "; ".join(
-            f"{label}: {_report_number(item.get(field))} {base}"
-            for field, label in (
-                ("value_start", "początek"), ("value_end", "koniec"),
-                ("price_effect", "efekt ceny"), ("fx_effect", "efekt FX"),
-                ("total_change", "zmiana łączna"),
-            )
-        )
-
-    lines.append(f"Suma wycenionych pozycji: {values(payload.get('total') or {})}")
-    groups = payload.get("by_currency") or []
-    if groups:
-        lines.append("Według waluty:")
-        for group in groups:
-            share = (
-                f"; udział: {_report_number(group.get('share'), percent=True)}"
-                if not impact else ""
-            )
-            lines.append(f"• {_clean_text(group.get('currency') or '?', 3)}: {values(group)}{share}")
     positions = payload.get("positions") or []
-    if not positions:
-        lines.append("Brak pozycji w raporcie.")
-    else:
-        lines.append("Pozycje:")
-        for position in positions:
-            symbol = _clean_text(position.get("symbol") or "?")
-            currency = _clean_text(position.get("currency") or "?", 3)
-            fallback = "; waluta zastępcza" if position.get("fallback_used") else ""
-            description = (
-                values(position) if position.get("status") == "priced"
-                else "niewyceniona — brak danych"
-            )
-            lines.append(f"• {symbol} ({currency}{fallback}): {description}")
-    unpriced = [p for p in positions if p.get("status") == "unpriced"]
+    groups = payload.get("by_currency") or []
+    table_values = [
+        _exposure_values(item)
+        for item in [total, *groups, *(
+            position for position in positions if position.get("status") == "priced"
+        )]
+    ]
+    widths = (_FX_NAME_WIDTH, *(
+        max(_FX_VALUE_WIDTH, *(len(values[index]) for values in table_values))
+        for index in range(2)
+    ))
+    header = _fx_table_row("Nazwa", ("Wartość", "Udział"), widths)
+    separator = _fx_table_row("-" * widths[0], tuple("-" * width for width in widths[1:]), widths)
+    lines = [
+        f"Ekspozycja · {base}",
+        "",
+        f"Okres: {start} → {end}",
+        "",
+        f"Suma: {_report_number(total.get('value'))} {base}",
+        "",
+        header,
+        _fx_table_row("Suma", _exposure_values(total), widths),
+        separator,
+    ]
+    positions_by_currency: dict[str, list[dict[str, Any]]] = {}
+    for position in positions:
+        currency = _clean_text(position.get("currency") or "?", 3)
+        positions_by_currency.setdefault(currency, []).append(position)
+    summaries = {
+        _clean_text(group.get("currency") or "?", 3): group
+        for group in groups
+    }
+    currencies = sorted(
+        set(positions_by_currency) | set(summaries),
+        key=lambda currency: (currency == "PLN", currency == "?", currency),
+    )
+    for currency in currencies:
+        group = summaries.get(currency, {})
+        lines.append(_fx_table_row(currency, _exposure_values(group), widths))
+
+    if currencies:
+        lines.extend(["", header, separator])
+
+    for currency in currencies:
+        if currency != currencies[0]:
+            lines.append("")
+        group = summaries.get(currency, {})
+        lines.append(_fx_table_row(currency, _exposure_values(group), widths))
+        lines.append(separator)
+        group_positions = sorted(
+            positions_by_currency.get(currency, []),
+            key=lambda item: _report_position_name(item).casefold(),
+        )
+        for position in group_positions:
+            if position.get("status") != "priced":
+                values = ("—", "—")
+            else:
+                values = _exposure_values(position)
+            lines.append(_fx_table_row(_report_position_name(position), values, widths))
+
     reasons = payload.get("unpriced_reasons") or []
     missing = payload.get("missing_fx_pairs") or []
-    if unpriced or reasons or missing:
-        lines.append("⚠ Raport niepełny — suma obejmuje tylko wycenione pozycje.")
-    for item in reasons:
-        details = ", ".join(_clean_text(reason) for reason in item.get("reasons", []))
-        lines.append(f"⚠ {_clean_text(item.get('symbol') or '?')}: {details or 'brak wyceny'}")
-    if missing:
-        lines.append("⚠ Brakujące kursy FX: " + ", ".join(_clean_text(pair) for pair in missing))
     added = payload.get("auto_added_fx_pairs") or []
+    if reasons or missing or added:
+        lines.append("")
+    if reasons or missing:
+        lines.append("⚠ Raport niepełny — suma tylko wycenionych pozycji")
+    positions_by_symbol = {
+        _clean_text(position.get("symbol") or "?", 20): position
+        for position in positions
+    }
+    for item in reasons:
+        symbol = _clean_text(item.get("symbol") or "?", 20)
+        details = ", ".join(_clean_text(reason) for reason in item.get("reasons", []))
+        position = positions_by_symbol.get(symbol, {})
+        currency = _clean_text(position.get("currency") or "?", 3)
+        lines.append(
+            f"⚠ {symbol} ({currency}): "
+            f"{details or 'brak wyceny'}"
+        )
+    if missing:
+        lines.append("⚠ Brakujące kursy FX: " + ", ".join(_clean_text(pair, 20) for pair in missing))
     if added:
-        lines.append("Automatycznie dodane pary FX: " + ", ".join(_clean_text(pair) for pair in added))
+        lines.append("Pary dodane: " + ", ".join(_clean_text(pair, 20) for pair in added))
     return "\n".join(lines)
+
+
+def _format_currency_report(payload: dict[str, Any], kind: str) -> str:
+    if kind == "fx":
+        return _format_fx_impact_report(payload)
+    return _format_exposure_report(payload)

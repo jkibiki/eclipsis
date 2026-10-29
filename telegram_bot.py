@@ -36,7 +36,7 @@ load_dotenv()
 logger = get_logger("bot")
 from services.telegram_formatting import format_ask_messages
 from services.telegram_currency_formatting import (
-    _currency_report_html_chunks, _currency_report_plain_chunks,
+    _currency_report_html_chunks,
     _format_currency_report, _format_fx_impact_report,
 )
 
@@ -587,12 +587,8 @@ def handle_message(
                         )
             payload = backend.fx_impact() if report_kind == "fx" else backend.currency_exposure()
             report = _format_currency_report(payload, report_kind)
-            if report_kind == "fx":
-                for chunk in _currency_report_html_chunks(report):
-                    telegram.send_message(chat_id, chunk, parse_mode="HTML")
-            else:
-                for chunk in _currency_report_plain_chunks(report):
-                    telegram.send_message(chat_id, chunk)
+            for chunk in _currency_report_html_chunks(report):
+                telegram.send_message(chat_id, chunk, parse_mode="HTML")
             return
         if command == "/start":
             answer = (

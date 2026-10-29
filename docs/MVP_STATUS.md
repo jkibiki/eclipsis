@@ -2,6 +2,11 @@
 
 Ostatnia aktualizacja: 2026-10-29.
 
+- 2026-10-29: `/exposure` w stylu `/fx` — tabela HTML `<pre>`, nazwy
+  instrumentów (bez tickerów; STOCK zostaje tickerem), obcięte emitenci/
+  UCITS/ETF, kolumny Wartość i Udział, waluty alfabetycznie z PLN na końcu.
+  Preview i bot wysyłają HTML. Testy telegram FX/preview/aliases zielone.
+
 - 2026-10-29: raport FX liczy zmianę po dniach notowania (`trading_date` /
   `timestamp`), nie po `fetched_at`. Okres w Telegramie to daty sesji.
   Komenda `/fx` (i aliasy) najpierw odświeża ceny, potem buduje raport;
