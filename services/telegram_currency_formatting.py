@@ -420,14 +420,6 @@ def _portfolio_amount(value: Any, *, places: int = 2) -> str:
     return formatted
 
 
-def _portfolio_money(value: Any, currency: Any) -> str:
-    amount = _portfolio_amount(value)
-    if amount == "—":
-        return "—"
-    code = _clean_text(currency or "?", 3)
-    return f"{amount} {code}"
-
-
 def _enrich_portfolio_item(item: dict[str, Any], catalog: dict[str, dict[str, Any]]) -> dict[str, Any]:
     symbol = _clean_text(item.get("symbol") or "?", 20)
     instrument = catalog.get(symbol) or catalog.get(_clean_text(item.get("symbol") or "", 20)) or {}
