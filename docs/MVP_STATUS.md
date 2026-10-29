@@ -2,8 +2,8 @@
 
 Ostatnia aktualizacja: 2026-10-29.
 
-- 2026-10-29: `/results` — kolumna FX rozbita per waluta (`fx_by_currency`,
-  `fx_currencies`; Telegram: osobne kolumny zamiast jednej `FX`).
+- 2026-10-29: `/results` — FX per waluta bez PLN; Telegram: wąska kolumna `W`,
+  data `dd.mm.yy`, kolumny wartości bez minimalnej szerokości 10.
   `fx_effect` zostaje sumą. Testy fx_reports/telegram_fx.
 
 - 2026-10-29: czasy użytkownika w Europe/Warsaw (CET/CEST); zapis w DB nadal

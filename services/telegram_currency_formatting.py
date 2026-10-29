@@ -402,10 +402,13 @@ def _format_currency_report(payload: dict[str, Any], kind: str) -> str:
 
 
 def _weekly_fx_currencies(payload: dict[str, Any], weeks: list[dict[str, Any]]) -> list[str]:
+    def _keep(currency: str) -> bool:
+        return bool(currency) and currency != "PLN"
+
     declared = [
         _clean_text(currency, 3)
         for currency in (payload.get("fx_currencies") or [])
-        if currency
+        if _keep(_clean_text(currency, 3))
     ]
     if declared:
         return declared
@@ -413,9 +416,13 @@ def _weekly_fx_currencies(payload: dict[str, Any], weeks: list[dict[str, Any]]) 
     for week in weeks:
         by_currency = week.get("fx_by_currency") or {}
         if isinstance(by_currency, dict):
-            seen.update(_clean_text(currency, 3) for currency in by_currency)
+            seen.update(
+                cleaned
+                for currency in by_currency
+                if _keep(cleaned := _clean_text(currency, 3))
+            )
     if seen:
-        return sorted(seen, key=lambda currency: (currency == "PLN", currency == "?", currency))
+        return sorted(seen, key=lambda currency: (currency == "?", currency))
     # Legacy payloads with only aggregate fx_effect.
     if any(week.get("fx_effect") is not None for week in weeks):
         return ["FX"]
@@ -433,6 +440,18 @@ def _weekly_fx_values(week: dict[str, Any], currencies: list[str]) -> tuple[str,
         else:
             values.append(_report_signed_number(Decimal(0)))
     return tuple(values)
+
+
+def _weekly_start_text(start: Any) -> str:
+    if hasattr(start, "strftime"):
+        return start.strftime("%d.%m.%y")
+    start_text = _clean_text(start or "—", 10)
+    if len(start_text) >= 10 and start_text[4] == "-":
+        try:
+            return datetime.fromisoformat(start_text[:10]).strftime("%d.%m.%y")
+        except ValueError:
+            pass
+    return start_text
 
 
 def _format_weekly_results_report(payload: dict[str, Any]) -> str:
@@ -453,17 +472,8 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
     fx_headers = tuple(currencies) if currencies else ("FX",)
     rows = []
     for week in priced_weeks:
-        label = _clean_text(week.get("week_label") or "?", 8)
-        start = week.get("week_start")
-        if hasattr(start, "strftime"):
-            start_text = start.strftime("%d.%m.%Y")
-        else:
-            start_text = _clean_text(start or "—", 10)
-            if len(start_text) >= 10 and start_text[4] == "-":
-                try:
-                    start_text = datetime.fromisoformat(start_text[:10]).strftime("%d.%m.%Y")
-                except ValueError:
-                    pass
+        label = _clean_text(week.get("week_label") or "?", 4)
+        start_text = _weekly_start_text(week.get("week_start"))
         price = _report_signed_number(week.get("price_effect"))
         rows.append((label, start_text, price, *_weekly_fx_values(week, list(fx_headers))))
     if not rows:
@@ -473,19 +483,17 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
             "Brak tygodni z danymi."
         )
 
+    # Fit many FX columns on one Telegram monospace line: no padding floors.
+    value_headers = ("C", *fx_headers)
     widths = (
-        max(6, *(len(row[0]) for row in rows), len("Tydzień")),
-        max(10, *(len(row[1]) for row in rows), len("Start")),
+        max(*(len(row[0]) for row in rows), len("W")),
+        max(*(len(row[1]) for row in rows), len("Start")),
         *(
-            max(
-                _FX_VALUE_WIDTH,
-                *(len(row[index + 2]) for row in rows),
-                len(header),
-            )
-            for index, header in enumerate(("C", *fx_headers))
+            max(*(len(row[index + 2]) for row in rows), len(header))
+            for index, header in enumerate(value_headers)
         ),
     )
-    header = _fx_table_row("Tydzień", ("Start", "C", *fx_headers), widths)
+    header = _fx_table_row("W", ("Start", *value_headers), widths)
     separator = _fx_table_row("-" * widths[0], tuple("-" * width for width in widths[1:]), widths)
     lines = [
         f"Wyniki · {base}",

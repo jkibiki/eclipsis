@@ -13,7 +13,7 @@ Obsługiwane komendy:
 | `/start` | Powitanie i lista komend |
 | `/health` | Sprawdzenie endpointu backendu `/health` |
 | `/portfolio` | Portfel w tabeli monospace jak `/fx`: nazwy (bez tickerów), ilość, średnia, cena; jeden czas notowania w nagłówku (CET/CEST); ✅/❌ czy cena z dziś w Europe/Warsaw; sortowanie waluta→nazwa; pusty portfel jest jawny |
-| `/results` | Wyniki tygodniowe (20 tygodni ISO od poniedziałku, najnowsze pierwsze): Wxx, start tygodnia, efekt ceny (`C`) i FX rozbite na kolumny per waluta; nagłówek Notowanie jak w `/portfolio` |
+| `/results` | Wyniki tygodniowe (20 tygodni ISO od poniedziałku, najnowsze pierwsze): wąska kolumna `W`, start `dd.mm.yy`, efekt ceny (`C`) i FX per waluta (bez PLN); nagłówek Notowanie jak w `/portfolio` |
 | `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |
