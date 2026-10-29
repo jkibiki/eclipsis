@@ -49,6 +49,8 @@ class PriceProviderRouter:
 
     def _routes(self, symbol: str) -> tuple[str, ...]:
         if "/" in symbol:
+            if "nbp" in self.providers:
+                return ("nbp", "twelvedata")
             return ("twelvedata",)
         if "." not in symbol:
             return ("twelvedata", "yfinance")

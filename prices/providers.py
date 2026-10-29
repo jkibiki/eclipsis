@@ -1,8 +1,9 @@
-"""Twelve Data, Yahoo and Stooq daily price adapters.
+"""Twelve Data, NBP, Yahoo and Stooq daily price adapters.
 
 Prices use Decimal and historical bars use naive midnight datetimes. Twelve
-Data retains its /quote interface and unknown adjustment status. Yahoo uses
-unadjusted historical closes; Stooq historical adjustment status is unknown.
+Data retains its /quote interface and unknown adjustment status. NBP table A
+mid rates are the primary forex source. Yahoo uses unadjusted historical
+closes; Stooq historical adjustment status is unknown.
 """
 
 import csv
@@ -352,10 +353,13 @@ class TwelveDataProvider:
             returned_symbol = payload["symbol"]
             if not isinstance(returned_symbol, str) or returned_symbol.strip().upper() != symbol:
                 raise InvalidResponseError("Twelve Data returned a different symbol")
+        currency = _parse_currency(payload)
+        if currency is None and "/" in symbol:
+            currency = symbol.split("/")[1]
         return PriceQuote(
             symbol=symbol,
             price=_parse_price(payload.get("close"), symbol),
-            currency=_parse_currency(payload),
+            currency=currency,
             timestamp=_parse_timestamp(payload, symbol),
             source=self.source,
         )
@@ -374,6 +378,166 @@ class TwelveDataProvider:
             timestamp=quote.timestamp,
             source=quote.source,
             adjusted=quote.adjusted,
+        )
+
+
+NBP_BASE_URL = "https://api.nbp.pl/api/exchangerates"
+NBP_SOURCE = "nbp"
+
+
+class NbpProvider:
+    """NBP Web API table A mid rates for forex pairs (primary FX source).
+
+    Direct ``CCY/PLN`` uses the published mid. ``PLN/CCY`` inverts it.
+    Non-PLN crosses triangulate via PLN from the same table/date.
+    """
+
+    source = NBP_SOURCE
+
+    def __init__(
+        self,
+        *,
+        base_url: str = NBP_BASE_URL,
+        client: httpx.Client | None = None,
+        timeout: float = 10.0,
+        requests_per_minute: int = 30,
+        sleep=time.sleep,
+        clock=time.monotonic,
+        throttle: RequestThrottle | None = None,
+        today: Callable[[], date] = date.today,
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._timeout = min(max(timeout, 0.1), 10.0)
+        self._client = client or httpx.Client(timeout=self._timeout)
+        self._limiter = _throttle_for(self.source, requests_per_minute, sleep, clock, throttle)
+        self._today = today
+        self._headers = {"Accept": "application/json"}
+
+    def close(self) -> None:
+        self._client.close()
+
+    def _request(self, path: str) -> Any:
+        self._limiter.wait()
+        try:
+            response = self._client.get(
+                f"{self._base_url}{path}",
+                headers=self._headers,
+                timeout=self._timeout,
+            )
+        except httpx.TimeoutException:
+            raise ProviderNetworkError("NBP request timed out") from None
+        except httpx.HTTPError:
+            raise ProviderNetworkError("NBP request failed") from None
+        if response.status_code >= 400:
+            TwelveDataProvider._raise_for_error(
+                response.status_code, "", "",
+                parse_retry_after(response.headers.get("Retry-After")),
+                provider="NBP",
+            )
+        try:
+            payload = response.json(parse_float=Decimal)
+        except ValueError:
+            raise InvalidResponseError("Invalid NBP response") from None
+        return payload
+
+    def _rate_path(self, code: str, trading_date: date | None) -> str:
+        code = code.lower()
+        if trading_date is None:
+            return f"/rates/a/{code}/"
+        return f"/rates/a/{code}/{trading_date.isoformat()}/"
+
+    def _table_path(self, trading_date: date | None) -> str:
+        if trading_date is None:
+            return "/tables/a/"
+        return f"/tables/a/{trading_date.isoformat()}/"
+
+    def _parse_mid_rate(self, payload: dict[str, Any], code: str) -> tuple[Decimal, date]:
+        if not isinstance(payload, dict):
+            raise InvalidResponseError("Invalid NBP response")
+        returned = payload.get("code")
+        if isinstance(returned, str) and returned.strip().upper() != code:
+            raise InvalidResponseError("NBP returned a different currency")
+        rates = payload.get("rates")
+        if not isinstance(rates, list) or not rates:
+            raise MissingPriceDataError("NBP has no mid rate")
+        entry = rates[0]
+        if not isinstance(entry, dict):
+            raise InvalidResponseError("Invalid NBP rate entry")
+        raw_date = entry.get("effectiveDate")
+        if not isinstance(raw_date, str):
+            raise InvalidResponseError("Invalid NBP effective date")
+        try:
+            day = date.fromisoformat(raw_date)
+        except ValueError:
+            raise InvalidResponseError("Invalid NBP effective date") from None
+        return _parse_price(entry.get("mid"), code), day
+
+    def _parse_table(self, payload: Any) -> tuple[dict[str, Decimal], date]:
+        if not isinstance(payload, list) or not payload:
+            raise InvalidResponseError("Invalid NBP table response")
+        table = payload[0]
+        if not isinstance(table, dict):
+            raise InvalidResponseError("Invalid NBP table response")
+        raw_date = table.get("effectiveDate")
+        if not isinstance(raw_date, str):
+            raise InvalidResponseError("Invalid NBP effective date")
+        try:
+            day = date.fromisoformat(raw_date)
+        except ValueError:
+            raise InvalidResponseError("Invalid NBP effective date") from None
+        rates = table.get("rates")
+        if not isinstance(rates, list) or not rates:
+            raise MissingPriceDataError("NBP has no mid rates")
+        by_code: dict[str, Decimal] = {}
+        for entry in rates:
+            if not isinstance(entry, dict):
+                raise InvalidResponseError("Invalid NBP rate entry")
+            code = entry.get("code")
+            if not isinstance(code, str):
+                raise InvalidResponseError("Invalid NBP currency code")
+            by_code[code.strip().upper()] = _parse_price(entry.get("mid"), code)
+        return by_code, day
+
+    def _fetch_mid(self, code: str, trading_date: date | None) -> tuple[Decimal, date]:
+        payload = self._request(self._rate_path(code, trading_date))
+        mid, day = self._parse_mid_rate(payload, code)
+        if trading_date is not None and day != trading_date:
+            raise MissingPriceDataError("NBP returned a different trading date")
+        return mid, day
+
+    def _fetch_table(self, trading_date: date | None) -> tuple[dict[str, Decimal], date]:
+        payload = self._request(self._table_path(trading_date))
+        rates, day = self._parse_table(payload)
+        if trading_date is not None and day != trading_date:
+            raise MissingPriceDataError("NBP returned a different trading date")
+        return rates, day
+
+    def get_daily_quote(self, symbol: str, *, trading_date: date | None = None) -> PriceQuote:
+        symbol = validate_symbol(symbol)
+        if "/" not in symbol:
+            raise SymbolNotFoundError("NBP only supports forex pairs")
+        base, quote = symbol.split("/")
+        if base == quote:
+            raise SymbolNotFoundError("Unsupported currency pair")
+        if quote == "PLN":
+            mid, day = self._fetch_mid(base, trading_date)
+            price, currency = mid, "PLN"
+        elif base == "PLN":
+            mid, day = self._fetch_mid(quote, trading_date)
+            price, currency = (Decimal(1) / mid), quote
+        else:
+            rates, day = self._fetch_table(trading_date)
+            try:
+                base_mid = rates[base]
+                quote_mid = rates[quote]
+            except KeyError:
+                raise SymbolNotFoundError("NBP does not list this currency") from None
+            price, currency = (base_mid / quote_mid), quote
+        if not price.is_finite() or price <= 0:
+            raise InvalidResponseError("Invalid price returned")
+        return PriceQuote(
+            symbol, price, currency,
+            datetime.combine(day, datetime.min.time()), self.source,
         )
 
 

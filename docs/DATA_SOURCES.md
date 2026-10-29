@@ -94,7 +94,9 @@ if latest is None:
 print(latest["date"], latest["value"])
 ```
 
-Do kursów potrzebnych do rozliczeń portfela rozważ również oficjalne źródło banku centralnego, np. API NBP dla odpowiednich tabel. Ustal z góry, czy potrzebny jest fixing, kurs rynkowy, czy kurs brokera — nie są zamienne.
+### NBP (primary FX in Eclipsis)
+
+Eclipsis uses the public [NBP Web API](https://api.nbp.pl/) **table A mid** (`mid`) as the primary forex source for `BASE/QUOTE` symbols, with Twelve Data as fallback when NBP fails or lacks the date. Direct `CCY/PLN` uses the published mid; `PLN/CCY` inverts it; non-PLN crosses triangulate via PLN from the same table/date. No API key is required (`NBP_ENABLED`, default true). Ustal z góry, czy potrzebny jest fixing NBP, kurs rynkowy, czy kurs brokera — nie są zamienne.
 
 ## Newsy i RSS
 

@@ -16,6 +16,7 @@ os.environ["LOG_TO_DB"] = "false"
 os.environ["LOG_FILE"] = ""
 # Never call the real Twelve Data API or start the scheduler from tests.
 os.environ["TWELVE_DATA_API_KEY"] = ""
+os.environ["NBP_ENABLED"] = "false"
 os.environ["YFINANCE_ENABLED"] = "false"
 os.environ["STOOQ_ENABLED"] = "false"
 os.environ["PRICE_SCHEDULER_ENABLED"] = "false"

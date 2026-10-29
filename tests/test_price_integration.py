@@ -245,10 +245,13 @@ def test_startup_recovers_missed_run_or_stale_trading_day(db, session_factory, t
 
 def test_no_key_still_enables_free_providers(monkeypatch):
     close_price_provider()
+    monkeypatch.setenv("NBP_ENABLED", "true")
     monkeypatch.setenv("YFINANCE_ENABLED", "true")
     monkeypatch.setenv("STOOQ_ENABLED", "true")
     try:
-        assert get_price_provider() is not None
+        provider = get_price_provider()
+        assert provider is not None
+        assert "nbp" in provider.providers
     finally:
         close_price_provider()
 

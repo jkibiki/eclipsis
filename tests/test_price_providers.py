@@ -9,6 +9,7 @@ import pytest
 
 from prices.providers import (
     InvalidResponseError,
+    NbpProvider,
     PermissionDeniedError,
     PriceProviderError,
     PriceQuote,
@@ -65,6 +66,121 @@ def csv_quote(day="2026-10-02", close="51.20"):
         text=f"Date,Open,High,Low,Close,Volume\n"
         f"{day},50,52,49,{close},1000\n",
     )
+
+
+def nbp(response=None, calls=None, handler=None, **kwargs):
+    def default_handler(request):
+        if calls is not None:
+            calls.append(request)
+        if handler is not None:
+            return handler(request)
+        return response
+
+    return NbpProvider(
+        client=httpx.Client(transport=httpx.MockTransport(default_handler)),
+        requests_per_minute=0, today=lambda: TODAY, **kwargs,
+    )
+
+
+def nbp_rate(code="EUR", mid="4.2500", day="2026-10-02"):
+    return httpx.Response(200, json={
+        "table": "A", "currency": code, "code": code,
+        "rates": [{"no": "1/A/NBP/2026", "effectiveDate": day, "mid": mid}],
+    })
+
+
+def nbp_table(rates=None, day="2026-10-02"):
+    rates = rates or [
+        {"currency": "euro", "code": "EUR", "mid": "4.2500"},
+        {"currency": "funt szterling", "code": "GBP", "mid": "5.1000"},
+        {"currency": "dolar amerykański", "code": "USD", "mid": "3.9000"},
+    ]
+    return httpx.Response(200, json=[{
+        "table": "A", "no": "1/A/NBP/2026", "effectiveDate": day, "rates": rates,
+    }])
+
+
+def test_twelve_data_quote_forex_infers_currency_when_missing():
+    provider = TwelveDataProvider(
+        "secret", requests_per_minute=0, today=lambda: TODAY,
+        client=httpx.Client(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={
+                "symbol": "EUR/PLN", "close": "4.25",
+                "datetime": "2026-10-02",
+            })
+        )),
+    )
+    quote = provider.get_daily_quote("EUR/PLN")
+    assert quote.currency == "PLN"
+    assert quote.price == Decimal("4.25")
+    assert quote.source == "twelvedata"
+
+
+def test_nbp_parses_direct_pln_pair():
+    calls = []
+    quote = nbp(nbp_rate(), calls).get_daily_quote("EUR/PLN")
+    assert quote.symbol == "EUR/PLN"
+    assert quote.price == Decimal("4.2500")
+    assert quote.currency == "PLN"
+    assert quote.source == "nbp"
+    assert quote.trading_date == date(2026, 10, 2)
+    assert calls[0].url.path.endswith("/rates/a/eur/")
+    assert calls[0].headers.get("accept") == "application/json"
+
+
+def test_nbp_inverts_pln_base_pair():
+    quote = nbp(nbp_rate(code="USD", mid="4.0000")).get_daily_quote("PLN/USD")
+    assert quote.price == Decimal("0.25")
+    assert quote.currency == "USD"
+
+
+def test_nbp_triangulates_cross_from_same_table():
+    calls = []
+    quote = nbp(nbp_table(), calls).get_daily_quote("GBP/EUR")
+    assert quote.price == Decimal("5.1000") / Decimal("4.2500")
+    assert quote.currency == "EUR"
+    assert quote.source == "nbp"
+    assert calls[0].url.path.endswith("/tables/a/")
+
+
+def test_nbp_requests_exact_trading_date_and_fails_when_missing():
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        if "2026-10-04" in str(request.url):
+            return httpx.Response(404, text="404 NotFound - Not Found - Brak danych")
+        return nbp_rate(day="2026-10-02")
+
+    provider = nbp(handler=handle)
+    day = date(2026, 10, 2)
+    quote = provider.get_daily_quote("EUR/PLN", trading_date=day)
+    assert quote.trading_date == day
+    assert "2026-10-02" in str(calls[0].url)
+    with pytest.raises(SymbolNotFoundError):
+        provider.get_daily_quote("EUR/PLN", trading_date=date(2026, 10, 4))
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (httpx.TimeoutException("secret"), ProviderNetworkError),
+        (httpx.ConnectError("secret"), ProviderNetworkError),
+    ],
+)
+def test_nbp_maps_network_errors(error, expected):
+    def handle(request):
+        raise error
+
+    provider = nbp(handler=handle)
+    with pytest.raises(expected) as info:
+        provider.get_daily_quote("EUR/PLN")
+    assert "secret" not in str(info.value)
+
+
+def test_nbp_rejects_non_forex_symbols():
+    with pytest.raises(SymbolNotFoundError):
+        nbp(nbp_rate()).get_daily_quote("AAPL")
 
 
 def test_twelve_data_historical_quote_requests_exact_day_and_never_uses_latest():
@@ -338,8 +454,14 @@ def test_yahoo_classifies_library_errors_and_sanitizes(name, expected):
      ("ETF.AS", ("yfinance", "stooq")), ("ETF.MI", ("yfinance", "stooq")),
      ("AAPL", ("twelvedata", "yfinance")), ("EUR/PLN", ("twelvedata",))],
 )
-def test_exchange_routes_and_forex_only_twelve_data(symbol, sources):
+def test_exchange_routes_and_forex_without_nbp(symbol, sources):
     assert router({})._routes(symbol) == sources
+
+
+def test_forex_routes_nbp_then_twelvedata_when_nbp_configured():
+    assert router({"nbp": adapter(), "twelvedata": adapter()})._routes("EUR/PLN") == (
+        "nbp", "twelvedata",
+    )
 
 
 @pytest.mark.parametrize("symbol", [
@@ -467,6 +589,22 @@ def test_forex_never_uses_yahoo_fallback_and_checks_quote_currency():
     with pytest.raises(PriceProviderError):
         router({"twelvedata": td, "yfinance": yf}).get_exchange_rate("EUR", "PLN")
     yf.get_daily_quote.assert_not_called()
+
+
+def test_forex_tries_nbp_then_twelvedata():
+    nbp = adapter(error=ProviderNetworkError("secret"))
+    td = adapter(daily(symbol="EUR/PLN", source="twelvedata", currency="PLN"))
+    result = router({"nbp": nbp, "twelvedata": td}, max_retries=0).get_daily_quote("EUR/PLN")
+    assert result.source == "twelvedata"
+    nbp.get_daily_quote.assert_called_once_with("EUR/PLN")
+    td.get_daily_quote.assert_called_once_with("EUR/PLN")
+
+
+def test_forex_router_rejects_wrong_quote_currency_from_nbp_and_falls_back():
+    nbp = adapter(daily(symbol="EUR/PLN", source="nbp", currency="USD"))
+    td = adapter(daily(symbol="EUR/PLN", source="twelvedata", currency="PLN"))
+    result = router({"nbp": nbp, "twelvedata": td}).get_daily_quote("EUR/PLN")
+    assert result.source == "twelvedata"
 
 
 @pytest.mark.parametrize("all_unsupported", [True, False])
