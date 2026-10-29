@@ -12,7 +12,7 @@ Obsługiwane komendy:
 |---|---|
 | `/start` | Powitanie i lista komend |
 | `/health` | Sprawdzenie endpointu backendu `/health` |
-| `/portfolio` | Portfel w tabeli monospace jak `/fx`: nazwy (bez tickerów), ilość, średnia cena nabycia, bieżąca cena; ostrzeżenia o nieaktualnych/brakujących cenach; pusty portfel jest jawny |
+| `/portfolio` | Portfel w tabeli monospace jak `/fx`: nazwy (bez tickerów), ilość, średnia, cena i czas notowania; sortowanie waluta→nazwa; ostrzeżenia o nieaktualnych/brakujących cenach; pusty portfel jest jawny |
 | `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |

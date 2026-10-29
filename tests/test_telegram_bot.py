@@ -1139,19 +1139,14 @@ def test_large_list_keeps_message_limit_and_reports_omitted_items():
 def test_portfolio_report_uses_fx_style_names_table_and_html():
     from html import unescape
 
-    from services.telegram_currency_formatting import _format_portfolio_report
+    from services.telegram_currency_formatting import (
+        _format_portfolio_report, _report_position_name,
+    )
     from telegram_bot import _build_portfolio_report
 
     backend = FakeBackend({
-        "total": 2,
+        "total": 3,
         "items": [
-            {
-                "symbol": "VWCE",
-                "name": "Vanguard FTSE All-World UCITS ETF Acc",
-                "quantity": "10.0000",
-                "avg_purchase_price": "108.00",
-                "currency": "EUR",
-            },
             {
                 "symbol": "PKO",
                 "name": "Powszechny Zakład",
@@ -1160,18 +1155,37 @@ def test_portfolio_report_uses_fx_style_names_table_and_html():
                 "avg_purchase_price": "50",
                 "currency": "PLN",
             },
+            {
+                "symbol": "VWCE",
+                "name": "Vanguard FTSE All-World UCITS ETF Acc",
+                "quantity": "10.0000",
+                "avg_purchase_price": "108.00",
+                "currency": "EUR",
+            },
+            {
+                "symbol": "SXE",
+                "name": "Invesco STOXX Europe 600 EMU UCITS ETF",
+                "quantity": "2",
+                "avg_purchase_price": "80",
+                "currency": "EUR",
+            },
         ],
     })
     backend.instruments = lambda: {
         "total": 1,
         "items": [{"symbol": "VWCE", "name": "ignored", "asset_type": "ETF"}],
     }
-    now = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    now = datetime.now(timezone.utc).replace(hour=15, minute=30, second=0, microsecond=0)
 
     def prices(symbol):
         if symbol == "VWCE":
             return {"latest": {
                 "price": "123.45", "currency": "EUR", "source": "yfinance",
+                "timestamp": now.isoformat(), "fetched_at": now.isoformat(),
+            }}
+        if symbol == "SXE":
+            return {"latest": {
+                "price": "90", "currency": "EUR", "source": "yfinance",
                 "timestamp": now.isoformat(), "fetched_at": now.isoformat(),
             }}
         return {"latest": None}
@@ -1184,19 +1198,40 @@ def test_portfolio_report_uses_fx_style_names_table_and_html():
     answer = unescape(telegram.messages[0][1].removeprefix("<pre>").removesuffix("</pre>"))
     assert answer == _build_portfolio_report(backend, backend.portfolio())
     assert answer.splitlines()[0] == "Portfel"
-    assert "Nazwa" in answer and "Ilość" in answer and "Średnia" in answer and "Cena" in answer
+    assert "Nazwa" in answer and "Ilość" in answer and "Średnia" in answer
+    assert "Cena" in answer and "Notowanie" in answer
     assert "Vanguard FTSE All…" in answer
+    assert "Europe 600" in answer
+    assert "Invesco" not in answer and "STOXX" not in answer and "EMU" not in answer
     assert "VWCE" not in answer.split("⚠")[0]
     assert "PKO" in answer and "Powszechny" not in answer
     assert "123,45 EUR" in answer
+    assert now.strftime("%d.%m.%Y %H:%M UTC") in answer
     assert "10,0000" in answer and "108,00 EUR" in answer
     assert "⚠ PKO: brak danych" in answer
+    # EUR names before PLN ticker.
+    assert answer.index("Europe 600") < answer.index("Vanguard FTSE All…") < answer.index("\nPKO ")
+    assert _report_position_name({
+        "symbol": "SXE",
+        "name": "Invesco STOXX Europe 600 EMU UCITS ETF",
+    }) == "Europe 600"
     plain = _format_portfolio_report(
         backend.portfolio(),
-        {"VWCE": {"display": "123,45 EUR"}, "PKO": {"display": "—", "detail": "brak danych"}},
+        {
+            "VWCE": {
+                "display": "123,45 EUR",
+                "when": now.strftime("%d.%m.%Y %H:%M UTC"),
+            },
+            "SXE": {
+                "display": "90,00 EUR",
+                "when": now.strftime("%d.%m.%Y %H:%M UTC"),
+            },
+            "PKO": {"display": "—", "when": "—", "detail": "brak danych"},
+        },
         [],
     )
     assert "Vanguard FTSE All…" in plain
+    assert "Notowanie" in plain
 
 
 def test_telegram_client_sends_inline_keyboard_and_acknowledges_callbacks(monkeypatch):

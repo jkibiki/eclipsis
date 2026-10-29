@@ -35,10 +35,13 @@ _FX_NAME_WIDTH = 18
 _FX_VALUE_WIDTH = 10
 _FX_VALUE_FIELDS = ("total_change", "price_effect", "fx_effect")
 _FX_ISSUER_RE = re.compile(
-    r"\b(?:Amundi|Xtrackers|BETA|iShares|SPDR|MSCI|State Street|UBS)\b",
+    r"\b(?:Amundi|Xtrackers|BETA|iShares|Invesco|SPDR|MSCI|State Street|UBS)\b",
     re.IGNORECASE,
 )
-_FX_FUND_TERM_RE = re.compile(r"\b(?:UCITS|ETF|Fund|FIZ|Acc|Dist)\b", re.IGNORECASE)
+_FX_FUND_TERM_RE = re.compile(
+    r"\b(?:UCITS|ETF|Fund|FIZ|Acc|Dist|STOXX|EMU)\b",
+    re.IGNORECASE,
+)
 
 
 def _currency_report_html_chunks(report: str, limit: int = MAX_MESSAGE_LENGTH) -> list[str]:
@@ -460,23 +463,26 @@ def _format_portfolio_report(
     footnotes = []
     for item in shown:
         symbol = _clean_text(item.get("symbol") or "?", 20)
+        currency = _clean_text(item.get("currency") or "?", 3)
         quote = quotes.get(symbol) or {}
         name = _report_position_name(item)
         quantity = _portfolio_amount(item.get("quantity"), places=4)
-        average = _portfolio_money(item.get("avg_purchase_price"), item.get("currency"))
+        average = _portfolio_money(item.get("avg_purchase_price"), currency)
         price = quote.get("display") or "—"
-        table_rows.append((name, quantity, average, price))
+        when = quote.get("when") or "—"
+        table_rows.append((currency, name, quantity, average, price, when))
         detail = quote.get("detail")
         if detail:
             footnotes.append(f"⚠ {symbol}: {detail}")
 
     widths = (
         _FX_NAME_WIDTH,
-        max(5, *(len(row[1]) for row in table_rows), len("Ilość")),
-        max(_FX_VALUE_WIDTH, *(len(row[2]) for row in table_rows), len("Średnia")),
-        max(_FX_VALUE_WIDTH, *(len(row[3]) for row in table_rows), len("Cena")),
+        max(5, *(len(row[2]) for row in table_rows), len("Ilość")),
+        max(_FX_VALUE_WIDTH, *(len(row[3]) for row in table_rows), len("Średnia")),
+        max(_FX_VALUE_WIDTH, *(len(row[4]) for row in table_rows), len("Cena")),
+        max(16, *(len(row[5]) for row in table_rows), len("Notowanie")),
     )
-    header = _fx_table_row("Nazwa", ("Ilość", "Średnia", "Cena"), widths)
+    header = _fx_table_row("Nazwa", ("Ilość", "Średnia", "Cena", "Notowanie"), widths)
     separator = _fx_table_row("-" * widths[0], tuple("-" * width for width in widths[1:]), widths)
     lines = [
         "Portfel",
@@ -486,8 +492,12 @@ def _format_portfolio_report(
         header,
         separator,
     ]
-    for name, quantity, average, price in sorted(table_rows, key=lambda row: row[0].casefold()):
-        lines.append(_fx_table_row(name, (quantity, average, price), widths))
+    ordered = sorted(
+        table_rows,
+        key=lambda row: (row[0] == "PLN", row[0] == "?", row[0], row[1].casefold()),
+    )
+    for currency, name, quantity, average, price, when in ordered:
+        lines.append(_fx_table_row(name, (quantity, average, price, when), widths))
     if footnotes:
         lines.append("")
         lines.extend(footnotes)
