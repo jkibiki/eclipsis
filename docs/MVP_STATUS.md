@@ -2,6 +2,10 @@
 
 Ostatnia aktualizacja: 2026-10-29.
 
+- 2026-10-29: `/portfolio` w stylu `/fx`/`/exposure` — tabela HTML z nazwami
+  (bez tickerów; STOCK = ticker), kolumny Ilość/Średnia/Cena, ostrzeżenia cen
+  pod tabelą. Watchlista bez zmian. Testy `tests/test_telegram_bot.py` zielone.
+
 - 2026-10-29: `/exposure` — data stanu; łączny wynik portfela vs koszt nabycia
   (`avg_purchase_price`) w PLN i %, nie zmiana dzienna.
 

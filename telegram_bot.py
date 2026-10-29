@@ -7,6 +7,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from html import escape as escape_html
 from typing import Any, Callable
 from urllib.parse import quote, urlsplit
@@ -37,7 +38,7 @@ logger = get_logger("bot")
 from services.telegram_formatting import format_ask_messages
 from services.telegram_currency_formatting import (
     _currency_report_html_chunks,
-    _format_currency_report, _format_fx_impact_report,
+    _format_currency_report, _format_fx_impact_report, _format_portfolio_report,
 )
 
 MAX_MESSAGE_LENGTH = 3900
@@ -373,6 +374,37 @@ def _price_time(value: Any) -> datetime | None:
     return None
 
 
+def _portfolio_quote(backend: BackendClient, symbol: str) -> dict[str, str]:
+    try:
+        payload = backend.prices(symbol)
+    except BackendError as exc:
+        if exc.status_code == 404:
+            return {"display": "—", "detail": "brak danych"}
+        return {"display": "—", "detail": "status niedostępny (błąd backendu)"}
+    latest = payload.get("latest")
+    if latest is None:
+        return {"display": "—", "detail": "brak danych"}
+    if not isinstance(latest, dict) or latest.get("price") is None:
+        return {"display": "—", "detail": "status niedostępny (nieprawidłowe dane)"}
+    timestamp = _price_time(latest.get("timestamp"))
+    today = datetime.now(timezone.utc).date()
+    if timestamp is None:
+        detail = "aktualność nieznana"
+    elif timestamp.date() < today:
+        detail = "nieaktualna (starsza niż dziś)"
+    elif timestamp.date() > today:
+        detail = "aktualność nieznana (czas w przyszłości)"
+    else:
+        detail = None
+    try:
+        price = Decimal(str(latest["price"]))
+        price_text = f"{price:,.2f}".replace(",", " ").replace(".", ",")
+    except (InvalidOperation, KeyError, TypeError, ValueError):
+        price_text = _clean_text(latest.get("price"), 30)
+    currency = _clean_text(latest.get("currency") or "?", 3)
+    return {"display": f"{price_text} {currency}", "detail": detail}
+
+
 def _format_price(backend: BackendClient, symbol: str) -> str:
     try:
         payload = backend.prices(symbol)
@@ -404,6 +436,31 @@ def _format_price(backend: BackendClient, symbol: str) -> str:
         f"{_clean_text(latest.get('currency') or '?', 3)} — {status}; "
         f"źródło: {source}; czas ceny: {price_time}; pobrano: {fetch_time}"
     )
+
+
+def _build_portfolio_report(backend: BackendClient, payload: dict[str, Any]) -> str:
+    items = payload.get("items") or []
+    if any(
+        not item.get("symbol")
+        or any(field not in item for field in ("quantity", "avg_purchase_price", "currency"))
+        for item in items
+    ):
+        raise BackendError("Backend zwrócił niekompletną pozycję portfela.")
+    for item in items[:50]:
+        symbol = _clean_text(item.get("symbol", ""))
+        if len(symbol) > 20 or not re.fullmatch(SYMBOL_PATTERN, symbol):
+            raise BackendError("Backend zwrócił nieprawidłowy symbol.")
+    try:
+        catalog_items = backend.instruments().get("items") or []
+    except BackendError:
+        catalog_items = []
+    quotes = {
+        _clean_text(item.get("symbol", "")): _portfolio_quote(
+            backend, _clean_text(item.get("symbol", "")),
+        )
+        for item in items[:50]
+    }
+    return _format_portfolio_report(payload, quotes, catalog_items)
 
 
 def _format_list(payload: dict[str, Any], portfolio: bool, backend: BackendClient) -> str:
@@ -607,7 +664,13 @@ def handle_message(
             })
             return
         elif command == "/portfolio":
-            answer = _format_list(backend.portfolio(), portfolio=True, backend=backend)
+            report = _build_portfolio_report(backend, backend.portfolio())
+            for chunk in _currency_report_html_chunks(report):
+                telegram.send_message(chat_id, chunk, parse_mode="HTML")
+            logger.info("Telegram response sent", extra={
+                "action": "response", "context": {"command": command},
+            })
+            return
         elif command == "/watchlist":
             answer = _format_list(backend.watchlist(), portfolio=False, backend=backend)
         elif command in {"/refresh_prices", "/refresh_prices_yesterday"}:

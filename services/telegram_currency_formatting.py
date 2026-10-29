@@ -402,3 +402,96 @@ def _format_currency_report(payload: dict[str, Any], kind: str) -> str:
     if kind == "fx":
         return _format_fx_impact_report(payload)
     return _format_exposure_report(payload)
+
+
+def _portfolio_amount(value: Any, *, places: int = 2) -> str:
+    if value is None:
+        return "—"
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        return "—"
+    if not number.is_finite():
+        return "—"
+    formatted = f"{number:,.{places}f}".replace(",", " ").replace(".", ",")
+    return formatted
+
+
+def _portfolio_money(value: Any, currency: Any) -> str:
+    amount = _portfolio_amount(value)
+    if amount == "—":
+        return "—"
+    code = _clean_text(currency or "?", 3)
+    return f"{amount} {code}"
+
+
+def _enrich_portfolio_item(item: dict[str, Any], catalog: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    symbol = _clean_text(item.get("symbol") or "?", 20)
+    instrument = catalog.get(symbol) or catalog.get(_clean_text(item.get("symbol") or "", 20)) or {}
+    return {
+        **item,
+        "symbol": symbol,
+        "name": item.get("name") or instrument.get("name"),
+        "asset_type": item.get("asset_type") or instrument.get("asset_type"),
+    }
+
+
+def _format_portfolio_report(
+    payload: dict[str, Any],
+    quotes: dict[str, dict[str, Any]],
+    catalog_items: list[dict[str, Any]] | None = None,
+) -> str:
+    items = payload.get("items") or []
+    total = payload.get("total")
+    try:
+        total_count = int(total) if total is not None else len(items)
+    except (TypeError, ValueError):
+        total_count = len(items)
+    if not items:
+        return "Portfel jest pusty — brak danych."
+
+    catalog = {
+        _clean_text(item.get("symbol") or "", 20): item
+        for item in (catalog_items or [])
+        if item.get("symbol")
+    }
+    shown = [_enrich_portfolio_item(item, catalog) for item in items[:50]]
+    table_rows = []
+    footnotes = []
+    for item in shown:
+        symbol = _clean_text(item.get("symbol") or "?", 20)
+        quote = quotes.get(symbol) or {}
+        name = _report_position_name(item)
+        quantity = _portfolio_amount(item.get("quantity"), places=4)
+        average = _portfolio_money(item.get("avg_purchase_price"), item.get("currency"))
+        price = quote.get("display") or "—"
+        table_rows.append((name, quantity, average, price))
+        detail = quote.get("detail")
+        if detail:
+            footnotes.append(f"⚠ {symbol}: {detail}")
+
+    widths = (
+        _FX_NAME_WIDTH,
+        max(5, *(len(row[1]) for row in table_rows), len("Ilość")),
+        max(_FX_VALUE_WIDTH, *(len(row[2]) for row in table_rows), len("Średnia")),
+        max(_FX_VALUE_WIDTH, *(len(row[3]) for row in table_rows), len("Cena")),
+    )
+    header = _fx_table_row("Nazwa", ("Ilość", "Średnia", "Cena"), widths)
+    separator = _fx_table_row("-" * widths[0], tuple("-" * width for width in widths[1:]), widths)
+    lines = [
+        "Portfel",
+        "",
+        f"Pozycje: {len(shown)}" + (f" z {total_count}" if len(shown) < total_count else ""),
+        "",
+        header,
+        separator,
+    ]
+    for name, quantity, average, price in sorted(table_rows, key=lambda row: row[0].casefold()):
+        lines.append(_fx_table_row(name, (quantity, average, price), widths))
+    if footnotes:
+        lines.append("")
+        lines.extend(footnotes)
+    if len(shown) < total_count:
+        lines.append("")
+        lines.append(f"Pokazano {len(shown)} z {total_count} pozycji.")
+    return "\n".join(lines)

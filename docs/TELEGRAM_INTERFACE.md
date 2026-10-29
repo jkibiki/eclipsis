@@ -12,7 +12,7 @@ Obsługiwane komendy:
 |---|---|
 | `/start` | Powitanie i lista komend |
 | `/health` | Sprawdzenie endpointu backendu `/health` |
-| `/portfolio` | Odczyt `/portfolio` ze statusem cen; pusty portfel jest jawnie zgłaszany |
+| `/portfolio` | Portfel w tabeli monospace jak `/fx`: nazwy (bez tickerów), ilość, średnia cena nabycia, bieżąca cena; ostrzeżenia o nieaktualnych/brakujących cenach; pusty portfel jest jawny |
 | `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |
@@ -309,9 +309,11 @@ omija lokalnego resolvera ani potwierdzeń.
 
 ### Status cen
 
-Dla każdej pokazanej pozycji bot odczytuje `GET /instruments/{symbol}/prices?limit=1`. Pokazuje ostatnią zapisaną cenę, walutę, źródło, **czas notowania** (`timestamp`) i **czas pobrania tego rekordu** (`fetched_at`) w UTC. Odczyt nie uruchamia refreshu.
+Dla każdej pokazanej pozycji bot odczytuje `GET /instruments/{symbol}/prices?limit=1`. Odczyt nie uruchamia refreshu.
 
-- Notowanie z bieżącej daty UTC: „dane dzienne z dziś (nie live)”.
+`/portfolio` renderuje zwartą tabelę HTML (`Nazwa`, `Ilość`, `Średnia`, `Cena`) z nazwami jak w `/fx`/`/exposure`. Bieżąca cena jest w kolumnie; źródło i pełne znaczniki czasu nie zajmują wiersza. Ostrzeżenia o aktualności trafiają pod tabelę (`⚠ SYMBOL: …`). `/watchlist` nadal pokazuje pełny status cen w osobnej linii: waluta, źródło, **czas notowania** (`timestamp`) i **czas pobrania** (`fetched_at`) w UTC.
+
+- Notowanie z bieżącej daty UTC: w `/portfolio` bez ostrzeżenia; w `/watchlist` „dane dzienne z dziś (nie live)”.
 - Starsza data: „nieaktualna (starsza niż dziś)”, nawet jeśli cenę pobrano dziś.
 - Brak ceny/historii: „brak danych”; błąd odczytu: „status niedostępny”. Lista nadal pokazuje pozycje.
 - Brak prawidłowego czasu lub czas z przyszłej daty: aktualność nieznana.

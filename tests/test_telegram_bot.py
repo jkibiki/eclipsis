@@ -57,6 +57,12 @@ class FakeBackend:
     def prices(self, symbol):
         return {"latest": None}
 
+    def instruments(self):
+        self.calls.append("instruments")
+        if self.error:
+            raise self.error
+        return {"total": 0, "items": []}
+
     def refresh_now(self):
         self.calls.append("refresh_now")
         if self.error:
@@ -662,11 +668,16 @@ def test_commands_cover_start_health_portfolio_and_watchlist():
     assert len(telegram.messages) == 4
     assert telegram.messages[0][1].startswith("Eclipsis jest gotowy.")
     assert telegram.messages[1][1] == "Backend działa."
-    assert telegram.messages[2][1] == (
-        "Portfel (1):\nVWCE: 10.0000, średnia 108.00 EUR\n  cena: brak danych"
-    )
+    portfolio = telegram.messages[2][1]
+    assert portfolio.startswith("<pre>") and portfolio.endswith("</pre>")
+    assert "Portfel" in portfolio
+    assert "VWCE" in portfolio
+    assert "10,0000" in portfolio and "108,00 EUR" in portfolio
+    assert "—" in portfolio
+    assert "⚠ VWCE: brak danych" in portfolio
+    assert telegram.parse_modes[2] == "HTML"
     assert telegram.messages[3][1] == "Watchlista (1):\nVWCE\n  cena: brak danych"
-    assert backend.calls == ["health", "portfolio", "watchlist"]
+    assert backend.calls == ["health", "portfolio", "instruments", "watchlist"]
 
 
 def test_quota_never_constructs_or_reads_cloud_monitoring(monkeypatch):
@@ -831,8 +842,9 @@ def test_empty_data_is_explicit_and_private_chat_is_required():
         telegram_message("/portfolio", chat_type="group"), 42, backend, telegram
     )
 
-    assert telegram.messages == [
-        (100, "Portfel jest pusta — brak danych."),
+    assert telegram.messages[0][1] == "<pre>Portfel jest pusty — brak danych.</pre>"
+    assert telegram.parse_modes[0] == "HTML"
+    assert telegram.messages[1:] == [
         (100, "Watchlista jest pusta — brak danych."),
         (100, "Dla bezpieczeństwa użyj bota w prywatnej rozmowie."),
     ]
@@ -1122,6 +1134,69 @@ def test_large_list_keeps_message_limit_and_reports_omitted_items():
     assert len(answer) <= 3900
     assert "Pokazano" in answer
     assert "z 100 pozycji" in answer
+
+
+def test_portfolio_report_uses_fx_style_names_table_and_html():
+    from html import unescape
+
+    from services.telegram_currency_formatting import _format_portfolio_report
+    from telegram_bot import _build_portfolio_report
+
+    backend = FakeBackend({
+        "total": 2,
+        "items": [
+            {
+                "symbol": "VWCE",
+                "name": "Vanguard FTSE All-World UCITS ETF Acc",
+                "quantity": "10.0000",
+                "avg_purchase_price": "108.00",
+                "currency": "EUR",
+            },
+            {
+                "symbol": "PKO",
+                "name": "Powszechny Zakład",
+                "asset_type": "STOCK",
+                "quantity": "5",
+                "avg_purchase_price": "50",
+                "currency": "PLN",
+            },
+        ],
+    })
+    backend.instruments = lambda: {
+        "total": 1,
+        "items": [{"symbol": "VWCE", "name": "ignored", "asset_type": "ETF"}],
+    }
+    now = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def prices(symbol):
+        if symbol == "VWCE":
+            return {"latest": {
+                "price": "123.45", "currency": "EUR", "source": "yfinance",
+                "timestamp": now.isoformat(), "fetched_at": now.isoformat(),
+            }}
+        return {"latest": None}
+
+    backend.prices = prices
+    telegram = FakeTelegram()
+    handle_message(telegram_message("/portfolio"), 42, backend, telegram)
+
+    assert telegram.parse_modes == ["HTML"]
+    answer = unescape(telegram.messages[0][1].removeprefix("<pre>").removesuffix("</pre>"))
+    assert answer == _build_portfolio_report(backend, backend.portfolio())
+    assert answer.splitlines()[0] == "Portfel"
+    assert "Nazwa" in answer and "Ilość" in answer and "Średnia" in answer and "Cena" in answer
+    assert "Vanguard FTSE All…" in answer
+    assert "VWCE" not in answer.split("⚠")[0]
+    assert "PKO" in answer and "Powszechny" not in answer
+    assert "123,45 EUR" in answer
+    assert "10,0000" in answer and "108,00 EUR" in answer
+    assert "⚠ PKO: brak danych" in answer
+    plain = _format_portfolio_report(
+        backend.portfolio(),
+        {"VWCE": {"display": "123,45 EUR"}, "PKO": {"display": "—", "detail": "brak danych"}},
+        [],
+    )
+    assert "Vanguard FTSE All…" in plain
 
 
 def test_telegram_client_sends_inline_keyboard_and_acknowledges_callbacks(monkeypatch):
