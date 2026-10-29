@@ -151,7 +151,7 @@ def test_stooq_uses_completed_history_endpoint_and_explicit_mappings(symbol, map
     assert calls[0].url.host == "stooq.pl"
     assert calls[0].url.path == "/q/d/l/"
     assert dict(calls[0].url.params) == {
-        "s": mapped, "i": "d", "d1": "20260904", "d2": "20261004",
+        "s": mapped, "i": "d", "d1": "20260904", "d2": "20261005",
     }
     assert calls[0].extensions["timeout"]["read"] == 10
 
@@ -170,7 +170,7 @@ def test_stooq_never_guesses_mapping_or_currency(symbol):
     "response",
     [httpx.Response(200, text="<html>secret</html>"),
      csv_quote(day="N/D"), csv_quote(close="NaN"), csv_quote(close="-1"),
-     csv_quote(day="2026-10-05"), csv_quote(day="20261002")],
+     csv_quote(day="2026-10-06"), csv_quote(day="20261002")],
 )
 def test_stooq_rejects_malformed_daily_data(response):
     with pytest.raises(InvalidResponseError):
@@ -213,7 +213,7 @@ class History:
         return iter(self.entries)
 
 
-def yahoo(entries=None, currency="USD", error=None, metadata=None, now=None):
+def yahoo(entries=None, currency="USD", error=None, metadata=None):
     ticker = Mock()
     ticker.history.return_value = History(
         entries if entries is not None else
@@ -225,18 +225,17 @@ def yahoo(entries=None, currency="USD", error=None, metadata=None, now=None):
     provider = YFinanceProvider(
         ticker_factory=Mock(return_value=ticker), today=lambda: TODAY,
         requests_per_minute=0,
-        now=now or (lambda: datetime(2026, 10, 5, 11, tzinfo=timezone.utc)),
     )
     return provider, ticker
 
 
-def test_yahoo_selects_latest_completed_unadjusted_close_and_metadata_currency():
+def test_yahoo_selects_latest_unadjusted_close_and_metadata_currency():
     provider, ticker = yahoo(currency="EUR")
     quote = provider.get_daily_quote(" vwce.de ")
     assert quote.symbol == "VWCE.DE"
-    assert quote.price == Decimal("123.45")
+    assert quote.price == Decimal("999")
     assert quote.currency == "EUR"
-    assert quote.trading_date == date(2026, 10, 2)
+    assert quote.trading_date == TODAY
     assert quote.adjusted is False
     ticker.history.assert_called_once_with(
         period="1mo", interval="1d", auto_adjust=False, timeout=10, raise_errors=True,
@@ -249,53 +248,11 @@ def test_yahoo_uses_exchange_local_index_date():
     assert provider.get_daily_quote("AAPL").trading_date == date(2026, 10, 2)
 
 
-@pytest.mark.parametrize(
-    ("hour", "expected_day"), [(15, date(2026, 10, 2)), (16, TODAY)],
-)
-def test_yahoo_includes_today_only_after_proven_exchange_close(hour, expected_day):
-    metadata = {
-        "currency": "EUR", "exchangeTimezoneName": "Europe/Berlin",
-        "currentTradingPeriod": {"regular": {
-            "end": int(datetime(2026, 10, 5, 15, 30, tzinfo=timezone.utc).timestamp()),
-        }},
-    }
-    provider, _ = yahoo(
-        currency="EUR", metadata=metadata,
-        now=lambda: datetime(2026, 10, 5, hour, tzinfo=timezone.utc),
-    )
+def test_yahoo_includes_today_without_session_close_check():
+    provider, _ = yahoo(currency="EUR")
     quote = provider.get_daily_quote("VWCE.DE")
-    assert quote.trading_date == expected_day
-    assert quote.price == (Decimal("999") if expected_day == TODAY else Decimal("123.45"))
-
-
-def test_yahoo_different_session_date_does_not_prove_today_completed():
-    provider, ticker = yahoo(now=lambda: datetime(2026, 10, 5, 23, tzinfo=timezone.utc))
-    ticker._price_history._history_metadata.update({
-        "exchangeTimezoneName": "Europe/Berlin",
-        "currentTradingPeriod": {"regular": {
-            "end": int(datetime(2026, 10, 2, 15, 30, tzinfo=timezone.utc).timestamp()),
-        }},
-    })
-    assert provider.get_daily_quote("VWCE.DE").trading_date == date(2026, 10, 2)
-
-
-@pytest.mark.parametrize("hour", [15, 16])
-@pytest.mark.parametrize("as_pandas", [False, True])
-def test_yahoo_formatted_timezone_aware_session_end_is_supported(hour, as_pandas):
-    from zoneinfo import ZoneInfo
-    end = datetime(2026, 10, 5, 17, 30, tzinfo=ZoneInfo("Europe/Berlin"))
-    if as_pandas:
-        import pandas as pd
-        end = pd.Timestamp(end)
-    provider, _ = yahoo(
-        currency="EUR", metadata={
-            "currency": "EUR", "exchangeTimezoneName": "Europe/Berlin",
-            "currentTradingPeriod": {"regular": {"end": end}},
-        },
-        now=lambda: datetime(2026, 10, 5, hour, tzinfo=timezone.utc),
-    )
-    quote = provider.get_daily_quote("VWCE.DE")
-    assert quote.trading_date == (TODAY if hour == 16 else date(2026, 10, 2))
+    assert quote.trading_date == TODAY
+    assert quote.price == Decimal("999")
 
 
 @pytest.mark.parametrize("symbol", ["BRK.A", "BRK.B"])
@@ -308,7 +265,10 @@ def test_yahoo_share_classes_map_internal_ticker_and_preserve_canonical_symbol(s
 
 
 def test_yahoo_minor_units_are_converted_not_mislabelled():
-    provider, _ = yahoo(currency="GBp")
+    provider, _ = yahoo(
+        entries=[(datetime(2026, 10, 2), {"Close": "123.45"})],
+        currency="GBp",
+    )
     result = provider.get_daily_quote("VOD.L")
     assert result.currency == "GBP"
     assert result.price == Decimal("1.2345")
@@ -565,59 +525,27 @@ def test_twelve_data_parses_rate_limit_header_and_masks_error_text():
     assert "secret" not in str(info.value)
 
 
-def test_twelve_data_does_not_accept_explicitly_in_progress_daily_quote():
-    provider = TwelveDataProvider(
-        "secret", requests_per_minute=0,
-        client=httpx.Client(transport=httpx.MockTransport(
-            lambda request: httpx.Response(200, json={
-                "close": "123.45", "currency": "USD", "datetime": "2026-10-05",
-                "is_market_open": True,
-            })
-        )),
-    )
-    with pytest.raises(PriceProviderError):
-        provider.get_daily_quote("AAPL")
-
-
 @pytest.mark.parametrize("symbol", ["EUR/USD", "AAPL"])
-def test_twelve_data_open_market_fetches_previous_completed_daily_bar_with_throttle(symbol):
-    calls, sleeps = [], []
-    now = [0.0]
-
-    def sleep(seconds):
-        sleeps.append(seconds)
-        now[0] += seconds
+def test_twelve_data_uses_quote_even_when_market_open(symbol):
+    calls = []
 
     def handler(request):
         calls.append(request)
-        if request.url.path == "/quote":
-            return httpx.Response(200, json={
-                "symbol": symbol, "close": "999", "currency": "USD",
-                "datetime": "2026-10-05", "is_market_open": True,
-            })
         return httpx.Response(200, json={
-            "meta": {"symbol": symbol, "currency": "USD"},
-            "values": [
-                {"datetime": "2026-10-05", "close": "999"},
-                {"datetime": "2026-10-02", "close": "1.2345"},
-                {"datetime": "2026-10-01", "close": "1.2"},
-            ],
+            "symbol": symbol, "close": "999", "currency": "USD",
+            "datetime": "2026-10-05", "is_market_open": True,
         })
 
     provider = TwelveDataProvider(
-        "secret", today=lambda: TODAY, clock=lambda: now[0], sleep=sleep,
+        "secret", today=lambda: TODAY, requests_per_minute=0,
         client=httpx.Client(transport=httpx.MockTransport(handler)),
     )
     quote = provider.get_daily_quote(symbol)
-    assert quote.price == Decimal("1.2345")
-    assert quote.trading_date == date(2026, 10, 2)
+    assert quote.price == Decimal("999")
+    assert quote.trading_date == TODAY
     assert quote.currency == "USD"
     assert quote.adjusted is None
-    assert [request.url.path for request in calls] == ["/quote", "/time_series"]
-    assert dict(calls[1].url.params) == {
-        "symbol": symbol, "interval": "1day", "outputsize": "3", "adjust": "none",
-    }
-    assert sleeps == [7.5]
+    assert [request.url.path for request in calls] == ["/quote"]
     assert all("secret" not in str(request.url) for request in calls)
 
 
