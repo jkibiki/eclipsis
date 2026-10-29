@@ -401,6 +401,40 @@ def _format_currency_report(payload: dict[str, Any], kind: str) -> str:
     return _format_exposure_report(payload)
 
 
+def _weekly_fx_currencies(payload: dict[str, Any], weeks: list[dict[str, Any]]) -> list[str]:
+    declared = [
+        _clean_text(currency, 3)
+        for currency in (payload.get("fx_currencies") or [])
+        if currency
+    ]
+    if declared:
+        return declared
+    seen: set[str] = set()
+    for week in weeks:
+        by_currency = week.get("fx_by_currency") or {}
+        if isinstance(by_currency, dict):
+            seen.update(_clean_text(currency, 3) for currency in by_currency)
+    if seen:
+        return sorted(seen, key=lambda currency: (currency == "PLN", currency == "?", currency))
+    # Legacy payloads with only aggregate fx_effect.
+    if any(week.get("fx_effect") is not None for week in weeks):
+        return ["FX"]
+    return []
+
+
+def _weekly_fx_values(week: dict[str, Any], currencies: list[str]) -> tuple[str, ...]:
+    by_currency = week.get("fx_by_currency") or {}
+    if currencies == ["FX"] and not by_currency:
+        return (_report_signed_number(week.get("fx_effect")),)
+    values = []
+    for currency in currencies:
+        if isinstance(by_currency, dict) and currency in by_currency:
+            values.append(_report_signed_number(by_currency.get(currency)))
+        else:
+            values.append(_report_signed_number(Decimal(0)))
+    return tuple(values)
+
+
 def _format_weekly_results_report(payload: dict[str, Any]) -> str:
     base = _clean_text(payload.get("base_currency") or "PLN", 3)
     notowanie = _format_notowanie(payload.get("notowanie"))
@@ -412,10 +446,13 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
             "Brak tygodni w raporcie."
         )
 
+    priced_weeks = [
+        week for week in weeks if week.get("status") in {"priced", "partial"}
+    ]
+    currencies = _weekly_fx_currencies(payload, priced_weeks)
+    fx_headers = tuple(currencies) if currencies else ("FX",)
     rows = []
-    for week in weeks:
-        if week.get("status") not in {"priced", "partial"}:
-            continue
+    for week in priced_weeks:
         label = _clean_text(week.get("week_label") or "?", 8)
         start = week.get("week_start")
         if hasattr(start, "strftime"):
@@ -428,8 +465,7 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
                 except ValueError:
                     pass
         price = _report_signed_number(week.get("price_effect"))
-        fx = _report_signed_number(week.get("fx_effect"))
-        rows.append((label, start_text, price, fx))
+        rows.append((label, start_text, price, *_weekly_fx_values(week, list(fx_headers))))
     if not rows:
         return (
             f"Wyniki · {base}\n\n"
@@ -440,10 +476,16 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
     widths = (
         max(6, *(len(row[0]) for row in rows), len("Tydzień")),
         max(10, *(len(row[1]) for row in rows), len("Start")),
-        max(_FX_VALUE_WIDTH, *(len(row[2]) for row in rows), len("C")),
-        max(_FX_VALUE_WIDTH, *(len(row[3]) for row in rows), len("FX")),
+        *(
+            max(
+                _FX_VALUE_WIDTH,
+                *(len(row[index + 2]) for row in rows),
+                len(header),
+            )
+            for index, header in enumerate(("C", *fx_headers))
+        ),
     )
-    header = _fx_table_row("Tydzień", ("Start", "C", "FX"), widths)
+    header = _fx_table_row("Tydzień", ("Start", "C", *fx_headers), widths)
     separator = _fx_table_row("-" * widths[0], tuple("-" * width for width in widths[1:]), widths)
     lines = [
         f"Wyniki · {base}",

@@ -434,6 +434,7 @@ class WeeklyResult(BaseModel):
     week_start: date
     price_effect: Decimal | None = None
     fx_effect: Decimal | None = None
+    fx_by_currency: dict[str, Decimal] = Field(default_factory=dict)
     total_change: Decimal | None = None
     status: str = "unpriced"
     unpriced_reasons: list[str] = Field(default_factory=list)
@@ -443,6 +444,7 @@ class WeeklyResultsReport(BaseModel):
     base_currency: str = "PLN"
     notowanie: datetime | None = None
     weeks: list[WeeklyResult]
+    fx_currencies: list[str] = Field(default_factory=list)
     missing_fx_pairs: list[str] = Field(default_factory=list)
     auto_added_fx_pairs: list[str] = Field(default_factory=list)
 
@@ -506,6 +508,7 @@ def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -
     quotes = StoredQuotes(db)
     missing: set[str] = set()
     results: list[WeeklyResult] = []
+    fx_currencies: set[str] = set()
     for monday in week_starts:
         _, iso_week, _ = monday.isocalendar()
         item = WeeklyResult(week_label=f"W{iso_week:02d}", week_start=monday)
@@ -516,6 +519,7 @@ def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -
             continue
         price_effect = Decimal(0)
         fx_effect = Decimal(0)
+        fx_by_currency: dict[str, Decimal] = {}
         total_change = Decimal(0)
         priced = 0
         for holding in holdings:
@@ -532,7 +536,7 @@ def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -
                 )
                 continue
             p0, r0, v0, _, _ = start_state
-            p1, r1, v1, _, end_day = end_state
+            p1, r1, v1, currency, end_day = end_state
             # Skip carry-forward from before this week (incomplete / no new data).
             if end_day < monday:
                 item.unpriced_reasons.append(
@@ -545,6 +549,8 @@ def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -
             position_fx = position_total - position_price
             price_effect += position_price
             fx_effect += position_fx
+            fx_by_currency[currency] = fx_by_currency.get(currency, Decimal(0)) + position_fx
+            fx_currencies.add(currency)
             total_change += position_total
             priced += 1
         if priced == 0:
@@ -553,16 +559,17 @@ def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -
             ]
             # Skip weeks with no priced holdings — no data to show.
             continue
+        item.price_effect = price_effect
+        item.fx_effect = fx_effect
+        item.fx_by_currency = dict(sorted(
+            fx_by_currency.items(),
+            key=lambda pair: (pair[0] == "PLN", pair[0] == "?", pair[0]),
+        ))
+        item.total_change = total_change
         if priced < len(holdings):
             item.status = "partial"
-            item.price_effect = price_effect
-            item.fx_effect = fx_effect
-            item.total_change = total_change
         else:
             item.status = "priced"
-            item.price_effect = price_effect
-            item.fx_effect = fx_effect
-            item.total_change = total_change
             item.unpriced_reasons = []
         results.append(item)
     notowanie = None
@@ -576,6 +583,10 @@ def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -
     return WeeklyResultsReport(
         notowanie=notowanie,
         weeks=results,
+        fx_currencies=sorted(
+            fx_currencies,
+            key=lambda currency: (currency == "PLN", currency == "?", currency),
+        ),
         missing_fx_pairs=sorted(missing),
         auto_added_fx_pairs=auto_added,
     )
