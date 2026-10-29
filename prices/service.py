@@ -262,6 +262,26 @@ def refresh_yesterday(
     return refresh_prices(db, provider, base_currency, trading_date=yesterday)
 
 
+def refresh_range(
+    db: Session,
+    provider: TwelveDataProvider | PriceProviderRouter,
+    start: date,
+    end: date,
+    base_currency: str | None = None,
+) -> list[RefreshSummary]:
+    """Fetch/store prices for each calendar day in ``[start, end]`` (inclusive)."""
+    if end < start:
+        raise ValueError("end must be on or after start")
+    summaries: list[RefreshSummary] = []
+    day = start
+    while day <= end:
+        summaries.append(
+            refresh_prices(db, provider, base_currency, trading_date=day)
+        )
+        day += timedelta(days=1)
+    return summaries
+
+
 def _refresh(
     db: Session,
     provider: TwelveDataProvider | PriceProviderRouter,

@@ -37,7 +37,7 @@ def refresh_previous_day(
     db: Session = Depends(get_db),
     provider: TwelveDataProvider | PriceProviderRouter | None = Depends(get_price_provider),
 ) -> RefreshSummary:
-    """Fetch prices for yesterday (UTC), without substituting other trading dates."""
+    """Fetch prices for yesterday (CET), without substituting other trading dates."""
     return _run_refresh(db, provider, refresh_yesterday)
 
 

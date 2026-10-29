@@ -431,14 +431,14 @@ def test_refresh_endpoint_requires_api_key(client: TestClient) -> None:
     (datetime(2024, 3, 1, tzinfo=timezone.utc), date(2024, 2, 29)),
     (datetime(2026, 10, 25, 0, 1, tzinfo=timezone.utc), date(2026, 10, 24)),
 ])
-def test_refresh_yesterday_uses_utc_calendar_day_and_updates_history(db, monkeypatch, now, yesterday):
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            assert tz is timezone.utc
-            return now
+def test_refresh_yesterday_uses_cet_calendar_day_and_updates_history(db, monkeypatch, now, yesterday):
+    from zoneinfo import ZoneInfo
 
-    monkeypatch.setattr("prices.service.datetime", Clock)
+    warsaw = ZoneInfo("Europe/Warsaw")
+    monkeypatch.setattr(
+        "prices.service.warsaw_today",
+        lambda: now.astimezone(warsaw).date(),
+    )
     calls = []
     responses = {
         symbol: {"meta": {"symbol": symbol, "currency": currency}, "values": [{
@@ -464,10 +464,13 @@ def test_refresh_yesterday_uses_utc_calendar_day_and_updates_history(db, monkeyp
 
 
 def test_refresh_yesterday_rejects_a_different_trading_day(db, monkeypatch):
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return datetime(2026, 10, 27, tzinfo=timezone.utc)
+    from zoneinfo import ZoneInfo
+
+    now = datetime(2026, 10, 27, tzinfo=timezone.utc)
+    monkeypatch.setattr(
+        "prices.service.warsaw_today",
+        lambda: now.astimezone(ZoneInfo("Europe/Warsaw")).date(),
+    )
 
     class Provider:
         def get_daily_quote(self, symbol, *, trading_date=None):
@@ -475,7 +478,6 @@ def test_refresh_yesterday_rejects_a_different_trading_day(db, monkeypatch):
                 symbol, Decimal("100"), "PLN", datetime(2026, 10, 25), "test",
             )
 
-    monkeypatch.setattr("prices.service.datetime", Clock)
     db.add(WatchedInstrument(symbol="AAPL"))
     db.commit()
 

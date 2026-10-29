@@ -414,6 +414,8 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
 
     rows = []
     for week in weeks:
+        if week.get("status") not in {"priced", "partial"}:
+            continue
         label = _clean_text(week.get("week_label") or "?", 8)
         start = week.get("week_start")
         if hasattr(start, "strftime"):
@@ -425,12 +427,15 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
                     start_text = datetime.fromisoformat(start_text[:10]).strftime("%d.%m.%Y")
                 except ValueError:
                     pass
-        if week.get("status") in {"priced", "partial"}:
-            price = _report_signed_number(week.get("price_effect"))
-            fx = _report_signed_number(week.get("fx_effect"))
-        else:
-            price, fx = "—", "—"
+        price = _report_signed_number(week.get("price_effect"))
+        fx = _report_signed_number(week.get("fx_effect"))
         rows.append((label, start_text, price, fx))
+    if not rows:
+        return (
+            f"Wyniki · {base}\n\n"
+            f"Notowanie: {notowanie}\n\n"
+            "Brak tygodni z danymi."
+        )
 
     widths = (
         max(6, *(len(row[0]) for row in rows), len("Tydzień")),

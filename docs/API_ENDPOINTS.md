@@ -53,8 +53,9 @@ notowania podany przez dostawcę, a `fetched_at` — czas pobrania rekordu
 powierzchnie użytkownika pokazują te czasy w Europe/Warsaw (CET/CEST).
 Brak pomiarów daje `null` w okresie i jawne pozycje `unpriced`.
 
-`GET /portfolio/results` zwraca ostatnie 20 tygodni ISO (poniedziałek–niedziela,
-w tym bieżący), posortowane malejąco po `week_start`. Dla każdego tygodnia:
+`GET /portfolio/results` przegląda ostatnie 20 tygodni ISO (poniedziałek–niedziela,
+w tym bieżący) i zwraca tylko tygodnie z wyceną (bez danych — pomijane),
+posortowane malejąco po `week_start`. Dla każdego tygodnia:
 `week_label` (np. `W45`), `week_start`, `price_effect`, `fx_effect`,
 `total_change`, `status`. Dekompozycja jak w FX: porównanie niedzieli końca
 tygodnia z niedzielą poprzednią, przy bieżących ilościach z portfela.

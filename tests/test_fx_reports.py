@@ -185,7 +185,7 @@ def test_report_boundaries_and_quote_selection_use_trade_day_not_fetch_time(db):
 def test_reports_endpoints_empty_and_legacy_portfolio(client, db):
     assert client.get("/portfolio/fx-impact").status_code == 200
     assert client.get("/portfolio/currency-exposure").json()["total"]["value"] == "0"
-    assert client.get("/portfolio/results").json()["weeks"]
+    assert client.get("/portfolio/results").json()["weeks"] == []
     db.add(Portfolio(
         symbol="OLD", quantity=3, avg_purchase_price=10, currency="PLN",
     ))
@@ -198,6 +198,7 @@ def test_reports_endpoints_empty_and_legacy_portfolio(client, db):
     assert impact["positions"][0]["currency"] == "PLN"
     exposure = client.get("/portfolio/currency-exposure").json()
     assert Decimal(exposure["by_currency"][0]["share"]) == 1
+    assert isinstance(client.get("/portfolio/results").json()["weeks"], list)
 
 
 def test_weekly_results_last_20_iso_weeks_monday_start_newest_first(db):
@@ -215,20 +216,15 @@ def test_weekly_results_last_20_iso_weeks_monday_start_newest_first(db):
 
     result = weekly_results(db, weeks=20, as_of=as_of)
 
-    assert len(result.weeks) == 20
-    assert [week.week_start for week in result.weeks] == [
-        current_monday - timedelta(weeks=index) for index in range(20)
-    ]
-    assert result.weeks[0].week_label == "W44"
-    assert result.weeks[0].week_start == current_monday
-    # Current week (to Sun 01.11) has end quote only as-of Sun 25.10 → unpriced end
-    # Prior week W43: Sun 18.10 → Sun 25.10
-    w43 = next(week for week in result.weeks if week.week_label == "W43")
-    assert w43.week_start == date(2026, 10, 19)
+    # Weeks without boundary quotes are omitted (current W44 has no Sun end yet).
+    assert [week.week_label for week in result.weeks] == ["W43"]
+    assert [week.week_start for week in result.weeks] == [date(2026, 10, 19)]
+    w43 = result.weeks[0]
     assert w43.status == "priced"
     assert w43.price_effect == Decimal(80)  # 2 * (110-100) * 4
     assert w43.fx_effect == Decimal(220)  # total 300 - price 80
     assert w43.total_change == Decimal(300)
+    assert current_monday not in {week.week_start for week in result.weeks}
 
 
 def test_duplicate_provider_timestamp_not_a_second_measurement(db):

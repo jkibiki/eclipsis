@@ -457,12 +457,13 @@ def _holding_mark_to_market(
     instrument: Instrument | None,
     at: datetime,
     missing: set[str],
-) -> tuple[Decimal, Decimal, Decimal, str] | None:
-    """Return (economic price, FX rate to PLN, PLN value, currency) as-of day."""
+) -> tuple[Decimal, Decimal, Decimal, str, date] | None:
+    """Return (economic price, FX rate to PLN, PLN value, currency, quote day)."""
     economic, nominal = instrument_currencies(instrument, holding.currency)
     row = quotes.at(holding.symbol, at)
     if row is None or Decimal(row.price) < 0:
         return None
+    quote_day = _quote_day(row)
     for currency in dict.fromkeys((economic, nominal)):
         if not currency:
             continue
@@ -482,7 +483,7 @@ def _holding_mark_to_market(
                 continue
         price = Decimal(row.price) * quote_rate / rate
         value = Decimal(holding.quantity) * Decimal(row.price) * quote_rate
-        return price, rate, value, currency
+        return price, rate, value, currency, quote_day
     return None
 
 
@@ -512,8 +513,6 @@ def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -
         end = _day_start(monday + timedelta(days=6))
         start = _day_start(monday - timedelta(days=1))
         if not holdings:
-            item.unpriced_reasons.append("No portfolio holdings")
-            results.append(item)
             continue
         price_effect = Decimal(0)
         fx_effect = Decimal(0)
@@ -532,8 +531,14 @@ def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -
                     f"{holding.symbol}: missing price or FX at week boundary"
                 )
                 continue
-            p0, r0, v0, _ = start_state
-            p1, r1, v1, _ = end_state
+            p0, r0, v0, _, _ = start_state
+            p1, r1, v1, _, end_day = end_state
+            # Skip carry-forward from before this week (incomplete / no new data).
+            if end_day < monday:
+                item.unpriced_reasons.append(
+                    f"{holding.symbol}: no quote within week ending {end.date().isoformat()}"
+                )
+                continue
             quantity = Decimal(holding.quantity)
             position_price = quantity * (p1 - p0) * r0
             position_total = v1 - v0
@@ -546,7 +551,9 @@ def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -
             item.unpriced_reasons = item.unpriced_reasons or [
                 "No priced holdings for this week"
             ]
-        elif priced < len(holdings):
+            # Skip weeks with no priced holdings — no data to show.
+            continue
+        if priced < len(holdings):
             item.status = "partial"
             item.price_effect = price_effect
             item.fx_effect = fx_effect

@@ -369,7 +369,8 @@ def test_portfolio_wording_proposes_then_persists_real_holding(bot, client, sess
     assert holding["quantity"] == "144.0000"
     assert holding["avg_purchase_price"] == "51.7000"
     send(bot, "/portfolio")
-    assert "PZU.WA: 144.0000" in bot[1].messages[-1][1]
+    answer = bot[1].messages[-1][1]
+    assert "PZU.WA" in answer and "144,0000" in answer and "51,70" in answer
     with session_factory() as session:
         targets = inspect_targets(session, selection="portfolio")
     assert [(target["symbol"], target["reasons"]) for target in targets] == [
@@ -386,8 +387,8 @@ def test_fractional_holding_requires_confirmation_and_preserves_four_places(bot,
     assert holding["quantity"] == "0.1234"
     assert holding["avg_purchase_price"] == "51.2345"
     send(bot, "/portfolio")
-    assert "0.1234" in bot[1].messages[-1][1]
-    assert "51.2345" in bot[1].messages[-1][1]
+    answer = bot[1].messages[-1][1]
+    assert "0,1234" in answer and "51,23" in answer
 
 
 def test_portfolio_without_details_requests_missing_values(bot, client):
