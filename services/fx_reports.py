@@ -4,7 +4,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from models import Instrument, Portfolio, PriceHistory, WatchedInstrument
@@ -74,7 +74,31 @@ def _observation(row: PriceHistory) -> dict:
     }
 
 
+def _quote_day(row: PriceHistory) -> date:
+    return row.trading_date or row.timestamp.date()
+
+
+def _quote_day_expr():
+    return func.coalesce(PriceHistory.trading_date, func.date(PriceHistory.timestamp))
+
+
+def _normalize_day(value: date | datetime | str | None) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+def _day_start(day: date) -> datetime:
+    return datetime.combine(day, time.min)
+
+
 class StoredQuotes:
+    """Resolve instrument and FX quotes as-of a trade day (not fetch time)."""
+
     def __init__(self, db: Session):
         self.db = db
         self.cache = {}
@@ -82,12 +106,16 @@ class StoredQuotes:
     def at(self, symbol: str, timestamp: datetime) -> PriceHistory | None:
         key = (symbol, timestamp)
         if key not in self.cache:
+            day = timestamp.date()
+            day_expr = _quote_day_expr()
             self.cache[key] = self.db.scalar(
                 select(PriceHistory)
-                .where(PriceHistory.symbol == symbol, PriceHistory.fetched_at <= timestamp)
+                .where(PriceHistory.symbol == symbol, day_expr <= day)
                 .order_by(
-                    PriceHistory.fetched_at.desc(), PriceHistory.timestamp.desc(),
-                    PriceHistory.source.asc(), PriceHistory.id.desc(),
+                    day_expr.desc(),
+                    PriceHistory.timestamp.desc(),
+                    PriceHistory.source.asc(),
+                    PriceHistory.id.desc(),
                 ).limit(1)
             )
         return self.cache[key]
@@ -187,9 +215,10 @@ def _daily_fx_rates(db: Session) -> list[DailyFxRate]:
             item.unavailable_reason = "missing_latest"
             continue
         # Cross legs must describe the same quote day; never mix stale legs.
+        latest_rows = [quotes.at(row["symbol"], None) for row in observations]
         day = max(
-            quotes.at(row["symbol"], None).trading_date or row["timestamp"].date()
-            for row in observations
+            (_quote_day(row) if row is not None else observation["timestamp"].date())
+            for row, observation in zip(latest_rows, observations)
         )
         boundary = datetime.combine(day, time.min)
         latest, _ = quotes.exchange_rate(pair, boundary)
@@ -207,6 +236,23 @@ def _daily_fx_rates(db: Session) -> list[DailyFxRate]:
     return rates
 
 
+def _holding_quote_days(db: Session, symbols: list[str]) -> list[date]:
+    if not symbols:
+        return []
+    day_expr = _quote_day_expr()
+    return [
+        day
+        for value in db.scalars(
+            select(day_expr)
+            .where(PriceHistory.symbol.in_(symbols))
+            .distinct()
+            .order_by(day_expr.desc())
+            .limit(2)
+        )
+        if (day := _normalize_day(value)) is not None
+    ]
+
+
 def _report(db: Session, impact: bool) -> CurrencyReport:
     holdings = list(db.scalars(select(Portfolio).order_by(Portfolio.symbol)))
     instruments = {
@@ -214,14 +260,12 @@ def _report(db: Session, impact: bool) -> CurrencyReport:
             select(Instrument).where(Instrument.symbol.in_([h.symbol for h in holdings]))
         )
     }
-    # FX snapshots cannot create spurious comparison windows during a refresh.
-    times = list(db.scalars(
-        select(PriceHistory.fetched_at)
-        .where(PriceHistory.symbol.in_([h.symbol for h in holdings]))
-        .distinct().order_by(PriceHistory.fetched_at.desc()).limit(2)
-    ))
-    end = times[0] if times else None
-    start = times[1] if len(times) > 1 else None
+    # Period uses trade days (trading_date / timestamp), never fetch snapshots.
+    quote_days = _holding_quote_days(db, [h.symbol for h in holdings])
+    end_day = quote_days[0] if quote_days else None
+    start_day = quote_days[1] if len(quote_days) > 1 else None
+    end = _day_start(end_day) if end_day else None
+    start = _day_start(start_day) if start_day else None
     dates = [start, end] if impact else [end]
     quotes = StoredQuotes(db)
     currencies = set()

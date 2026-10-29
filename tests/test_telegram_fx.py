@@ -32,10 +32,18 @@ def report(kind="fx"):
 
 
 class ReportBackend:
-    def __init__(self, payload=None, error=None):
+    def __init__(self, payload=None, error=None, refresh_error=None, refresh_summary=None):
         self.payload = payload
         self.error = error
+        self.refresh_error = refresh_error
+        self.refresh_summary = refresh_summary or {"refreshed": ["AAPL"], "failed": []}
         self.calls = []
+
+    def refresh_now(self):
+        self.calls.append("refresh_now")
+        if self.refresh_error:
+            raise self.refresh_error
+        return deepcopy(self.refresh_summary)
 
     def _report(self, kind):
         self.calls.append(kind)
@@ -80,19 +88,22 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
         telegram_message(text), 42, backend, telegram,
         llm=object(), web_search=object(), intent_parser=object(),
     )
-    assert backend.calls == [kind]
-    assert len(telegram.messages) == 1
-    answer = telegram.messages[0][1]
+    assert backend.calls == (["refresh_now", "fx"] if kind == "fx" else ["exposure"])
+    assert telegram.messages
+    answer = telegram.messages[-1][1]
     assert ("Wpływ FX" if kind == "fx" else "Ekspozycja") in answer
     if kind == "fx":
-        assert "01.10.2026 12:00 UTC" in answer and "26.10.2026 12:00 UTC" in answer
+        assert "Odświeżam ceny przed raportem FX" in telegram.messages[0][1]
+        assert "01.10.2026" in answer and "26.10.2026" in answer
+        assert "12:00 UTC" not in answer
     else:
         assert "01.10.2026 12:00 UTC" in answer and "26.10.2026 12:00 UTC" in answer
     assert "4 620,00 PLN" in answer
     assert ("Vanguard &amp; Global" in answer and "VWCE" not in answer) if kind == "fx" else ("VWCE (EUR; waluta zastępcza)" in answer)
     assert ("Pary dodane: EUR/PLN" in answer) if kind == "fx" else ("Automatycznie dodane pary FX: EUR/PLN" in answer)
-    assert telegram.markups == [None]
-    assert telegram.parse_modes == (["HTML"] if kind == "fx" else [None])
+    assert all(markup is None for markup in telegram.markups)
+    assert telegram.parse_modes[-1] == ("HTML" if kind == "fx" else None)
+    assert all(mode is None for mode in telegram.parse_modes[:-1])
 
 
 @pytest.mark.parametrize("text", [
@@ -165,7 +176,7 @@ def test_fx_report_separates_table_and_currency_blocks_without_changing_values()
     assert answer == "\n".join([
         "Wpływ FX · PLN",
         "",
-        "Okres: 01.10.2026 12:00 UTC → 26.10.2026 12:00 UTC",
+        "Okres: 01.10.2026 → 26.10.2026",
         "",
         "Suma: 4 000,00 → 4 620,00 PLN",
         "",
@@ -258,8 +269,9 @@ def test_fx_report_separators_preserve_telegram_html_escaping():
 
     handle_message(telegram_message("/fx"), 42, ReportBackend(payload), telegram)
 
-    answer = telegram.messages[0][1]
-    assert telegram.parse_modes == ["HTML"]
+    assert "Odświeżam ceny przed raportem FX" in telegram.messages[0][1]
+    answer = telegram.messages[-1][1]
+    assert telegram.parse_modes[-1] == "HTML"
     assert answer.startswith("<pre>") and answer.endswith("</pre>")
     assert "A&amp;B &lt;C&gt;_D* [E]" in answer
     assert answer.count("------------------ ---------- ---------- ----------") == 3
@@ -320,9 +332,10 @@ def test_daily_fx_rates_are_escaped_and_split_with_the_impact_report():
 
     handle_message(telegram_message("/fx"), 42, ReportBackend(payload), telegram)
 
-    chunks = [text for _, text in telegram.messages]
+    assert "Odświeżam ceny przed raportem FX" in telegram.messages[0][1]
+    chunks = [text for _, text in telegram.messages if text.startswith("<pre>")]
     assert len(chunks) > 1
-    assert all(mode == "HTML" for mode in telegram.parse_modes)
+    assert all(mode == "HTML" for mode in telegram.parse_modes if mode)
     assert all(len(chunk.encode("utf-16-le")) // 2 <= 3900 for chunk in chunks)
     assert "&lt;&amp;😀&gt;" in chunks[0]
     assert "\n".join(
@@ -382,14 +395,18 @@ def test_long_reports_are_split_without_losing_positions_or_warnings(kind):
     payload["missing_fx_pairs"] = ["USD/PLN"]
     backend, telegram = ReportBackend(payload), FakeTelegram()
     handle_message(telegram_message(f"/{kind}"), 42, backend, telegram)
-    chunks = [text for _, text in telegram.messages]
-    assert len(chunks) > 1
-    assert all(len(chunk.encode("utf-16-le")) // 2 <= 3900 for chunk in chunks)
     if kind == "fx":
-        assert all(mode == "HTML" for mode in telegram.parse_modes)
+        assert "Odświeżam ceny przed raportem FX" in telegram.messages[0][1]
+        chunks = [text for _, text in telegram.messages if text.startswith("<pre>")]
+        assert len(chunks) > 1
+        assert all(len(chunk.encode("utf-16-le")) // 2 <= 3900 for chunk in chunks)
+        assert all(mode == "HTML" for mode in telegram.parse_modes if mode)
         plain_chunks = [unescape(chunk.removeprefix("<pre>").removesuffix("</pre>")) for chunk in chunks]
         assert "\n".join(plain_chunks) == _format_currency_report(payload, kind)
     else:
+        chunks = [text for _, text in telegram.messages]
+        assert len(chunks) > 1
+        assert all(len(chunk.encode("utf-16-le")) // 2 <= 3900 for chunk in chunks)
         assert all(mode is None for mode in telegram.parse_modes)
         plain_chunks = chunks
         assert "".join(chunks) == _format_currency_report(payload, kind)
@@ -417,8 +434,19 @@ def test_report_commands_reject_unsupported_arguments(command):
 def test_report_backend_errors_are_reported_without_llm_fallback(command):
     backend, telegram = ReportBackend(error=BackendError("fixture unavailable", 503)), FakeTelegram()
     handle_message(telegram_message(command), 42, backend, telegram)
-    assert len(backend.calls) == 1
-    assert telegram.messages == [(100, "Błąd backendu: fixture unavailable")]
+    assert backend.calls == (
+        ["refresh_now", "fx"] if command == "/fx" else ["exposure"]
+    )
+    assert telegram.messages[-1] == (100, "Błąd backendu: fixture unavailable")
+
+
+def test_fx_refresh_failure_still_renders_stored_report():
+    backend = ReportBackend(refresh_error=BackendError("refresh busy", 409))
+    telegram = FakeTelegram()
+    handle_message(telegram_message("/fx"), 42, backend, telegram)
+    assert backend.calls == ["refresh_now", "fx"]
+    assert "Nie udało się odświeżyć cen" in telegram.messages[1][1]
+    assert "Wpływ FX" in telegram.messages[-1][1]
 
 
 @pytest.mark.parametrize("method,path,kind", [

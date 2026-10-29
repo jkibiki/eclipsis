@@ -20,7 +20,7 @@ Obsługiwane komendy:
 | `/daily [portfolio\|watchlist\|SYMBOL]` | Reczny briefing obu list, wybranej listy lub jednego symbolu z tych list: osobna wiadomosc na instrument, ostrzezenie przy braku Search, na koniec raport `/quota`; bez harmonogramu i automatycznego retry |
 | `/status` | Liczba błędów w ostatniej godzinie, ostatnie błędy i wynik health checku |
 | `/quota` | Polski raport Status limitów: Search, Gemini, tabela wywołań według celu i konfiguracja; bez monitoringu oraz importów billingowych |
-| `/fx` | Wpływ FX w zwartej tabeli monospace: nazwa instrumentu, zmiana (`Δ`), efekt ceny (`C`) i waluty (`FX`); PLN na końcu |
+| `/fx` | Najpierw odświeża ceny, potem wpływ FX w zwartej tabeli monospace: nazwa instrumentu, zmiana (`Δ`), efekt ceny (`C`) i waluty (`FX`); okres = dwa ostatnie dni notowania; PLN na końcu |
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 

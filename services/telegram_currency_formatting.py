@@ -88,7 +88,7 @@ def _currency_report_plain_chunks(report: str, limit: int = MAX_MESSAGE_LENGTH) 
     return chunks
 
 
-def _report_date(value: Any) -> str:
+def _report_date(value: Any, *, day_only: bool = False) -> str:
     text = _clean_text(value or "brak danych", 40)
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
@@ -96,6 +96,8 @@ def _report_date(value: Any) -> str:
             parsed.replace(tzinfo=timezone.utc)
             if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
         )
+        if day_only:
+            return parsed.strftime("%d.%m.%Y")
         return parsed.strftime("%d.%m.%Y %H:%M UTC")
     except ValueError:
         return text
@@ -166,8 +168,8 @@ def _daily_fx_lines(rates: list[dict[str, Any]]) -> list[str]:
 def _format_fx_impact_report(payload: dict[str, Any]) -> str:
     base = _clean_text(payload.get("base_currency") or "PLN", 3)
     period = payload.get("period") or {}
-    start = _report_date(period.get("from"))
-    end = _report_date(period.get("to"))
+    start = _report_date(period.get("from"), day_only=True)
+    end = _report_date(period.get("to"), day_only=True)
     total = payload.get("total")
     if total is None:
         return f"Wpływ FX · {base}\n\nOkres: {start} → {end}\n\nBrak pozycji w raporcie."

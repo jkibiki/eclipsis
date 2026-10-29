@@ -125,21 +125,22 @@ def test_exposure_needs_one_reading_and_pln_needs_no_fx(db):
     assert result.missing_fx_pairs == []
 
 
-def test_report_boundaries_and_quote_selection_use_snapshot_time(db):
+def test_report_boundaries_and_quote_selection_use_trade_day_not_fetch_time(db):
     holding(db, currency="PLN")
     fetched0 = datetime(2026, 10, 24, 18)
     fetched1 = datetime(2026, 10, 25, 18)
-    quote(db, "TEST", "100", "PLN", T1, fetched0)
-    quote(db, "TEST", "110", "PLN", T0, fetched1)
+    # Newer fetch of an older trade day must not become the period end.
+    quote(db, "TEST", "100", "PLN", T0, fetched1)
+    quote(db, "TEST", "110", "PLN", T1, fetched0)
     db.commit()
 
     result = fx_impact(db)
 
-    assert result.period == {"from": fetched0, "to": fetched1}
-    assert result.positions[0].price_observations[0]["timestamp"] == T1
-    assert result.positions[0].price_observations[0]["fetched_at"] == fetched0
-    assert result.positions[0].price_observations[1]["timestamp"] == T0
-    assert result.positions[0].price_observations[1]["fetched_at"] == fetched1
+    assert result.period == {"from": T0, "to": T1}
+    assert result.positions[0].price_observations[0]["timestamp"] == T0
+    assert result.positions[0].price_observations[0]["fetched_at"] == fetched1
+    assert result.positions[0].price_observations[1]["timestamp"] == T1
+    assert result.positions[0].price_observations[1]["fetched_at"] == fetched0
     assert result.total.value_start == Decimal(200)
     assert result.total.value_end == Decimal(220)
 
@@ -225,25 +226,27 @@ def test_missing_historical_rate_falls_back_for_entire_window(db):
 ])
 def test_daily_fx_uses_previous_quote_day_not_impact_fetch_window(db, latest, expected):
     holding(db)
+    previous = datetime(2026, 10, 22)
     morning = datetime(2026, 10, 23, 8)
     evening = datetime(2026, 10, 23, 18)
+    quote(db, "TEST", "100", "USD", previous)
     for fetched, price in ((morning, "100"), (evening, "110")):
         quote(db, "TEST", price, "USD", fetched)
     # Historical backfill is fetched after today's first observation.
-    quote(db, "USD/PLN", "4", "PLN", datetime(2026, 10, 22), evening)
+    quote(db, "USD/PLN", "4", "PLN", previous, evening)
     quote(db, "USD/PLN", "9", "PLN", morning, morning)
     quote(db, "USD/PLN", latest, "PLN", evening, evening)
     db.commit()
 
     result = fx_impact(db)
 
-    assert result.period == {"from": morning, "to": evening}
+    assert result.period == {"from": previous, "to": datetime(2026, 10, 23)}
     rate, = result.daily_fx_rates
     assert rate.pair == "USD/PLN"
     assert rate.latest_rate == Decimal(latest)
     assert rate.change_percent == expected
     assert rate.latest_date == evening.date()
-    assert rate.previous_date == datetime(2026, 10, 22).date()
+    assert rate.previous_date == previous.date()
     assert rate.unavailable_reason is None
 
 

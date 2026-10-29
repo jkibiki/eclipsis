@@ -150,8 +150,12 @@ def test_selected_fixture_matches_production_delivery(configured, monkeypatch, k
         assert _format_currency_report is preview._format_currency_report
         telegram = FakeTelegram()
         handle_message(telegram_message(f"/{kind}"), 42, ReportBackend(sample), telegram)
-        expected = [text for _, text in telegram.messages]
-        mode = telegram.parse_modes[0]
+        # /fx may send a plain refresh status before the HTML report chunks.
+        expected = [
+            text for _, text in telegram.messages
+            if kind != "fx" or text.startswith("<pre>")
+        ]
+        mode = next(mode for mode in telegram.parse_modes if mode) if kind == "fx" else telegram.parse_modes[0]
 
         def forbidden(*args, **kwargs):
             pytest.fail("Currency reports must not use the ask Markdown formatter")

@@ -1,6 +1,15 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-10-27.
+Ostatnia aktualizacja: 2026-10-29.
+
+- 2026-10-29: raport FX liczy zmianę po dniach notowania (`trading_date` /
+  `timestamp`), nie po `fetched_at`. Okres w Telegramie to daty sesji.
+  Komenda `/fx` (i aliasy) najpierw odświeża ceny, potem buduje raport;
+  przy błędzie refreshu pokazuje ostrzeżenie i dane już zapisane.
+  Endpoint `GET /portfolio/fx-impact` bez auto-refreshu. Walidacja lokalna:
+  `tests/test_fx_reports.py`, `tests/test_telegram_fx.py`,
+  `tests/test_telegram_aliases.py`, `tests/test_telegram_bot.py`,
+  `tests/test_telegram_preview.py` — zielone na izolowanym SQLite.
 
 - 2026-10-27: rozszerzony routing NL Telegram: restrykcyjny `IntentDecision`
   i centralna `CONFIRMATION_POLICY`. Odczyty i pytania korzystają z handlerów

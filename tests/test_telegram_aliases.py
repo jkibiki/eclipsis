@@ -67,7 +67,12 @@ def test_aliases_route_to_read_only_handlers_without_mutation_or_llm(monkeypatch
         telegram_message(text), 42, backend, telegram, confirmations,
         intent_parser=object(), llm=object(), web_search=object(), quota_reader=object(),
     )
-    expected = [command[1:]] if command in {"/fx", "/exposure"} else [command]
+    if command == "/fx":
+        expected = ["refresh_now", "fx"]
+    elif command == "/exposure":
+        expected = ["exposure"]
+    else:
+        expected = [command]
     if command.startswith("/daily"):
         expected.append("/quota")
     assert backend.calls == expected
@@ -124,7 +129,12 @@ def test_slash_commands_bypass_alias_resolution(monkeypatch, text):
     handle_message(telegram_message(text), 42, backend, telegram, quota_reader=object())
     assert telegram.messages
     assert questions == (["pokaz limity"] if text.startswith("/ask") else [])
-    assert backend.calls == ([text[1:].split("@")[0]] if text in {"/fx", "/exposure@eclipsis"} else [])
+    if text == "/fx":
+        assert backend.calls == ["refresh_now", "fx"]
+    elif text == "/exposure@eclipsis":
+        assert backend.calls == ["exposure"]
+    else:
+        assert backend.calls == []
     if text == "/fx pokaz limity":
         assert "Użycie: /fx" in telegram.messages[0][1]
 

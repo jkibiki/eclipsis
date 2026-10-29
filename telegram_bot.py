@@ -564,6 +564,27 @@ def handle_message(
                 return
             report_kind = command[1:]
         if report_kind:
+            if report_kind == "fx":
+                telegram.send_message(
+                    chat_id,
+                    "Odświeżam ceny przed raportem FX; może to potrwać kilka minut.",
+                )
+                try:
+                    summary = backend.refresh_now()
+                except BackendError as exc:
+                    telegram.send_message(
+                        chat_id,
+                        f"Nie udało się odświeżyć cen ({exc}). "
+                        "Pokazuję raport na podstawie ostatnich zapisanych notowań.",
+                    )
+                else:
+                    failed = summary.get("failed") or []
+                    if failed:
+                        telegram.send_message(
+                            chat_id,
+                            f"Odświeżanie zakończone z brakami/błędami "
+                            f"({len(failed)}). Pokazuję raport na dostępnych danych.",
+                        )
             payload = backend.fx_impact() if report_kind == "fx" else backend.currency_exposure()
             report = _format_currency_report(payload, report_kind)
             if report_kind == "fx":

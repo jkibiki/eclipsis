@@ -34,14 +34,15 @@ Backend udostępnia obecnie `GET /health`, `GET /portfolio` oraz CRUD watchlisty
 Raporty są deterministyczne, bez LLM i bez dodatkowych snapshotów portfela.
 Bazą raportów jest zawsze PLN. Ilość pochodzi z bieżącego portfela, bez
 rekonstrukcji transakcji. Okno `period.from`–`period.to` to dwa ostatnie różne
-czasy snapshotów pobrania (`fetched_at`) cen instrumentów obecnych w portfelu;
-wszystkie ceny zapisane przez jedno odświeżenie mają wspólną granicę snapshotu.
-Kursy FX nie tworzą samodzielnie nowych granic okna. Ceny pozycji i kursy
-dobierane są jako ostatnie dostępne **nie później niż** granica snapshotu.
+**dni notowania** cen instrumentów obecnych w portfelu: `trading_date`, a przy
+jego braku data UTC z `timestamp`. Czas pobrania (`fetched_at`) **nie** tworzy
+granic okresu ani nie rozstrzyga wyboru notowań. Kursy FX nie tworzą
+samodzielnie nowych granic okna. Ceny pozycji i kursy dobierane są jako ostatnie
+dostępne **nie później niż** dzień granicy (as-of po dniu notowania).
 Raport ekspozycji wymaga tylko ostatniej granicy (`from=null`). W
 `price_observations` i `fx_observations` `timestamp` nadal oznacza czas notowania
-podany przez dostawcę, a `fetched_at` — czas pobrania snapshotu (UTC).
-Brak pomiarów daje `null` w okresie i jawne pozycje `unpriced`.
+podany przez dostawcę, a `fetched_at` — czas pobrania rekordu (UTC), wyłącznie
+informacyjnie. Brak pomiarów daje `null` w okresie i jawne pozycje `unpriced`.
 
 `POST /instruments` weryfikuje symbol przez skonfigurowane źródła cen. Telegram,
 po potwierdzeniu kandydata z Google Search, używa `POST /instruments/manual`:
@@ -79,10 +80,12 @@ zapisana para odwrotna może zostać odwrócona (np. `EUR/GBP`).
 **Nie ma ścieżki pośredniej przez USD.** USD/PLN jest dozwolone dla samej
 ekspozycji USD lub przeliczenia ceny kwotowanej w USD.
 Dodanie/edycja instrumentu rejestruje potrzebne pary FX w katalogu do kolejnych
-odświeżeń cen. Raport również rejestruje brakujące wymagania. Sam odczyt raportu
-nie odpytuje zewnętrznych providerów; po rejestracji trzeba wykonać standardowy
-refresh cen (ręczny lub harmonogram). Niedostępność pary jest logowana przy
-refreshu i ujawniana przez braki danych raportu.
+odświeżeń cen. Raport również rejestruje brakujące wymagania. Sam endpoint
+`GET /portfolio/fx-impact` nie odpytuje zewnętrznych providerów; komenda Telegram
+`/fx` najpierw wywołuje odświeżenie cen, a dopiero potem ten raport. Po
+rejestracji brakujących par standardowy refresh (ręczny, z `/fx` lub harmonogram)
+uzupełnia dane. Niedostępność pary jest logowana przy refreshu i ujawniana przez
+braki danych raportu.
 
 Odpowiedź zawiera `positions`, `by_currency`, `total`, `period`,
 `missing_fx_pairs`, `auto_added_fx_pairs` oraz `unpriced_reasons`.
