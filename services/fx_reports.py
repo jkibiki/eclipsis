@@ -253,32 +253,21 @@ def _holding_quote_days(db: Session, symbols: list[str]) -> list[date]:
     ]
 
 
-def _position_base_value(
+def _position_cost_pln(
     quotes: StoredQuotes,
     holding: Portfolio,
-    instrument: Instrument | None,
-    currency: str,
     at: datetime,
     missing: set[str],
 ) -> Decimal | None:
-    row = quotes.at(holding.symbol, at)
-    if row is None or Decimal(row.price) < 0:
+    """Cost basis in PLN from quantity × avg purchase price × FX at valuation day."""
+    if Decimal(holding.avg_purchase_price) < 0:
         return None
-    quote_currency = row.currency or (
-        instrument.currency if instrument else None
-    ) or holding.currency
-    rate, _, missing_pairs = quotes.rate(currency, at)
+    cost_currency = holding.currency or "PLN"
+    rate, _, missing_pairs = quotes.rate(cost_currency, at)
     missing.update(missing_pairs)
     if rate is None:
         return None
-    if quote_currency == currency:
-        quote_rate = rate
-    else:
-        quote_rate, _, missing_pairs = quotes.rate(quote_currency, at)
-        missing.update(missing_pairs)
-        if quote_rate is None:
-            return None
-    return Decimal(holding.quantity) * Decimal(row.price) * quote_rate
+    return Decimal(holding.quantity) * Decimal(holding.avg_purchase_price) * rate
 
 
 def _report(db: Session, impact: bool) -> CurrencyReport:
@@ -389,14 +378,11 @@ def _report(db: Session, impact: bool) -> CurrencyReport:
                 position.fx_effect = position.total_change - position.price_effect
             else:
                 position.value = base_values[0]
-                # Optional portfolio result vs previous trade day (as-of), not currency mix.
-                if start is not None:
-                    previous = _position_base_value(
-                        quotes, holding, instrument, currency, start, missing,
-                    )
-                    if previous is not None:
-                        position.value_start = previous
-                        position.total_change = position.value - previous
+                # Total portfolio result vs cost basis (not a daily change).
+                cost = _position_cost_pln(quotes, holding, end, missing)
+                if cost is not None:
+                    position.value_start = cost
+                    position.total_change = position.value - cost
             aggregate = aggregates.setdefault(currency, CurrencyAmounts(currency=currency))
             for field in amount_fields:
                 value = getattr(position, field)
@@ -412,7 +398,7 @@ def _report(db: Session, impact: bool) -> CurrencyReport:
         for aggregate in aggregates.values():
             aggregate.share = aggregate.value / total.value
         priced = [p for p in positions if p.status == "priced"]
-        # Wynik only when every priced position has a previous-day value.
+        # Wynik only when every priced position has a convertible cost basis.
         if not priced or any(p.value_start is None for p in priced):
             for position in priced:
                 position.value_start = None

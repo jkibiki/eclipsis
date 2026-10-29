@@ -121,15 +121,17 @@ def test_exposure_needs_one_reading_and_pln_needs_no_fx(db):
     exposure = currency_exposure(db)
     assert exposure.total.value == Decimal(200)
     assert exposure.period == {"from": None, "to": T1}
-    assert exposure.positions[0].value_start is None
-    assert exposure.total.total_change == 0
+    # avg_purchase_price=100, qty=2 → cost 200; mark 200 → flat result
+    assert exposure.total.value_start == Decimal(200)
+    assert exposure.total.total_change == Decimal(0)
+    assert exposure.positions[0].value_start == Decimal(200)
     result = fx_impact(db)
     assert result.period["from"] is None
     assert result.positions[0].status == "unpriced"
     assert result.missing_fx_pairs == []
 
 
-def test_exposure_portfolio_result_uses_previous_trade_day(db):
+def test_exposure_portfolio_result_uses_cost_basis_not_previous_day(db):
     holding(db, currency="PLN")
     quote(db, "TEST", "100", "PLN", T0)
     quote(db, "TEST", "110", "PLN", T1)
@@ -139,10 +141,25 @@ def test_exposure_portfolio_result_uses_previous_trade_day(db):
 
     assert result.period == {"from": None, "to": T1}
     assert result.total.value == Decimal(220)
+    # Cost is qty×avg (2×100), not the previous close (also 200 by coincidence).
     assert result.total.value_start == Decimal(200)
     assert result.total.total_change == Decimal(20)
     assert result.positions[0].value_start == Decimal(200)
     assert result.positions[0].total_change == Decimal(20)
+
+
+def test_exposure_portfolio_result_converts_foreign_cost_at_valuation_fx(db):
+    holding(db, currency="USD")
+    quote(db, "TEST", "110", "USD", T1)
+    quote(db, "USD/PLN", "4", "PLN", T1)
+    db.commit()
+
+    result = currency_exposure(db)
+
+    # Mark: 2×110×4 = 880; cost: 2×100×4 = 800; wynik +80 (+10%).
+    assert result.total.value == Decimal(880)
+    assert result.total.value_start == Decimal(800)
+    assert result.total.total_change == Decimal(80)
 
 
 def test_report_boundaries_and_quote_selection_use_trade_day_not_fetch_time(db):

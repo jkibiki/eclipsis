@@ -41,10 +41,11 @@ samodzielnie nowych granic okna. Ceny pozycji i kursy dobierane są jako ostatni
 dostępne **nie później niż** dzień granicy (as-of po dniu notowania).
 Raport ekspozycji wymaga tylko ostatniej granicy (`period.from=null`,
 `period.to` = dzień notowania). Telegram pokazuje samą datę `to`, bez „Okres”.
-Gdy dla wszystkich wycenionych pozycji istnieje też notowanie z poprzedniego
-dnia handlowego, `total.value_start` i `total.total_change` opisują wynik
-całego portfela w PLN (bez dekompozycji walutowej); procent liczy prezentacja
-jako `total_change / value_start`. Brak poprzedniego dnia → wynik niedostępny.
+`total.value_start` to suma kosztów nabycia w PLN (`quantity × avg_purchase_price`
+przeliczona kursem z dnia wyceny), a `total.total_change` to łączny wynik
+portfela (`value − value_start`), bez dekompozycji walutowej i bez porównania
+dziennego. Procent w Telegramie: `total_change / value_start`. Brak kursu do
+przeliczenia kosztu którejś wycenionej pozycji → wynik niedostępny.
 W `price_observations` i `fx_observations` `timestamp` nadal oznacza czas
 notowania podany przez dostawcę, a `fetched_at` — czas pobrania rekordu (UTC),
 wyłącznie informacyjnie. Brak pomiarów daje `null` w okresie i jawne pozycje
