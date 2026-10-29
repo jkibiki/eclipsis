@@ -95,13 +95,15 @@ def get_price_provider() -> PriceProviderRouter | None:
     api_key = os.getenv("TWELVE_DATA_API_KEY", "").strip()
     with _provider_lock:
         if _provider is None:
-            from prices.providers import StooqProvider, YFinanceProvider
+            from prices.providers import NbpProvider, StooqProvider, YFinanceProvider
 
             providers = {}
             if api_key:
                 providers["twelvedata"] = TwelveDataProvider(
                     api_key, requests_per_minute=_requests_per_minute()
                 )
+            if os.getenv("NBP_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}:
+                providers["nbp"] = NbpProvider()
             if os.getenv("YFINANCE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}:
                 providers["yfinance"] = YFinanceProvider()
             if os.getenv("STOOQ_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}:

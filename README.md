@@ -162,7 +162,8 @@ Copy-Item .env.example .env
 | `ENVIRONMENT`, `LOG_LEVEL`, `LOG_TO_DB`, `LOG_TO_CONSOLE`, `LOG_FILE` | Logging (see [docs/LOGGING.md](docs/LOGGING.md)) | `development` (default): console, DEBUG |
 | `LOGS_API_KEY` | API key for `GET /logs*` (`X-API-Key` header); empty disables those endpoints | output of `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
 | `API_LOG_LEVEL`, `API_LOG_TO_CONSOLE` | Logging of the Compose API container (always `production`) | `INFO`, `false` |
-| `TWELVE_DATA_API_KEY` | Enables Twelve Data for US instruments and forex; never commit the key | key from twelvedata.com |
+| `TWELVE_DATA_API_KEY` | Enables Twelve Data for US instruments and forex fallback; never commit the key | key from twelvedata.com |
+| `NBP_ENABLED` | Enables NBP table A mid rates as primary forex source, no key required | `true` |
 | `YFINANCE_ENABLED` | Enables Yahoo Finance, no registration required | `true` |
 | `STOOQ_ENABLED` | Enables Stooq, no registration required | `true` |
 | `TWELVE_DATA_REQUESTS_PER_MINUTE` | Throttle for Twelve Data requests | `8` (default, free plan) |
@@ -237,7 +238,7 @@ Daily prices use geography-aware routing, with fallback on provider errors:
 | Coverage / canonical symbols | Primary | Fallback | Notes |
 |---|---|---|---|
 | US stocks and ETFs: `AAPL`, `VOO` | Twelve Data | Yahoo Finance (`yfinance`) | Basic-plan access depends on instrument |
-| Forex: `EUR/USD`, `USD/PLN` | Twelve Data | None | Requires a configured key |
+| Forex: `EUR/USD`, `USD/PLN` | NBP (table A mid) | Twelve Data | NBP needs no key; Twelve Data needs a configured key |
 | European ETFs: `VWCE.DE`, `EUNL.DE` | Yahoo Finance | Stooq where available | Twelve Data Basic does not cover VWCE |
 | Polish equities: `PKO.WA` | Stooq | Yahoo Finance | Warsaw listing, quoted in PLN |
 
