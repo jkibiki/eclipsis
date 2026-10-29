@@ -59,8 +59,8 @@ posortowane malejąco po `week_start`. Dla każdego tygodnia:
 `week_label` (np. `W45`), `week_start`, `price_effect`, `fx_effect` (suma),
 `fx_by_currency` (efekt FX per waluta ekspozycji), `total_change`, `status`.
 Raport ma też `fx_currencies` — uporządkowaną listę walut kolumn (alfabetycznie,
-PLN na końcu). Dekompozycja jak w FX: porównanie niedzieli końca tygodnia
-z niedzielą poprzednią, przy bieżących ilościach z portfela.
+bez PLN — FX w bazie jest zawsze 0). Dekompozycja jak w FX: porównanie niedzieli
+końca tygodnia z niedzielą poprzednią, przy bieżących ilościach z portfela.
 `notowanie` to najnowszy `fetched_at` pozycji portfela.
 
 `POST /instruments` weryfikuje symbol przez skonfigurowane źródła cen. Telegram,

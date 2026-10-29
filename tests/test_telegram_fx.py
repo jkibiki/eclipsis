@@ -161,10 +161,12 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
     else:
         assert "Wyniki" in answer
         assert "Notowanie:" in answer
-        assert "W44" in answer and "26.10.2026" in answer
-        assert "W43" in answer and "19.10.2026" in answer
+        assert "W44" in answer and "26.10.26" in answer
+        assert "W43" in answer and "19.10.26" in answer
+        assert "2026" not in answer.split("Notowanie:")[0]
         assert "+120,50" in answer
         assert "EUR" in answer and "USD" in answer
+        assert "PLN" not in answer.split("Notowanie:")[-1].split("\n", 1)[-1]
         assert "-10,25" in answer and "-20,00" in answer
         assert "UTC" not in answer
     assert "12:00 UTC" not in answer

@@ -549,8 +549,11 @@ def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -
             position_fx = position_total - position_price
             price_effect += position_price
             fx_effect += position_fx
-            fx_by_currency[currency] = fx_by_currency.get(currency, Decimal(0)) + position_fx
-            fx_currencies.add(currency)
+            if currency != "PLN":
+                fx_by_currency[currency] = (
+                    fx_by_currency.get(currency, Decimal(0)) + position_fx
+                )
+                fx_currencies.add(currency)
             total_change += position_total
             priced += 1
         if priced == 0:
@@ -563,7 +566,7 @@ def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -
         item.fx_effect = fx_effect
         item.fx_by_currency = dict(sorted(
             fx_by_currency.items(),
-            key=lambda pair: (pair[0] == "PLN", pair[0] == "?", pair[0]),
+            key=lambda pair: (pair[0] == "?", pair[0]),
         ))
         item.total_change = total_change
         if priced < len(holdings):
@@ -585,7 +588,7 @@ def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -
         weeks=results,
         fx_currencies=sorted(
             fx_currencies,
-            key=lambda currency: (currency == "PLN", currency == "?", currency),
+            key=lambda currency: (currency == "?", currency),
         ),
         missing_fx_pairs=sorted(missing),
         auto_added_fx_pairs=auto_added,
