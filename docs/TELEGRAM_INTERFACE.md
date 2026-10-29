@@ -12,7 +12,7 @@ Obsługiwane komendy:
 |---|---|
 | `/start` | Powitanie i lista komend |
 | `/health` | Sprawdzenie endpointu backendu `/health` |
-| `/portfolio` | Portfel w tabeli monospace jak `/fx`: nazwy (bez tickerów), ilość, średnia, cena i czas notowania; sortowanie waluta→nazwa; ostrzeżenia o nieaktualnych/brakujących cenach; pusty portfel jest jawny |
+| `/portfolio` | Portfel w tabeli monospace jak `/fx`: nazwy (bez tickerów), ilość, średnia, cena; jeden czas notowania w nagłówku; ✅/❌ czy cena z dziś UTC; sortowanie waluta→nazwa; pusty portfel jest jawny |
 | `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |
@@ -311,12 +311,12 @@ omija lokalnego resolvera ani potwierdzeń.
 
 Dla każdej pokazanej pozycji bot odczytuje `GET /instruments/{symbol}/prices?limit=1`. Odczyt nie uruchamia refreshu.
 
-`/portfolio` renderuje zwartą tabelę HTML (`Nazwa`, `Ilość`, `Średnia`, `Cena`) z nazwami jak w `/fx`/`/exposure`. Bieżąca cena jest w kolumnie; źródło i pełne znaczniki czasu nie zajmują wiersza. Ostrzeżenia o aktualności trafiają pod tabelę (`⚠ SYMBOL: …`). `/watchlist` nadal pokazuje pełny status cen w osobnej linii: waluta, źródło, **czas notowania** (`timestamp`) i **czas pobrania** (`fetched_at`) w UTC.
+`/portfolio` renderuje zwartą tabelę HTML (`Nazwa`, `Ilość`, `Średnia`, `Cena`, ✅/❌) z nazwami jak w `/fx`/`/exposure`. Jeden czas notowania jest w nagłówku (najnowszy spośród pozycji); przy wierszu ✅ oznacza notowanie z dziś UTC, ❌ starsze lub brak. `/watchlist` nadal pokazuje pełny status cen w osobnej linii: waluta, źródło, **czas notowania** (`timestamp`) i **czas pobrania** (`fetched_at`) w UTC.
 
-- Notowanie z bieżącej daty UTC: w `/portfolio` bez ostrzeżenia; w `/watchlist` „dane dzienne z dziś (nie live)”.
-- Starsza data: „nieaktualna (starsza niż dziś)”, nawet jeśli cenę pobrano dziś.
-- Brak ceny/historii: „brak danych”; błąd odczytu: „status niedostępny”. Lista nadal pokazuje pozycje.
-- Brak prawidłowego czasu lub czas z przyszłej daty: aktualność nieznana.
+- Notowanie z bieżącej daty UTC: w `/portfolio` ✅; w `/watchlist` „dane dzienne z dziś (nie live)”.
+- Starsza data: w `/portfolio` ❌; w `/watchlist` „nieaktualna (starsza niż dziś)”, nawet jeśli cenę pobrano dziś.
+- Brak ceny/historii lub błąd odczytu: w `/portfolio` ❌ i `—`; w `/watchlist` „brak danych” / „status niedostępny”. Lista nadal pokazuje pozycje.
+- Brak prawidłowego czasu lub czas z przyszłej daty: w `/portfolio` ❌; w `/watchlist` aktualność nieznana.
 
 To konserwatywna reguła dzienna, **bez kalendarza sesji giełdowych**: w weekend lub święto ostatnie notowanie też będzie opisane jako starsze niż dziś. Timestamp pobrania nie dowodzi, że provider opublikował nowe notowanie. Brak źródła lub czasu jest jawnie oznaczony. Długie listy są skracane z liczbą pominiętych pozycji.
 

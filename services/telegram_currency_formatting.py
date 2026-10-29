@@ -460,7 +460,7 @@ def _format_portfolio_report(
     }
     shown = [_enrich_portfolio_item(item, catalog) for item in items[:50]]
     table_rows = []
-    footnotes = []
+    quote_times = []
     for item in shown:
         symbol = _clean_text(item.get("symbol") or "?", 20)
         currency = _clean_text(item.get("currency") or "?", 3)
@@ -469,25 +469,36 @@ def _format_portfolio_report(
         quantity = _portfolio_amount(item.get("quantity"), places=4)
         average = _portfolio_money(item.get("avg_purchase_price"), currency)
         price = quote.get("display") or "—"
-        when = quote.get("when") or "—"
-        table_rows.append((currency, name, quantity, average, price, when))
-        detail = quote.get("detail")
-        if detail:
-            footnotes.append(f"⚠ {symbol}: {detail}")
+        mark = "✅" if quote.get("fresh") else "❌"
+        timestamp = quote.get("timestamp")
+        if isinstance(timestamp, datetime):
+            quote_times.append(timestamp)
+        table_rows.append((currency, name, quantity, average, price, mark))
 
     widths = (
         _FX_NAME_WIDTH,
         max(5, *(len(row[2]) for row in table_rows), len("Ilość")),
         max(_FX_VALUE_WIDTH, *(len(row[3]) for row in table_rows), len("Średnia")),
         max(_FX_VALUE_WIDTH, *(len(row[4]) for row in table_rows), len("Cena")),
-        max(16, *(len(row[5]) for row in table_rows), len("Notowanie")),
+        2,
     )
-    header = _fx_table_row("Nazwa", ("Ilość", "Średnia", "Cena", "Notowanie"), widths)
+    header = _fx_table_row("Nazwa", ("Ilość", "Średnia", "Cena", ""), widths)
     separator = _fx_table_row("-" * widths[0], tuple("-" * width for width in widths[1:]), widths)
+    if quote_times:
+        latest = max(quote_times)
+        if latest.tzinfo is None:
+            latest = latest.replace(tzinfo=timezone.utc)
+        else:
+            latest = latest.astimezone(timezone.utc)
+        as_of = latest.strftime("%d.%m.%Y %H:%M UTC")
+    else:
+        as_of = "brak danych"
     lines = [
         "Portfel",
         "",
         f"Pozycje: {len(shown)}" + (f" z {total_count}" if len(shown) < total_count else ""),
+        f"Notowanie: {as_of}",
+        "✅ dziś UTC · ❌ starsze / brak",
         "",
         header,
         separator,
@@ -496,11 +507,8 @@ def _format_portfolio_report(
         table_rows,
         key=lambda row: (row[0] == "PLN", row[0] == "?", row[0], row[1].casefold()),
     )
-    for currency, name, quantity, average, price, when in ordered:
-        lines.append(_fx_table_row(name, (quantity, average, price, when), widths))
-    if footnotes:
-        lines.append("")
-        lines.extend(footnotes)
+    for currency, name, quantity, average, price, mark in ordered:
+        lines.append(_fx_table_row(name, (quantity, average, price, mark), widths))
     if len(shown) < total_count:
         lines.append("")
         lines.append(f"Pokazano {len(shown)} z {total_count} pozycji.")

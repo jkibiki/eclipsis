@@ -374,45 +374,32 @@ def _price_time(value: Any) -> datetime | None:
     return None
 
 
-def _portfolio_quote(backend: BackendClient, symbol: str) -> dict[str, str]:
+def _portfolio_quote(backend: BackendClient, symbol: str) -> dict[str, Any]:
     try:
         payload = backend.prices(symbol)
     except BackendError as exc:
         if exc.status_code == 404:
-            return {"display": "—", "when": "—", "detail": "brak danych"}
-        return {
-            "display": "—", "when": "—",
-            "detail": "status niedostępny (błąd backendu)",
-        }
+            return {"display": "—", "fresh": False, "timestamp": None}
+        return {"display": "—", "fresh": False, "timestamp": None}
     latest = payload.get("latest")
     if latest is None:
-        return {"display": "—", "when": "—", "detail": "brak danych"}
+        return {"display": "—", "fresh": False, "timestamp": None}
     if not isinstance(latest, dict) or latest.get("price") is None:
-        return {
-            "display": "—", "when": "—",
-            "detail": "status niedostępny (nieprawidłowe dane)",
-        }
+        return {"display": "—", "fresh": False, "timestamp": None}
     timestamp = _price_time(latest.get("timestamp"))
     today = datetime.now(timezone.utc).date()
-    if timestamp is None:
-        detail = "aktualność nieznana"
-        when = "—"
-    elif timestamp.date() < today:
-        detail = "nieaktualna (starsza niż dziś)"
-        when = timestamp.strftime("%d.%m.%Y %H:%M UTC")
-    elif timestamp.date() > today:
-        detail = "aktualność nieznana (czas w przyszłości)"
-        when = timestamp.strftime("%d.%m.%Y %H:%M UTC")
-    else:
-        detail = None
-        when = timestamp.strftime("%d.%m.%Y %H:%M UTC")
+    fresh = timestamp is not None and timestamp.date() == today
     try:
         price = Decimal(str(latest["price"]))
         price_text = f"{price:,.2f}".replace(",", " ").replace(".", ",")
     except (InvalidOperation, KeyError, TypeError, ValueError):
         price_text = _clean_text(latest.get("price"), 30)
     currency = _clean_text(latest.get("currency") or "?", 3)
-    return {"display": f"{price_text} {currency}", "when": when, "detail": detail}
+    return {
+        "display": f"{price_text} {currency}",
+        "fresh": fresh,
+        "timestamp": timestamp,
+    }
 
 
 def _format_price(backend: BackendClient, symbol: str) -> str:

@@ -674,7 +674,7 @@ def test_commands_cover_start_health_portfolio_and_watchlist():
     assert "VWCE" in portfolio
     assert "10,0000" in portfolio and "108,00 EUR" in portfolio
     assert "—" in portfolio
-    assert "⚠ VWCE: brak danych" in portfolio
+    assert "❌" in portfolio and "Notowanie:" in portfolio
     assert telegram.parse_modes[2] == "HTML"
     assert telegram.messages[3][1] == "Watchlista (1):\nVWCE\n  cena: brak danych"
     assert backend.calls == ["health", "portfolio", "instruments", "watchlist"]
@@ -1198,17 +1198,18 @@ def test_portfolio_report_uses_fx_style_names_table_and_html():
     answer = unescape(telegram.messages[0][1].removeprefix("<pre>").removesuffix("</pre>"))
     assert answer == _build_portfolio_report(backend, backend.portfolio())
     assert answer.splitlines()[0] == "Portfel"
-    assert "Nazwa" in answer and "Ilość" in answer and "Średnia" in answer
-    assert "Cena" in answer and "Notowanie" in answer
+    assert "Nazwa" in answer and "Ilość" in answer and "Średnia" in answer and "Cena" in answer
+    assert "Notowanie:" in answer and now.strftime("%d.%m.%Y %H:%M UTC") in answer
+    assert "✅ dziś UTC · ❌ starsze / brak" in answer
     assert "Vanguard FTSE All…" in answer
     assert "Europe 600" in answer
     assert "Invesco" not in answer and "STOXX" not in answer and "EMU" not in answer
-    assert "VWCE" not in answer.split("⚠")[0]
+    assert "VWCE" not in answer
     assert "PKO" in answer and "Powszechny" not in answer
     assert "123,45 EUR" in answer
-    assert now.strftime("%d.%m.%Y %H:%M UTC") in answer
     assert "10,0000" in answer and "108,00 EUR" in answer
-    assert "⚠ PKO: brak danych" in answer
+    assert answer.count("✅") >= 2
+    assert "❌" in answer
     # EUR names before PLN ticker.
     assert answer.index("Europe 600") < answer.index("Vanguard FTSE All…") < answer.index("\nPKO ")
     assert _report_position_name({
@@ -1218,20 +1219,14 @@ def test_portfolio_report_uses_fx_style_names_table_and_html():
     plain = _format_portfolio_report(
         backend.portfolio(),
         {
-            "VWCE": {
-                "display": "123,45 EUR",
-                "when": now.strftime("%d.%m.%Y %H:%M UTC"),
-            },
-            "SXE": {
-                "display": "90,00 EUR",
-                "when": now.strftime("%d.%m.%Y %H:%M UTC"),
-            },
-            "PKO": {"display": "—", "when": "—", "detail": "brak danych"},
+            "VWCE": {"display": "123,45 EUR", "fresh": True, "timestamp": now},
+            "SXE": {"display": "90,00 EUR", "fresh": True, "timestamp": now},
+            "PKO": {"display": "—", "fresh": False, "timestamp": None},
         },
         [],
     )
     assert "Vanguard FTSE All…" in plain
-    assert "Notowanie" in plain
+    assert "Notowanie:" in plain and "✅" in plain and "❌" in plain
 
 
 def test_telegram_client_sends_inline_keyboard_and_acknowledges_callbacks(monkeypatch):
