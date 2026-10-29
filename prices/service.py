@@ -27,6 +27,7 @@ from prices.providers import (
     TwelveDataProvider,
 )
 from prices.router import PriceProviderRouter
+from services.time_display import warsaw_today
 
 
 logger = get_logger("prices.service")
@@ -257,7 +258,7 @@ def refresh_yesterday(
     db: Session, provider: TwelveDataProvider | PriceProviderRouter,
     base_currency: str | None = None,
 ) -> RefreshSummary:
-    yesterday = datetime.now(timezone.utc).date() - timedelta(days=1)
+    yesterday = warsaw_today() - timedelta(days=1)
     return refresh_prices(db, provider, base_currency, trading_date=yesterday)
 
 

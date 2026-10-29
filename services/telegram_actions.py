@@ -19,6 +19,7 @@ CONFIRMATION_POLICY = MappingProxyType({
     "quota.get": False,
     "fx.impact": False,
     "currency.exposure": False,
+    "portfolio.results": False,
     "portfolio.list": False,
     "watchlist.list": False,
     "daily.run": False,
@@ -187,8 +188,9 @@ PROMPT = (
     "Polish text -> JSON only, no Markdown. Map intent only; do not execute.\n"
     "Return intent (read|write|ask|clarify), method, args (object), confidence (0..1), "
     "requires_confirmation (bool), missing_fields (array), reason (optional string).\n"
-    "Read methods: quota.get, fx.impact, currency.exposure, portfolio.list, watchlist.list "
-    "(args={}); daily.run (args.selection=null|portfolio|watchlist|SYMBOL).\n"
+    "Read methods: quota.get, fx.impact, currency.exposure, portfolio.results, "
+    "portfolio.list, watchlist.list (args={}); "
+    "daily.run (args.selection=null|portfolio|watchlist|SYMBOL).\n"
     "Manual price collection (no portfolio changes, no confirmation): "
     "prices.refresh_now (odśwież ceny, wymuś refresh cen); "
     "prices.refresh_yesterday (pobierz ceny za wczoraj, uzupełnij wczorajsze ceny). "

@@ -84,6 +84,7 @@ def model_decision(**overrides):
     ("quota.get", {}, False),
     ("fx.impact", {}, False),
     ("currency.exposure", {}, False),
+    ("portfolio.results", {}, False),
     ("portfolio.list", {}, False),
     ("watchlist.list", {}, False),
     ("daily.run", {"selection": "portfolio"}, False),

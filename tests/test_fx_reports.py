@@ -1,10 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 
 from models import Instrument, Portfolio, PriceHistory, WatchedInstrument
-from services.fx_reports import currency_exposure, fx_impact
+from services.fx_reports import currency_exposure, fx_impact, weekly_results
 
 
 T0 = datetime(2026, 10, 20)
@@ -185,6 +185,7 @@ def test_report_boundaries_and_quote_selection_use_trade_day_not_fetch_time(db):
 def test_reports_endpoints_empty_and_legacy_portfolio(client, db):
     assert client.get("/portfolio/fx-impact").status_code == 200
     assert client.get("/portfolio/currency-exposure").json()["total"]["value"] == "0"
+    assert client.get("/portfolio/results").json()["weeks"]
     db.add(Portfolio(
         symbol="OLD", quantity=3, avg_purchase_price=10, currency="PLN",
     ))
@@ -197,6 +198,37 @@ def test_reports_endpoints_empty_and_legacy_portfolio(client, db):
     assert impact["positions"][0]["currency"] == "PLN"
     exposure = client.get("/portfolio/currency-exposure").json()
     assert Decimal(exposure["by_currency"][0]["share"]) == 1
+
+
+def test_weekly_results_last_20_iso_weeks_monday_start_newest_first(db):
+    holding(db)
+    # Week W43 2026: Mon 19.10 – Sun 25.10; prior Sunday 18.10; end Sunday 25.10
+    as_of = date(2026, 10, 29)  # Thursday of W44
+    current_monday = date(2026, 10, 26)
+    for day, price, rate in [
+        (date(2026, 10, 18), "100", "4"),
+        (date(2026, 10, 25), "110", "5"),
+    ]:
+        quote(db, "TEST", price, "USD", datetime.combine(day, datetime.min.time()))
+        quote(db, "USD/PLN", rate, "PLN", datetime.combine(day, datetime.min.time()))
+    db.commit()
+
+    result = weekly_results(db, weeks=20, as_of=as_of)
+
+    assert len(result.weeks) == 20
+    assert [week.week_start for week in result.weeks] == [
+        current_monday - timedelta(weeks=index) for index in range(20)
+    ]
+    assert result.weeks[0].week_label == "W44"
+    assert result.weeks[0].week_start == current_monday
+    # Current week (to Sun 01.11) has end quote only as-of Sun 25.10 → unpriced end
+    # Prior week W43: Sun 18.10 → Sun 25.10
+    w43 = next(week for week in result.weeks if week.week_label == "W43")
+    assert w43.week_start == date(2026, 10, 19)
+    assert w43.status == "priced"
+    assert w43.price_effect == Decimal(80)  # 2 * (110-100) * 4
+    assert w43.fx_effect == Decimal(220)  # total 300 - price 80
+    assert w43.total_change == Decimal(300)
 
 
 def test_duplicate_provider_timestamp_not_a_second_measurement(db):

@@ -30,6 +30,7 @@ Backend udostępnia obecnie `GET /health`, `GET /portfolio` oraz CRUD watchlisty
 |---|---|---|
 | `GET` | `/portfolio/fx-impact` | Zmiana wartości PLN, efekt ceny i efekt FX |
 | `GET` | `/portfolio/currency-exposure` | Wartość PLN i udział per waluta ekspozycji |
+| `GET` | `/portfolio/results` | Wynik tygodniowy (20 tygodni ISO od poniedziałku): efekt ceny i FX |
 
 Raporty są deterministyczne, bez LLM i bez dodatkowych snapshotów portfela.
 Bazą raportów jest zawsze PLN. Ilość pochodzi z bieżącego portfela, bez
@@ -47,9 +48,17 @@ portfela (`value − value_start`), bez dekompozycji walutowej i bez porównania
 dziennego. Procent w Telegramie: `total_change / value_start`. Brak kursu do
 przeliczenia kosztu którejś wycenionej pozycji → wynik niedostępny.
 W `price_observations` i `fx_observations` `timestamp` nadal oznacza czas
-notowania podany przez dostawcę, a `fetched_at` — czas pobrania rekordu (UTC),
-wyłącznie informacyjnie. Brak pomiarów daje `null` w okresie i jawne pozycje
-`unpriced`.
+notowania podany przez dostawcę, a `fetched_at` — czas pobrania rekordu
+(przechowywany jako UTC naive), wyłącznie informacyjnie. Telegram i inne
+powierzchnie użytkownika pokazują te czasy w Europe/Warsaw (CET/CEST).
+Brak pomiarów daje `null` w okresie i jawne pozycje `unpriced`.
+
+`GET /portfolio/results` zwraca ostatnie 20 tygodni ISO (poniedziałek–niedziela,
+w tym bieżący), posortowane malejąco po `week_start`. Dla każdego tygodnia:
+`week_label` (np. `W45`), `week_start`, `price_effect`, `fx_effect`,
+`total_change`, `status`. Dekompozycja jak w FX: porównanie niedzieli końca
+tygodnia z niedzielą poprzednią, przy bieżących ilościach z portfela.
+`notowanie` to najnowszy `fetched_at` pozycji portfela.
 
 `POST /instruments` weryfikuje symbol przez skonfigurowane źródła cen. Telegram,
 po potwierdzeniu kandydata z Google Search, używa `POST /instruments/manual`:

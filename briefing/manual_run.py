@@ -16,6 +16,7 @@ from models import Briefing, GeminiUsageEvent, Instrument, Portfolio, WatchedIns
 from schemas import SYMBOL_PATTERN
 from services.llm.usage_ledger import GeminiUsageLedger
 from services.logging_config import get_logger, request_id
+from services.time_display import format_warsaw_iso_minute
 
 
 def inspect_targets(session, *, selection=None):
@@ -126,7 +127,7 @@ def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations
         digest.rendered_markdown = "\n\n".join([
             "\n".join([
                 "# Reczny briefing TESTOWY",
-                f"Dane do: {as_of.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
+                f"Dane do: {format_warsaw_iso_minute(as_of)}",
             ]),
             "Bez wag portfela, pelnego skladu ETF i niezaleznej weryfikacji faktow.",
             *(note.rendered_markdown for note in notes),

@@ -1,12 +1,13 @@
 """Pure currency report presentation shared by the bot and offline preview."""
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from html import escape as escape_html
 from typing import Any
 
 from services.telegram_formatting import _length
+from services.time_display import format_warsaw
 
 
 MAX_MESSAGE_LENGTH = 3900
@@ -92,18 +93,11 @@ def _currency_report_plain_chunks(report: str, limit: int = MAX_MESSAGE_LENGTH) 
 
 
 def _report_date(value: Any, *, day_only: bool = False) -> str:
-    text = _clean_text(value or "brak danych", 40)
-    try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        parsed = (
-            parsed.replace(tzinfo=timezone.utc)
-            if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
-        )
-        if day_only:
-            return parsed.strftime("%d.%m.%Y")
-        return parsed.strftime("%d.%m.%Y %H:%M UTC")
-    except ValueError:
-        return text
+    return format_warsaw(value, day_only=day_only)
+
+
+def _format_notowanie(value: Any) -> str:
+    return format_warsaw(value)
 
 
 def _report_signed_number(value: Any) -> str:
@@ -407,6 +401,73 @@ def _format_currency_report(payload: dict[str, Any], kind: str) -> str:
     return _format_exposure_report(payload)
 
 
+def _format_weekly_results_report(payload: dict[str, Any]) -> str:
+    base = _clean_text(payload.get("base_currency") or "PLN", 3)
+    notowanie = _format_notowanie(payload.get("notowanie"))
+    weeks = payload.get("weeks") or []
+    if not weeks:
+        return (
+            f"Wyniki · {base}\n\n"
+            f"Notowanie: {notowanie}\n\n"
+            "Brak tygodni w raporcie."
+        )
+
+    rows = []
+    for week in weeks:
+        label = _clean_text(week.get("week_label") or "?", 8)
+        start = week.get("week_start")
+        if hasattr(start, "strftime"):
+            start_text = start.strftime("%d.%m.%Y")
+        else:
+            start_text = _clean_text(start or "—", 10)
+            if len(start_text) >= 10 and start_text[4] == "-":
+                try:
+                    start_text = datetime.fromisoformat(start_text[:10]).strftime("%d.%m.%Y")
+                except ValueError:
+                    pass
+        if week.get("status") in {"priced", "partial"}:
+            price = _report_signed_number(week.get("price_effect"))
+            fx = _report_signed_number(week.get("fx_effect"))
+        else:
+            price, fx = "—", "—"
+        rows.append((label, start_text, price, fx))
+
+    widths = (
+        max(6, *(len(row[0]) for row in rows), len("Tydzień")),
+        max(10, *(len(row[1]) for row in rows), len("Start")),
+        max(_FX_VALUE_WIDTH, *(len(row[2]) for row in rows), len("C")),
+        max(_FX_VALUE_WIDTH, *(len(row[3]) for row in rows), len("FX")),
+    )
+    header = _fx_table_row("Tydzień", ("Start", "C", "FX"), widths)
+    separator = _fx_table_row("-" * widths[0], tuple("-" * width for width in widths[1:]), widths)
+    lines = [
+        f"Wyniki · {base}",
+        "",
+        f"Notowanie: {notowanie}",
+        "",
+        header,
+        separator,
+        *(_fx_table_row(row[0], row[1:], widths) for row in rows),
+    ]
+    missing = payload.get("missing_fx_pairs") or []
+    added = payload.get("auto_added_fx_pairs") or []
+    partial = [
+        week for week in weeks
+        if week.get("status") == "partial" or (
+            week.get("status") == "unpriced" and week.get("unpriced_reasons")
+        )
+    ]
+    if partial or missing or added:
+        lines.append("")
+    if partial or missing:
+        lines.append("⚠ Raport niepełny — suma tylko wycenionych pozycji w tygodniu")
+    if missing:
+        lines.append("⚠ Brakujące kursy FX: " + ", ".join(_clean_text(pair, 20) for pair in missing))
+    if added:
+        lines.append("Pary dodane: " + ", ".join(_clean_text(pair, 20) for pair in added))
+    return "\n".join(lines)
+
+
 def _portfolio_amount(value: Any, *, places: int = 2) -> str:
     if value is None:
         return "—"
@@ -481,12 +542,7 @@ def _format_portfolio_report(
     header = _fx_table_row("Nazwa", ("Wal", "Ilość", "Średnia", "Cena", ""), widths)
     separator = _fx_table_row("-" * widths[0], tuple("-" * width for width in widths[1:]), widths)
     if fetched_times:
-        latest = max(fetched_times)
-        if latest.tzinfo is None:
-            latest = latest.replace(tzinfo=timezone.utc)
-        else:
-            latest = latest.astimezone(timezone.utc)
-        as_of = latest.strftime("%d.%m.%Y %H:%M UTC")
+        as_of = _format_notowanie(max(fetched_times))
     else:
         as_of = "brak danych"
     lines = [
@@ -494,7 +550,7 @@ def _format_portfolio_report(
         "",
         f"Pozycje: {len(shown)}" + (f" z {total_count}" if len(shown) < total_count else ""),
         f"Notowanie: {as_of}",
-        "✅ dziś UTC · ❌ starsze / brak",
+        "✅ dziś CET · ❌ starsze / brak",
         "",
         header,
         separator,

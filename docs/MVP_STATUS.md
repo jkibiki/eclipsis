@@ -2,6 +2,11 @@
 
 Ostatnia aktualizacja: 2026-10-29.
 
+- 2026-10-29: czasy użytkownika w Europe/Warsaw (CET/CEST); zapis w DB nadal
+  UTC naive. Nowy raport `GET /portfolio/results` + Telegram `/results`
+  (20 tygodni ISO od poniedziałku: Wxx, start, efekt ceny/FX, Notowanie).
+  Testy fx_reports/telegram_fx/aliases/error_handling zielone.
+
 - 2026-10-29: `/portfolio` w stylu `/fx`/`/exposure` — tabela HTML z nazwami
   (bez tickerów; STOCK = ticker), kolumny Ilość/Średnia/Cena, ostrzeżenia cen
   pod tabelą. Watchlista bez zmian. Testy `tests/test_telegram_bot.py` zielone.

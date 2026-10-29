@@ -12,7 +12,8 @@ Obsługiwane komendy:
 |---|---|
 | `/start` | Powitanie i lista komend |
 | `/health` | Sprawdzenie endpointu backendu `/health` |
-| `/portfolio` | Portfel w tabeli monospace jak `/fx`: nazwy (bez tickerów), ilość, średnia, cena; jeden czas notowania w nagłówku; ✅/❌ czy cena z dziś UTC; sortowanie waluta→nazwa; pusty portfel jest jawny |
+| `/portfolio` | Portfel w tabeli monospace jak `/fx`: nazwy (bez tickerów), ilość, średnia, cena; jeden czas notowania w nagłówku (CET/CEST); ✅/❌ czy cena z dziś w Europe/Warsaw; sortowanie waluta→nazwa; pusty portfel jest jawny |
+| `/results` | Wyniki tygodniowe (20 tygodni ISO od poniedziałku, najnowsze pierwsze): Wxx, start tygodnia, efekt ceny (`C`) i FX; nagłówek Notowanie jak w `/portfolio` |
 | `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |
@@ -22,6 +23,9 @@ Obsługiwane komendy:
 | `/quota` | Polski raport Status limitów: Search, Gemini, tabela wywołań według celu i konfiguracja; bez monitoringu oraz importów billingowych |
 | `/fx` | Najpierw odświeża ceny, potem wpływ FX w zwartej tabeli monospace: nazwa instrumentu, zmiana (`Δ`), efekt ceny (`C`) i waluty (`FX`); okres = dwa ostatnie dni notowania; PLN na końcu |
 | `/exposure` | Ekspozycja walutowa w tabeli monospace jak `/fx`: data stanu, suma i łączny wynik vs koszt nabycia (PLN + %), nazwy (bez tickerów), wartość i udział; PLN na końcu |
+
+Czasy prezentowane użytkownikowi (notowania, pobrania, błędy, status) są w
+Europe/Warsaw (CET/CEST). W bazie znaczniki czasu pozostają UTC (naive).
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 
@@ -311,9 +315,9 @@ omija lokalnego resolvera ani potwierdzeń.
 
 Dla każdej pokazanej pozycji bot odczytuje `GET /instruments/{symbol}/prices?limit=1`. Odczyt nie uruchamia refreshu.
 
-`/portfolio` renderuje zwartą tabelę HTML (`Nazwa`, `Wal`, `Ilość`, `Średnia`, `Cena`, ✅/❌) z nazwami jak w `/fx`/`/exposure`. Waluta jest raz w kolumnie `Wal`. Jeden czas w nagłówku to najnowszy `fetched_at` spośród pozycji; przy wierszu ✅ oznacza cenę z dziś UTC (`timestamp`), ❌ starsze lub brak. `/watchlist` nadal pokazuje pełny status cen w osobnej linii: waluta, źródło, **czas notowania** (`timestamp`) i **czas pobrania** (`fetched_at`) w UTC.
+`/portfolio` renderuje zwartą tabelę HTML (`Nazwa`, `Wal`, `Ilość`, `Średnia`, `Cena`, ✅/❌) z nazwami jak w `/fx`/`/exposure`. Waluta jest raz w kolumnie `Wal`. Jeden czas w nagłówku to najnowszy `fetched_at` spośród pozycji (Europe/Warsaw); przy wierszu ✅ oznacza cenę z dziś CET/CEST (`timestamp`), ❌ starsze lub brak. `/watchlist` nadal pokazuje pełny status cen w osobnej linii: waluta, źródło, **czas notowania** (`timestamp`) i **czas pobrania** (`fetched_at`) w CET/CEST.
 
-- Notowanie z bieżącej daty UTC: w `/portfolio` ✅; w `/watchlist` „dane dzienne z dziś (nie live)”.
+- Notowanie z bieżącej daty Europe/Warsaw: w `/portfolio` ✅; w `/watchlist` „dane dzienne z dziś (nie live)”.
 - Starsza data: w `/portfolio` ❌; w `/watchlist` „nieaktualna (starsza niż dziś)”, nawet jeśli cenę pobrano dziś.
 - Brak ceny/historii lub błąd odczytu: w `/portfolio` ❌ i `—`; w `/watchlist` „brak danych” / „status niedostępny”. Lista nadal pokazuje pozycje.
 - Brak prawidłowego czasu lub czas z przyszłej daty: w `/portfolio` ❌; w `/watchlist` aktualność nieznana.

@@ -134,6 +134,7 @@ def test_price_refresh_telegram_to_service_and_database(client, db, monkeypatch,
             return datetime(2026, 10, 3, 0, 1, tzinfo=timezone.utc)
 
     monkeypatch.setattr("prices.service.datetime", Clock)
+    monkeypatch.setattr("prices.service.warsaw_today", lambda: datetime(2026, 10, 3).date())
     day = datetime(2026, 10, 2).date()
     calls = []
     provider = make_provider({"CDR": {
@@ -160,7 +161,7 @@ def test_price_refresh_telegram_to_service_and_database(client, db, monkeypatch,
     assert stored.trading_date == day
     answer = telegram.messages[-1][1]
     assert "Zapisano: 1; braki/błędy: 0" in answer
-    assert ("za wczoraj (UTC)" if yesterday else "teraz") in answer
+    assert ("za wczoraj (CET)" if yesterday else "teraz") in answer
     assert all(markup is None for markup in telegram.markups)
 
 
@@ -250,6 +251,7 @@ def test_price_refresh_reports_empty_portfolio_or_missing_quotes(requested, refr
     ("watchlist.list", "/watchlist", {}),
     ("fx.impact", "/fx", {}),
     ("currency.exposure", "/exposure", {}),
+    ("portfolio.results", "/results", {}),
     ("daily.run", "/daily", {}),
     ("daily.run", "/daily portfolio", {"selection": "portfolio"}),
     ("daily.run", "/daily watchlist", {"selection": "watchlist"}),
@@ -1103,8 +1105,9 @@ def test_price_freshness_distinguishes_quote_time_from_fetch_time(portfolio, day
         answer = _format_list(response, portfolio, backend)
     assert status in answer
     assert "źródło: yfinance" in answer
-    assert f"czas ceny: {timestamp:%Y-%m-%d %H:%M} UTC" in answer
-    assert f"pobrano: {now:%Y-%m-%d %H:%M} UTC" in answer
+    from services.time_display import format_warsaw_iso_minute
+    assert f"czas ceny: {format_warsaw_iso_minute(timestamp)}" in answer
+    assert f"pobrano: {format_warsaw_iso_minute(now)}" in answer
     assert requests[0].url.path == "/instruments/VWCE/prices"
     assert requests[0].url.query == b"limit=1"
 
@@ -1202,9 +1205,10 @@ def test_portfolio_report_uses_fx_style_names_table_and_html():
     assert answer.splitlines()[0] == "Portfel"
     assert "Nazwa" in answer and "Wal" in answer and "Ilość" in answer
     assert "Średnia" in answer and "Cena" in answer
-    assert "Notowanie:" in answer and fetched.strftime("%d.%m.%Y %H:%M UTC") in answer
-    assert quoted.strftime("%d.%m.%Y %H:%M UTC") not in answer
-    assert "✅ dziś UTC · ❌ starsze / brak" in answer
+    from services.time_display import format_warsaw
+    assert "Notowanie:" in answer and format_warsaw(fetched) in answer
+    assert format_warsaw(quoted) not in answer
+    assert "✅ dziś CET · ❌ starsze / brak" in answer
     assert "Vanguard FTSE Al…" in answer
     assert "Europe 600" in answer
     assert "Invesco" not in answer and "STOXX" not in answer and "EMU" not in answer
@@ -1328,7 +1332,8 @@ def test_bot_watchlist_and_prices_with_real_backend(client, db):
     handle_message(telegram_message("/watchlist"), 42, backend, telegram, confirmations)
     assert "źródło: twelvedata" in telegram.messages[-1][1]
     assert "nieaktualna" in telegram.messages[-1][1]
-    assert f"pobrano: {now:%Y-%m-%d %H:%M} UTC" in telegram.messages[-1][1]
+    from services.time_display import format_warsaw_iso_minute
+    assert f"pobrano: {format_warsaw_iso_minute(now)}" in telegram.messages[-1][1]
     handle_message(telegram_message("/unwatch EUR/PLN"), 42, backend, telegram, confirmations)
     handle_callback(callback_for(confirmations.pending), 42, backend, telegram, confirmations)
     assert client.get("/watchlist").json()["total"] == 0

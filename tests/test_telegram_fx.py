@@ -31,6 +31,35 @@ def report(kind="fx"):
     }
 
 
+def results_report():
+    return {
+        "base_currency": "PLN",
+        "notowanie": "2026-10-29T15:30:00Z",
+        "weeks": [
+            {
+                "week_label": "W44",
+                "week_start": "2026-10-26",
+                "price_effect": "120.50",
+                "fx_effect": "-30.25",
+                "total_change": "90.25",
+                "status": "priced",
+                "unpriced_reasons": [],
+            },
+            {
+                "week_label": "W43",
+                "week_start": "2026-10-19",
+                "price_effect": "10",
+                "fx_effect": "5",
+                "total_change": "15",
+                "status": "priced",
+                "unpriced_reasons": [],
+            },
+        ],
+        "missing_fx_pairs": [],
+        "auto_added_fx_pairs": [],
+    }
+
+
 class ReportBackend:
     def __init__(self, payload=None, error=None, refresh_error=None, refresh_summary=None):
         self.payload = payload
@@ -49,13 +78,20 @@ class ReportBackend:
         self.calls.append(kind)
         if self.error:
             raise self.error
-        return deepcopy(self.payload if self.payload is not None else report(kind))
+        if self.payload is not None:
+            return deepcopy(self.payload)
+        if kind == "results":
+            return deepcopy(results_report())
+        return deepcopy(report(kind))
 
     def fx_impact(self):
         return self._report("fx")
 
     def currency_exposure(self):
         return self._report("exposure")
+
+    def weekly_results(self):
+        return self._report("results")
 
 
 @pytest.mark.parametrize("text,kind", [
@@ -67,12 +103,18 @@ class ReportBackend:
     ("pokaż mi ekspozycję na waluty", "exposure"),
     ("pokaz mi ekspozycje na waluty", "exposure"),
     ("daj mi raport ekspozycji walutowej", "exposure"),
+    ("podaj mi wyniki", "results"),
+    ("pokaż wyniki tygodniowe", "results"),
+    ("results", "results"),
     ("/fx", "fx"),
     ("/fx@eclipsis", "fx"),
     ("/exposure", "exposure"),
     ("/exposure@eclipsis", "exposure"),
+    ("/results", "results"),
+    ("/results@eclipsis", "results"),
     ("/ask podaj mi wplyw fx", "fx"),
     ("/ask daj mi raport ekspozycji na waluty", "exposure"),
+    ("/ask podaj wyniki", "results"),
 ])
 def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
     def forbidden(*args, **kwargs):
@@ -88,22 +130,39 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
         telegram_message(text), 42, backend, telegram,
         llm=object(), web_search=object(), intent_parser=object(),
     )
-    assert backend.calls == (["refresh_now", "fx"] if kind == "fx" else ["exposure"])
+    expected_calls = {
+        "fx": ["refresh_now", "fx"],
+        "exposure": ["exposure"],
+        "results": ["results"],
+    }[kind]
+    assert backend.calls == expected_calls
     assert telegram.messages
     answer = telegram.messages[-1][1]
-    assert ("Wpływ FX" if kind == "fx" else "Ekspozycja") in answer
     if kind == "fx":
+        assert "Wpływ FX" in answer
         assert "Odświeżam ceny przed raportem FX" in telegram.messages[0][1]
         assert "01.10.2026" in answer and "26.10.2026" in answer
-    else:
+        assert "4 620,00" in answer
+        assert "Vanguard &amp; Global" in answer
+        assert "VWCE" not in answer
+        assert "Pary dodane: EUR/PLN" in answer
+    elif kind == "exposure":
+        assert "Ekspozycja" in answer
         assert "26.10.2026" in answer
         assert "Okres:" not in answer
         assert "Wynik: brak danych" in answer
+        assert "4 620,00" in answer
+        assert "Vanguard &amp; Global" in answer
+        assert "VWCE" not in answer
+        assert "Pary dodane: EUR/PLN" in answer
+    else:
+        assert "Wyniki" in answer
+        assert "Notowanie:" in answer
+        assert "W44" in answer and "26.10.2026" in answer
+        assert "W43" in answer and "19.10.2026" in answer
+        assert "+120,50" in answer and "-30,25" in answer
+        assert "UTC" not in answer
     assert "12:00 UTC" not in answer
-    assert "4 620,00" in answer
-    assert "Vanguard &amp; Global" in answer
-    assert "VWCE" not in answer
-    assert "Pary dodane: EUR/PLN" in answer
     assert all(markup is None for markup in telegram.markups)
     assert telegram.parse_modes[-1] == "HTML"
     assert all(mode is None for mode in telegram.parse_modes[:-1])
@@ -513,16 +572,19 @@ def test_fx_refresh_failure_still_renders_stored_report():
 @pytest.mark.parametrize("method,path,kind", [
     ("fx_impact", "/portfolio/fx-impact", "fx"),
     ("currency_exposure", "/portfolio/currency-exposure", "exposure"),
+    ("weekly_results", "/portfolio/results", "results"),
 ])
 def test_backend_report_methods_use_existing_get_client(method, path, kind):
+    payload = results_report() if kind == "results" else report(kind)
+
     def respond(request):
         assert request.method == "GET"
         assert request.url.path == path
-        return httpx.Response(200, json=report(kind))
+        return httpx.Response(200, json=payload)
 
     with httpx.Client(base_url="http://backend", transport=httpx.MockTransport(respond)) as client:
         backend = BackendClient("http://backend", client)
-        assert getattr(backend, method)() == report(kind)
+        assert getattr(backend, method)() == payload
 
 
 def test_report_preserves_pending_write_confirmation():
@@ -537,3 +599,4 @@ def test_report_commands_are_discoverable():
     handle_message(telegram_message("/start"), 42, ReportBackend(), telegram)
     assert "/fx" in telegram.messages[0][1]
     assert "/exposure" in telegram.messages[0][1]
+    assert "/results" in telegram.messages[0][1]

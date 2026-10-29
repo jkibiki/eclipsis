@@ -14,6 +14,7 @@ from selenium.common.exceptions import WebDriverException
 
 from services.llm.base import ServiceError
 from services.logging_config import _redact, get_logger
+from services.time_display import as_warsaw
 
 
 logger = get_logger("bot")
@@ -116,12 +117,19 @@ def error_cause(exc: BaseException) -> str:
     return getattr(exc, "cause", None) or CATEGORIES[classify(exc)][2]
 
 
+def _format_warsaw_clock(now: datetime, *, with_seconds: bool = False) -> str:
+    local = as_warsaw(now)
+    zone = local.tzname() or "CET"
+    pattern = "%Y-%m-%d %H:%M:%S" if with_seconds else "%Y-%m-%d %H:%M"
+    return f"{local.strftime(pattern)} {zone}"
+
+
 def format_error_notification(
     exc: BaseException, component: str, question: str | None = None,
     now: datetime | None = None,
 ) -> str:
     """Actionable Telegram text: what failed, why, when and how to retry."""
-    timestamp = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d %H:%M:%S UTC")
+    timestamp = _format_warsaw_clock(now or datetime.now(timezone.utc), with_seconds=True)
     details = _redact(str(exc)).replace("\n", " ")[:100]
     lines = [
         CATEGORIES[classify(exc)][1], "",
@@ -217,7 +225,7 @@ class ErrorRateMonitor:
         self.events.append(now)
         self._prune(now)
         self.recent.append({
-            "time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "time": _format_warsaw_clock(datetime.now(timezone.utc)),
             "component": component, "error_type": kind,
             "message": _redact(message).replace("\n", " ")[:80],
         })
@@ -271,7 +279,7 @@ def check_services(services: dict[str, Any], monitor: ErrorRateMonitor | None = 
         )
     if monitor is not None:
         monitor.health = {
-            "time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "time": _format_warsaw_clock(datetime.now(timezone.utc)),
             "services": results,
         }
     return results

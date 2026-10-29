@@ -30,6 +30,9 @@ ALIASES = [
     ("pokaż mi portfel dziś", "/exposure"),
     ("pokaz mi portfel dzisiaj", "/exposure"),
     ("pokaż pozycje", "/exposure"),
+    ("podaj wyniki", "/results"),
+    ("wyniki tygodniowe", "/results"),
+    ("results", "/results"),
     ("pokaz uzycie", "/quota"),
     ("pokaz limity", "/quota"),
     ("pokaza uzycue", "/quota"),
@@ -71,6 +74,8 @@ def test_aliases_route_to_read_only_handlers_without_mutation_or_llm(monkeypatch
         expected = ["refresh_now", "fx"]
     elif command == "/exposure":
         expected = ["exposure"]
+    elif command == "/results":
+        expected = ["results"]
     else:
         expected = [command]
     if command.startswith("/daily"):

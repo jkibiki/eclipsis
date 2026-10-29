@@ -30,6 +30,7 @@ Q&A works. The existing portfolio/watchlist commands remain unchanged.
 |---|---|
 | `GET /health`, `GET /db-check` | Liveness and database connectivity |
 | `GET/POST /portfolio`, `GET/PUT/DELETE /portfolio/{symbol}` | Portfolio holdings |
+| `GET /portfolio/fx-impact`, `/currency-exposure`, `/results` | FX impact, exposure, weekly results |
 | `GET/POST /watchlist`, `GET/PATCH/DELETE /watchlist/{symbol}` | Watched instruments |
 | `GET/POST /instruments`, `GET/PATCH/DELETE /instruments/{symbol}` | Instrument catalogue (`?asset_type=ETF` filter) |
 | `GET/POST /transactions`, `GET/PATCH /transactions/{id}` | Transaction ledger (`?symbol=VWCE.DE&transaction_type=BUY` filters) |

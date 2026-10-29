@@ -427,3 +427,148 @@ def fx_impact(db: Session) -> CurrencyReport:
 
 def currency_exposure(db: Session) -> CurrencyReport:
     return _report(db, impact=False)
+
+
+class WeeklyResult(BaseModel):
+    week_label: str
+    week_start: date
+    price_effect: Decimal | None = None
+    fx_effect: Decimal | None = None
+    total_change: Decimal | None = None
+    status: str = "unpriced"
+    unpriced_reasons: list[str] = Field(default_factory=list)
+
+
+class WeeklyResultsReport(BaseModel):
+    base_currency: str = "PLN"
+    notowanie: datetime | None = None
+    weeks: list[WeeklyResult]
+    missing_fx_pairs: list[str] = Field(default_factory=list)
+    auto_added_fx_pairs: list[str] = Field(default_factory=list)
+
+
+def _monday_on_or_before(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def _holding_mark_to_market(
+    quotes: StoredQuotes,
+    holding: Portfolio,
+    instrument: Instrument | None,
+    at: datetime,
+    missing: set[str],
+) -> tuple[Decimal, Decimal, Decimal, str] | None:
+    """Return (economic price, FX rate to PLN, PLN value, currency) as-of day."""
+    economic, nominal = instrument_currencies(instrument, holding.currency)
+    row = quotes.at(holding.symbol, at)
+    if row is None or Decimal(row.price) < 0:
+        return None
+    for currency in dict.fromkeys((economic, nominal)):
+        if not currency:
+            continue
+        quote_currency = row.currency or (
+            instrument.currency if instrument else None
+        ) or holding.currency
+        rate, _, missing_pairs = quotes.rate(currency, at)
+        missing.update(missing_pairs)
+        if rate is None:
+            continue
+        if quote_currency == currency:
+            quote_rate = rate
+        else:
+            quote_rate, _, missing_pairs = quotes.rate(quote_currency, at)
+            missing.update(missing_pairs)
+            if quote_rate is None:
+                continue
+        price = Decimal(row.price) * quote_rate / rate
+        value = Decimal(holding.quantity) * Decimal(row.price) * quote_rate
+        return price, rate, value, currency
+    return None
+
+
+def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -> WeeklyResultsReport:
+    """Portfolio price/FX effects for the last ISO weeks (Monday start), newest first."""
+    holdings = list(db.scalars(select(Portfolio).order_by(Portfolio.symbol)))
+    instruments = {
+        row.symbol: row for row in db.scalars(
+            select(Instrument).where(Instrument.symbol.in_([h.symbol for h in holdings]))
+        )
+    }
+    today = as_of or date.today()
+    current_monday = _monday_on_or_before(today)
+    week_starts = [current_monday - timedelta(weeks=index) for index in range(weeks)]
+    currencies = set()
+    for holding in holdings:
+        currencies.update(instrument_currencies(instruments.get(holding.symbol), holding.currency))
+    auto_added = ensure_fx_pairs(db, currencies)
+    db.flush()
+    quotes = StoredQuotes(db)
+    missing: set[str] = set()
+    results: list[WeeklyResult] = []
+    for monday in week_starts:
+        _, iso_week, _ = monday.isocalendar()
+        item = WeeklyResult(week_label=f"W{iso_week:02d}", week_start=monday)
+        # Compare Sunday end-of-week vs previous Sunday (as-of), using current quantities.
+        end = _day_start(monday + timedelta(days=6))
+        start = _day_start(monday - timedelta(days=1))
+        if not holdings:
+            item.unpriced_reasons.append("No portfolio holdings")
+            results.append(item)
+            continue
+        price_effect = Decimal(0)
+        fx_effect = Decimal(0)
+        total_change = Decimal(0)
+        priced = 0
+        for holding in holdings:
+            instrument = instruments.get(holding.symbol)
+            start_state = _holding_mark_to_market(
+                quotes, holding, instrument, start, missing,
+            )
+            end_state = _holding_mark_to_market(
+                quotes, holding, instrument, end, missing,
+            )
+            if start_state is None or end_state is None:
+                item.unpriced_reasons.append(
+                    f"{holding.symbol}: missing price or FX at week boundary"
+                )
+                continue
+            p0, r0, v0, _ = start_state
+            p1, r1, v1, _ = end_state
+            quantity = Decimal(holding.quantity)
+            position_price = quantity * (p1 - p0) * r0
+            position_total = v1 - v0
+            position_fx = position_total - position_price
+            price_effect += position_price
+            fx_effect += position_fx
+            total_change += position_total
+            priced += 1
+        if priced == 0:
+            item.unpriced_reasons = item.unpriced_reasons or [
+                "No priced holdings for this week"
+            ]
+        elif priced < len(holdings):
+            item.status = "partial"
+            item.price_effect = price_effect
+            item.fx_effect = fx_effect
+            item.total_change = total_change
+        else:
+            item.status = "priced"
+            item.price_effect = price_effect
+            item.fx_effect = fx_effect
+            item.total_change = total_change
+            item.unpriced_reasons = []
+        results.append(item)
+    notowanie = None
+    if holdings:
+        notowanie = db.scalar(
+            select(func.max(PriceHistory.fetched_at)).where(
+                PriceHistory.symbol.in_([h.symbol for h in holdings])
+            )
+        )
+    db.commit()
+    return WeeklyResultsReport(
+        notowanie=notowanie,
+        weeks=results,
+        missing_fx_pairs=sorted(missing),
+        auto_added_fx_pairs=auto_added,
+    )

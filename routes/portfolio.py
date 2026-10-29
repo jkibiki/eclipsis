@@ -7,7 +7,9 @@ from logging_config import get_logger
 from instrument_logging import catalog_label
 from models import Portfolio, Transaction, get_db
 from prices.fx import ensure_fx_pairs
-from services.fx_reports import CurrencyReport, currency_exposure, fx_impact
+from services.fx_reports import (
+    CurrencyReport, WeeklyResultsReport, currency_exposure, fx_impact, weekly_results,
+)
 from schemas import (
     PortfolioCreate,
     PortfolioListResponse,
@@ -52,6 +54,11 @@ def get_fx_impact(db: Session = Depends(get_db)) -> CurrencyReport:
 @router.get("/currency-exposure", response_model=CurrencyReport)
 def get_currency_exposure(db: Session = Depends(get_db)) -> CurrencyReport:
     return currency_exposure(db)
+
+
+@router.get("/results", response_model=WeeklyResultsReport)
+def get_weekly_results(db: Session = Depends(get_db)) -> WeeklyResultsReport:
+    return weekly_results(db)
 
 
 @router.get("/{symbol}", response_model=PortfolioResponse)

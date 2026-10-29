@@ -51,7 +51,7 @@ def test_each_error_type_has_its_own_actionable_message(error, category, headlin
     )
     assert text.startswith(headline)
     assert "Komponent: GeminiWebSearchEngine" in text
-    assert "2026-10-12 14:23:45 UTC" in text
+    assert "2026-10-12 16:23:45 CEST" in text
     assert "/ask Why?" in text and "bot_errors.log" in text
 
 

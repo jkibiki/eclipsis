@@ -39,14 +39,16 @@ from services.telegram_formatting import format_ask_messages
 from services.telegram_currency_formatting import (
     _currency_report_html_chunks,
     _format_currency_report, _format_fx_impact_report, _format_portfolio_report,
+    _format_weekly_results_report,
 )
+from services.time_display import as_warsaw, format_warsaw_iso_minute, warsaw_today
 
 MAX_MESSAGE_LENGTH = 3900
 CONFIRMATION_TTL = 300
 COMMANDS = (
-    "/health, /status, /quota, /portfolio, /fx, /exposure, /watchlist, /watch SYMBOL, "
-    "/unwatch SYMBOL, /ask QUESTION, /daily [portfolio|watchlist|SYMBOL], "
-    "/refresh_prices, /refresh_prices_yesterday"
+    "/health, /status, /quota, /portfolio, /fx, /exposure, /results, /watchlist, "
+    "/watch SYMBOL, /unwatch SYMBOL, /ask QUESTION, "
+    "/daily [portfolio|watchlist|SYMBOL], /refresh_prices, /refresh_prices_yesterday"
 )
 FORMAT_PROMPT = (
     "Podsumuj materiał dla inwestora po polsku, krótko i czytelnie. "
@@ -141,6 +143,9 @@ class BackendClient:
 
     def currency_exposure(self) -> dict[str, Any]:
         return self._get_json("/portfolio/currency-exposure")
+
+    def weekly_results(self) -> dict[str, Any]:
+        return self._get_json("/portfolio/results")
 
     def watchlist(self) -> dict[str, Any]:
         return self._get_list("/watchlist", "watchlisty")
@@ -386,8 +391,11 @@ def _portfolio_quote(backend: BackendClient, symbol: str) -> dict[str, Any]:
         return {"display": "—", "fresh": False, "fetched_at": None}
     timestamp = _price_time(latest.get("timestamp"))
     fetched_at = _price_time(latest.get("fetched_at"))
-    today = datetime.now(timezone.utc).date()
-    fresh = timestamp is not None and timestamp.date() == today
+    today = warsaw_today()
+    fresh = (
+        timestamp is not None
+        and as_warsaw(timestamp).date() == today
+    )
     try:
         price = Decimal(str(latest["price"]))
         price_text = f"{price:,.2f}".replace(",", " ").replace(".", ",")
@@ -414,17 +422,18 @@ def _format_price(backend: BackendClient, symbol: str) -> str:
         return "cena: status niedostępny (nieprawidłowe dane)"
     timestamp = _price_time(latest.get("timestamp"))
     fetched_at = _price_time(latest.get("fetched_at"))
-    today = datetime.now(timezone.utc).date()
-    if timestamp is None:
+    today = warsaw_today()
+    local_day = as_warsaw(timestamp).date() if timestamp is not None else None
+    if local_day is None:
         status = "aktualność nieznana"
-    elif timestamp.date() < today:
+    elif local_day < today:
         status = "nieaktualna (starsza niż dziś)"
-    elif timestamp.date() > today:
+    elif local_day > today:
         status = "aktualność nieznana (czas w przyszłości)"
     else:
         status = "dane dzienne z dziś (nie live)"
-    price_time = timestamp.strftime("%Y-%m-%d %H:%M UTC") if timestamp else "nieznany"
-    fetch_time = fetched_at.strftime("%Y-%m-%d %H:%M UTC") if fetched_at else "nieznany"
+    price_time = format_warsaw_iso_minute(timestamp)
+    fetch_time = format_warsaw_iso_minute(fetched_at)
     source = _clean_text(latest.get("source") or "nieznane", 40)
     return (
         f"cena: {_clean_text(latest['price'], 30)} "
@@ -516,6 +525,11 @@ def _currency_report_intent(text: str) -> str | None:
         normalized,
     ):
         return "exposure"
+    if re.fullmatch(
+        prefix + r"(?:raport )?(?:wynik(?:i|ow)?(?:\s+tygodniow\w*)?|results)",
+        normalized,
+    ):
+        return "results"
     return None
 
 
@@ -536,6 +550,7 @@ def _read_only_alias(text: str) -> str | None:
         (daily, "/daily"),
         (r"(?:fx|walut|wplyw(?:u)? (?:kursu|walut))", "/fx"),
         (r"(?:portfel dzis(?:iaj)?|pozycje)", "/exposure"),
+        (r"(?:wynik(?:i|ow)?(?:\s+tygodniow\w*)?|results)", "/results"),
         (r"(?:uzycie|uzycue|limity)", "/quota"),
         (r"ile zostalo limitu", "/quota"),
     )
@@ -610,7 +625,7 @@ def handle_message(
             parts = text.split(maxsplit=1)
             report_text = parts[1] if len(parts) == 2 else ""
         report_kind = _currency_report_intent(report_text) if not report_text.startswith("/") else None
-        if command in {"/fx", "/exposure"}:
+        if command in {"/fx", "/exposure", "/results"}:
             if len(text.split()) != 1:
                 telegram.send_message(chat_id, f"Użycie: {command} (bez argumentów).")
                 return
@@ -637,8 +652,15 @@ def handle_message(
                             f"Odświeżanie zakończone z brakami/błędami "
                             f"({len(failed)}). Pokazuję raport na dostępnych danych.",
                         )
-            payload = backend.fx_impact() if report_kind == "fx" else backend.currency_exposure()
-            report = _format_currency_report(payload, report_kind)
+            if report_kind == "results":
+                payload = backend.weekly_results()
+                report = _format_weekly_results_report(payload)
+            else:
+                payload = (
+                    backend.fx_impact() if report_kind == "fx"
+                    else backend.currency_exposure()
+                )
+                report = _format_currency_report(payload, report_kind)
             for chunk in _currency_report_html_chunks(report):
                 telegram.send_message(chat_id, chunk, parse_mode="HTML")
             return
@@ -673,7 +695,7 @@ def handle_message(
                 telegram.send_message(chat_id, f"Użycie: {command} (bez argumentów).")
                 return
             yesterday = command == "/refresh_prices_yesterday"
-            context = "za wczoraj (UTC)" if yesterday else "teraz (najnowsze dostępne)"
+            context = "za wczoraj (CET)" if yesterday else "teraz (najnowsze dostępne)"
             telegram.send_message(chat_id, f"Pobieram ceny {context}; może to potrwać kilka minut.")
             summary = backend.refresh_yesterday() if yesterday else backend.refresh_now()
             refreshed, failed = summary["refreshed"], summary["failed"]
@@ -807,6 +829,7 @@ def _propose_natural_action(
                     "quota.get": "/quota",
                     "fx.impact": "/fx",
                     "currency.exposure": "/exposure",
+                    "portfolio.results": "/results",
                     "portfolio.list": "/portfolio",
                     "watchlist.list": "/watchlist",
                     "daily.run": "/daily",
