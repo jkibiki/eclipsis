@@ -460,32 +460,36 @@ def _format_portfolio_report(
     }
     shown = [_enrich_portfolio_item(item, catalog) for item in items[:50]]
     table_rows = []
-    quote_times = []
+    fetched_times = []
+    name_width = _FX_NAME_WIDTH - 1
     for item in shown:
         symbol = _clean_text(item.get("symbol") or "?", 20)
         currency = _clean_text(item.get("currency") or "?", 3)
         quote = quotes.get(symbol) or {}
         name = _report_position_name(item)
+        if len(name) > name_width:
+            name = name[: name_width - 1].rstrip() + "…"
         quantity = _portfolio_amount(item.get("quantity"), places=4)
-        average = _portfolio_money(item.get("avg_purchase_price"), currency)
+        average = _portfolio_amount(item.get("avg_purchase_price"))
         price = quote.get("display") or "—"
         mark = "✅" if quote.get("fresh") else "❌"
-        timestamp = quote.get("timestamp")
-        if isinstance(timestamp, datetime):
-            quote_times.append(timestamp)
+        fetched_at = quote.get("fetched_at")
+        if isinstance(fetched_at, datetime):
+            fetched_times.append(fetched_at)
         table_rows.append((currency, name, quantity, average, price, mark))
 
     widths = (
-        _FX_NAME_WIDTH,
+        name_width,
+        3,
         max(5, *(len(row[2]) for row in table_rows), len("Ilość")),
-        max(_FX_VALUE_WIDTH, *(len(row[3]) for row in table_rows), len("Średnia")),
-        max(_FX_VALUE_WIDTH, *(len(row[4]) for row in table_rows), len("Cena")),
+        max(6, *(len(row[3]) for row in table_rows), len("Średnia")),
+        max(6, *(len(row[4]) for row in table_rows), len("Cena")),
         2,
     )
-    header = _fx_table_row("Nazwa", ("Ilość", "Średnia", "Cena", ""), widths)
+    header = _fx_table_row("Nazwa", ("Wal", "Ilość", "Średnia", "Cena", ""), widths)
     separator = _fx_table_row("-" * widths[0], tuple("-" * width for width in widths[1:]), widths)
-    if quote_times:
-        latest = max(quote_times)
+    if fetched_times:
+        latest = max(fetched_times)
         if latest.tzinfo is None:
             latest = latest.replace(tzinfo=timezone.utc)
         else:
@@ -508,7 +512,7 @@ def _format_portfolio_report(
         key=lambda row: (row[0] == "PLN", row[0] == "?", row[0], row[1].casefold()),
     )
     for currency, name, quantity, average, price, mark in ordered:
-        lines.append(_fx_table_row(name, (quantity, average, price, mark), widths))
+        lines.append(_fx_table_row(name, (currency, quantity, average, price, mark), widths))
     if len(shown) < total_count:
         lines.append("")
         lines.append(f"Pokazano {len(shown)} z {total_count} pozycji.")

@@ -377,16 +377,15 @@ def _price_time(value: Any) -> datetime | None:
 def _portfolio_quote(backend: BackendClient, symbol: str) -> dict[str, Any]:
     try:
         payload = backend.prices(symbol)
-    except BackendError as exc:
-        if exc.status_code == 404:
-            return {"display": "—", "fresh": False, "timestamp": None}
-        return {"display": "—", "fresh": False, "timestamp": None}
+    except BackendError:
+        return {"display": "—", "fresh": False, "fetched_at": None}
     latest = payload.get("latest")
     if latest is None:
-        return {"display": "—", "fresh": False, "timestamp": None}
+        return {"display": "—", "fresh": False, "fetched_at": None}
     if not isinstance(latest, dict) or latest.get("price") is None:
-        return {"display": "—", "fresh": False, "timestamp": None}
+        return {"display": "—", "fresh": False, "fetched_at": None}
     timestamp = _price_time(latest.get("timestamp"))
+    fetched_at = _price_time(latest.get("fetched_at"))
     today = datetime.now(timezone.utc).date()
     fresh = timestamp is not None and timestamp.date() == today
     try:
@@ -394,11 +393,10 @@ def _portfolio_quote(backend: BackendClient, symbol: str) -> dict[str, Any]:
         price_text = f"{price:,.2f}".replace(",", " ").replace(".", ",")
     except (InvalidOperation, KeyError, TypeError, ValueError):
         price_text = _clean_text(latest.get("price"), 30)
-    currency = _clean_text(latest.get("currency") or "?", 3)
     return {
-        "display": f"{price_text} {currency}",
+        "display": price_text,
         "fresh": fresh,
-        "timestamp": timestamp,
+        "fetched_at": fetched_at,
     }
 
 

@@ -311,7 +311,7 @@ omija lokalnego resolvera ani potwierdzeń.
 
 Dla każdej pokazanej pozycji bot odczytuje `GET /instruments/{symbol}/prices?limit=1`. Odczyt nie uruchamia refreshu.
 
-`/portfolio` renderuje zwartą tabelę HTML (`Nazwa`, `Ilość`, `Średnia`, `Cena`, ✅/❌) z nazwami jak w `/fx`/`/exposure`. Jeden czas notowania jest w nagłówku (najnowszy spośród pozycji); przy wierszu ✅ oznacza notowanie z dziś UTC, ❌ starsze lub brak. `/watchlist` nadal pokazuje pełny status cen w osobnej linii: waluta, źródło, **czas notowania** (`timestamp`) i **czas pobrania** (`fetched_at`) w UTC.
+`/portfolio` renderuje zwartą tabelę HTML (`Nazwa`, `Wal`, `Ilość`, `Średnia`, `Cena`, ✅/❌) z nazwami jak w `/fx`/`/exposure`. Waluta jest raz w kolumnie `Wal`. Jeden czas w nagłówku to najnowszy `fetched_at` spośród pozycji; przy wierszu ✅ oznacza cenę z dziś UTC (`timestamp`), ❌ starsze lub brak. `/watchlist` nadal pokazuje pełny status cen w osobnej linii: waluta, źródło, **czas notowania** (`timestamp`) i **czas pobrania** (`fetched_at`) w UTC.
 
 - Notowanie z bieżącej daty UTC: w `/portfolio` ✅; w `/watchlist` „dane dzienne z dziś (nie live)”.
 - Starsza data: w `/portfolio` ❌; w `/watchlist` „nieaktualna (starsza niż dziś)”, nawet jeśli cenę pobrano dziś.
