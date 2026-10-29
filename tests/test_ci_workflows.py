@@ -116,7 +116,7 @@ def test_workflow_shell_syntax(name):
                 assert result.returncode == 0, result.stderr
 
 
-def test_telegram_preview_is_manual_and_owner_only_on_feature_branches():
+def test_telegram_preview_is_manual_and_owner_only():
     preview = workflow("telegram-preview.yml")
     assert set(preview["on"]) == {"workflow_dispatch"}
     inputs = preview["on"]["workflow_dispatch"]["inputs"]
@@ -133,7 +133,7 @@ def test_telegram_preview_is_manual_and_owner_only_on_feature_branches():
     job = preview["jobs"]["preview"]
     assert job["runs-on"] == "ubuntu-latest"
     assert job["timeout-minutes"] == "2"
-    assert job["if"] == "${{ github.ref_type == 'branch' && github.ref_name != 'main' }}"
+    assert "if" not in job
     steps = {step["name"]: step for step in job["steps"]}
     assert steps["Checkout"]["with"]["persist-credentials"] == "false"
     send = steps["Send Telegram preview"]
