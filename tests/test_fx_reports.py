@@ -223,8 +223,42 @@ def test_weekly_results_last_20_iso_weeks_monday_start_newest_first(db):
     assert w43.status == "priced"
     assert w43.price_effect == Decimal(80)  # 2 * (110-100) * 4
     assert w43.fx_effect == Decimal(220)  # total 300 - price 80
+    assert w43.fx_by_currency == {"USD": Decimal(220)}
     assert w43.total_change == Decimal(300)
+    assert result.fx_currencies == ["USD"]
     assert current_monday not in {week.week_start for week in result.weeks}
+
+
+def test_weekly_results_fx_effect_split_per_currency(db):
+    holding(db)
+    db.add(Instrument(
+        symbol="EURO", name="Euro", asset_type="ETF", currency="EUR",
+        nominal_currency="EUR", economic_currency="EUR",
+    ))
+    db.add(Portfolio(
+        symbol="EURO", quantity=1, avg_purchase_price=100, currency="EUR",
+    ))
+    as_of = date(2026, 10, 29)
+    for day, usd_price, usd_rate, eur_price, eur_rate in [
+        (date(2026, 10, 18), "100", "4", "100", "4"),
+        (date(2026, 10, 25), "110", "5", "100", "5"),
+    ]:
+        stamp = datetime.combine(day, datetime.min.time())
+        quote(db, "TEST", usd_price, "USD", stamp)
+        quote(db, "USD/PLN", usd_rate, "PLN", stamp)
+        quote(db, "EURO", eur_price, "EUR", stamp)
+        quote(db, "EUR/PLN", eur_rate, "PLN", stamp)
+    db.commit()
+
+    result = weekly_results(db, weeks=20, as_of=as_of)
+
+    w43 = result.weeks[0]
+    assert result.fx_currencies == ["EUR", "USD"]
+    # USD: price 80 + FX 220; EUR: price 0 + FX 100 (1 * 100 * (5-4))
+    assert w43.fx_by_currency == {"EUR": Decimal(100), "USD": Decimal(220)}
+    assert w43.fx_effect == Decimal(320)
+    assert w43.price_effect == Decimal(80)
+    assert w43.total_change == Decimal(400)
 
 
 def test_duplicate_provider_timestamp_not_a_second_measurement(db):
