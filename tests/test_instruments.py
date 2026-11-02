@@ -3,9 +3,11 @@ from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 from sqlalchemy.orm import Session
 
-from models import PriceObservation
+import models
+from models import PriceHistory
 
 
 INSTRUMENT = {
@@ -177,10 +179,11 @@ def test_missing_instrument_returns_not_found(
 def test_delete_preserves_price_history(client: TestClient, db: Session) -> None:
     client.post("/instruments", json=INSTRUMENT)
     db.add(
-        PriceObservation(
+        PriceHistory(
             symbol="VWCE",
-            date=datetime(2026, 9, 30),
-            close=Decimal("120.50"),
+            timestamp=datetime(2026, 9, 30),
+            price=Decimal("120.50"),
+            source="test",
         )
     )
     db.commit()
@@ -190,3 +193,56 @@ def test_delete_preserves_price_history(client: TestClient, db: Session) -> None
     assert response.status_code == 409
     assert "price history" in response.json()["detail"]
     assert client.get("/instruments/VWCE").status_code == 200
+
+
+@pytest.mark.parametrize("legacy_names", [
+    (), ("reports",), ("price_observations",), ("reports", "price_observations"),
+])
+def test_drop_empty_legacy_tables_is_idempotent_and_preserves_other_data(
+    session_factory, monkeypatch, legacy_names,
+):
+    engine = session_factory.kw["bind"]
+    metadata = MetaData()
+    for name in legacy_names:
+        Table(name, metadata, Column("id", Integer, primary_key=True))
+    kept = Table("kept", metadata, Column("id", Integer, primary_key=True))
+    metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(kept.insert().values(id=1))
+
+    try:
+        models.drop_unused_legacy_tables(engine)
+        models.drop_unused_legacy_tables(engine)
+        monkeypatch.setattr(models, "engine", engine)
+        models.init_db()
+        models.init_db()
+
+        assert not {"reports", "price_observations"} & set(inspect(engine).get_table_names())
+        assert not {"reports", "price_observations"} & models.Base.metadata.tables.keys()
+        with engine.connect() as connection:
+            assert connection.scalar(select(kept.c.id)) == 1
+    finally:
+        metadata.drop_all(engine)
+
+
+@pytest.mark.parametrize("populated", ["reports", "price_observations"])
+def test_legacy_drop_refuses_data_without_dropping_either_table(session_factory, populated):
+    engine = session_factory.kw["bind"]
+    metadata = MetaData()
+    tables = {
+        name: Table(name, metadata, Column("id", Integer, primary_key=True))
+        for name in ("reports", "price_observations")
+    }
+    metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(tables[populated].insert().values(id=1))
+
+    try:
+        with pytest.raises(RuntimeError, match=f"non-empty legacy table: {populated}"):
+            models.drop_unused_legacy_tables(engine)
+
+        assert set(tables) <= set(inspect(engine).get_table_names())
+        with engine.connect() as connection:
+            assert connection.scalar(select(tables[populated].c.id)) == 1
+    finally:
+        metadata.drop_all(engine)

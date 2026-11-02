@@ -4,13 +4,13 @@
 
 ## Zakres
 
-Model wspiera codzienny briefing Telegram, portfolio-aware Q&A oraz pamięć rozmów i tez. Portfel jest źródłem kontekstu. Istniejące `portfolios`, `transactions`, `watched_instruments`, `price_observations`, `price_history`, `reports` i `logs` pozostają bez zmian w tym PR. Nazwy docelowe poniżej wymagają późniejszego mapowania/migracji, a nie równoległego wdrożenia dwóch źródeł prawdy.
+Model wspiera codzienny briefing Telegram, portfolio-aware Q&A oraz pamięć rozmów i tez. Portfel jest źródłem kontekstu. Aktywne tabele obejmują `portfolios`, `transactions`, `watched_instruments`, `price_history`, `briefings` i `logs`. Nazwy docelowe poniżej wymagają mapowania, a nie równoległego wdrożenia dwóch źródeł prawdy. Historyczna propozycja `reports` poniżej odpowiada dziś artefaktom w `briefings`, nie usuwanemu modelowi legacy.
 
 ## Audyt aktualnej bazy (2026-11-02)
 
 Sprawdzone przez SSH na Pi: schemat `public`, dokładne `COUNT(*)` w transakcji
 READ ONLY oraz odwołania w kodzie. Liczności są jednorazowym pomiarem, nie
-bieżącym monitoringiem. Produkcja ma 12 tabel; większość nazw w docelowym
+bieżącym monitoringiem. Pomiar przed usunięciem legacy obejmował 12 tabel; większość nazw w docelowym
 szkicu poniżej nie oznacza istniejących tabel.
 
 | Tabela | Wiersze | Stan i wykorzystanie |
@@ -28,12 +28,24 @@ szkicu poniżej nie oznacza istniejących tabel.
 | `price_observations` | 0 | Legacy OHLC: brak produkcyjnego zapisu/odczytu cen; nadal sprawdzana przy usuwaniu instrumentu |
 | `reports` | 0 | Nieaktywny model `Report`: brak produkcyjnych czytelników/pisarzy; treści briefingów są w `briefings` |
 
-Kandydat do późniejszego usunięcia: `reports`. `price_observations` wymaga
-wcześniejszego usunięcia zależności w ochronie kasowania i testach oraz
-sprawdzenia innych instalacji pod kątem danych historycznych. `transactions`
-nie jest nieużywaną tabelą tylko dlatego, że obecnie nie ma w niej rekordów.
-Nie wykonano `DROP`, migracji ani czyszczenia danych; sama zmiana modeli ORM
-nie usuwa tabel, a pozostawiony model odtworzyłby usuniętą tabelę przy starcie.
+`transactions` nie jest nieużywaną tabelą tylko dlatego, że obecnie nie ma
+w niej rekordów. Powyższy pomiar jest stanem sprzed migracji opisanej poniżej.
+
+## Usunięcie legacy (2026-11-02)
+
+Modele `Report` i `PriceObservation` zostały usunięte. `init_db()` uruchamia
+idempotentne `drop_unused_legacy_tables()` przed tworzeniem aktywnych tabel.
+Usuwa wyłącznie puste `reports` i `price_observations`, bez `CASCADE`.
+Najpierw sprawdza obie tabele; jakikolwiek rekord przerywa migrację przed
+usunięciem którejkolwiek z nich. PostgreSQL blokuje istniejące tabele na czas
+kontroli i usunięcia, z limitem oczekiwania na blokadę 5 s; błąd wycofuje transakcję.
+Inne instalacje z danymi wymagają osobnej decyzji o eksporcie/migracji, nie
+automatycznego kasowania. Przed wdrożeniem należy wykonać kopię bazy.
+
+Historia cen i ochrona usuwania instrumentów używają `price_history`, a treści
+raportów `briefings`. Pole `price_observations` w odpowiedzi raportu FX jest
+listą obserwacji, nie tabelą bazy, i pozostaje bez zmian. Ponowne uruchomienie
+aplikacji nie odtwarza usuniętych tabel.
 
 ## Precyzja finansowa portfela i transakcji
 
@@ -55,9 +67,9 @@ testy migracji muszą dodatkowo przejść na PostgreSQL.
 ## Zaimplementowane artefakty briefingów
 
 Oprócz poniższego docelowego szkicu `models.py` definiuje już `briefings` i
-`briefing_instruments`. Istniejący `Report` (snapshot wartości portfela)
-pozostaje bez zmian. `init_db()` tworzy nowe tabele przez `Base.metadata.create_all`;
-nie ma osobnego frameworka migracji. Dotychczasowe tabele nie są przepisywane.
+`briefing_instruments`. Model legacy `Report` został usunięty.
+`init_db()` tworzy aktywne tabele przez `Base.metadata.create_all` po kontroli
+legacy opisanej powyżej; nie ma osobnego frameworka migracji.
 
 `briefings` zawiera typ/zakres, opcjonalny instrument zakresu, `as_of`,
 `generated_at`, status, tytuł, summary, `rendered_markdown`, JSON `payload`,

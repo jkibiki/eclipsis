@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from logging_config import get_logger
 from instrument_logging import instrument_label, instrument_log_context
-from models import Instrument, PriceHistory, PriceObservation, get_db
+from models import Instrument, PriceHistory, get_db
 from prices.fx import ensure_fx_pairs, instrument_currencies
 from prices.providers import (
     TWELVE_DATA_SOURCE,
@@ -360,10 +360,6 @@ def delete_instrument(symbol: str, db: Session = Depends(get_db)) -> Response:
     label = instrument_label(symbol, instrument.name)
     logger.debug("Deleting instrument: symbol=%s", label)
     price_count = db.scalar(
-        select(func.count())
-        .select_from(PriceObservation)
-        .where(PriceObservation.symbol == instrument.symbol)
-    ) or db.scalar(
         select(func.count())
         .select_from(PriceHistory)
         .where(PriceHistory.symbol == instrument.symbol)

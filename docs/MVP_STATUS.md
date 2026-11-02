@@ -2,6 +2,26 @@
 
 Ostatnia aktualizacja: 2026-11-02.
 
+- 2026-11-02: usunięcie nieużywanych modeli `Report` / `PriceObservation`
+  i zależności ochrony kasowania/testów. Historia cen nadal w `price_history`,
+  briefingi w `briefings`; pole obserwacji raportu FX bez zmian.
+  `init_db()` usuwa wyłącznie puste `reports` / `price_observations`, bez
+  CASCADE; kontrola obu tabel przed DROP, odmowa przy danych, blokada i rollback
+  PostgreSQL, idempotencja oraz brak odtworzenia przy kolejnych startach.
+  Lokalnie Windows / izolowany SQLite: `python -m pytest
+  tests/test_instruments.py tests/test_transactions.py tests/test_briefing_storage.py
+  -q --disable-warnings` — 108 passed. Końcowa regresja Windows: 1341 passed,
+  1 deselected; pominięto moduły backupu, CI/deploy wymagające POSIX i znany
+  test preview ze ścieżką POSIX. Dokładny diff na Pi, bazowy SHA `22a8569`,
+  tymczasowy worktree: pełna regresja SQLite bez modułu backupu — 1431 passed
+  (95,87 s); powyższe trzy moduły na osobnej bazie PostgreSQL UTF-8 — 108 passed
+  (76,81 s). Worktree, patch i baza testowa usunięte. Diagnostyka/składnia
+  i `git diff --check` czyste. Preflight READ ONLY: obie tabele legacy po 0
+  rekordów. Kopia przed DROP: prywatny `~/eclipsis-backups/` podkatalog
+  `pre-drop-legacy-20261102T113728Z/database.dump`, 310189 bajtów, tryb 0600;
+  dump z kontenera PostgreSQL i `pg_restore --list` OK. Bez live LLM i wysyłki
+  Telegram. Wdrożenie i potwierdzenie produkcyjnego schematu: oczekujące.
+
 - 2026-11-02: audyt routingu NL: oryginalne zapytanie (limit 1000 znaków,
   redakcja sekretów), wspólne ID, silnik, wynik/rodzaj błędu, metoda/akcje,
   confidence, potwierdzenie i latency. Alias/deterministic oraz próby lokalne,

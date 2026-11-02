@@ -3,6 +3,7 @@ from sqlalchemy import Column, Integer, String, Float, Date, Boolean, DateTime, 
 from sqlalchemy.orm import declarative_base  # ← zmiana
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy import create_engine
+from sqlalchemy import MetaData, Table, select
 import os
 
 from dotenv import load_dotenv
@@ -59,26 +60,6 @@ class Instrument(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
-class PriceObservation(Base):
-    """Historyczne ceny instrumentów"""
-    __tablename__ = "price_observations"
-    
-    id = Column(Integer, primary_key=True)
-    symbol = Column(String(20), ForeignKey("instruments.symbol"), index=True, nullable=False)
-    date = Column(DateTime, index=True, nullable=False)
-    open = Column(Numeric(15, 2), nullable=True)
-    high = Column(Numeric(15, 2), nullable=True)
-    low = Column(Numeric(15, 2), nullable=True)
-    close = Column(Numeric(15, 2), nullable=False)
-    volume = Column(Integer, nullable=True)
-    timestamp = Column(DateTime, default=datetime.utcnow)
-    
-    __table_args__ = (
-        # Unikalne na dzień + symbol
-        # (symbole mogą się powtarzać, ale data ma być unikalna dla symbolu)
-    )
-
-
 class PriceHistory(Base):
     """Ceny pobierane od dostawców (np. Twelve Data); czasy w UTC."""
     __tablename__ = "price_history"
@@ -133,19 +114,6 @@ class WatchedInstrument(Base):
     asset_type = Column(String(50), nullable=True)
     reason = Column(Text, nullable=True)  # Dlaczego obserwujesz?
     added_at = Column(DateTime, default=datetime.utcnow)
-
-
-class Report(Base):
-    """Raporty generowane (snapshot danych)"""
-    __tablename__ = "reports"
-    
-    id = Column(Integer, primary_key=True)
-    report_type = Column(String(50), nullable=False)  # DAILY, WEEKLY, MONTHLY
-    report_date = Column(DateTime, default=datetime.utcnow, index=True)
-    total_value = Column(Numeric(18, 2), nullable=True)
-    performance_pct = Column(Numeric(8, 4), nullable=True)
-    summary = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
 
 
 class Briefing(Base):
@@ -281,12 +249,32 @@ class GeminiUsageEvent(Base):
 
 def init_db():
     """Utwórz wszystkie tabele"""
+    drop_unused_legacy_tables(engine)
     Base.metadata.create_all(bind=engine)
     upgrade_instrument_currencies(engine)
     upgrade_financial_precision(engine)
     upgrade_price_history(engine)
     upgrade_gemini_usage_events(engine)
     print("✅ Tabele utworzone w PostgreSQL")
+
+
+def drop_unused_legacy_tables(bind):
+    with bind.begin() as connection:
+        existing = set(inspect(connection).get_table_names())
+        names = [name for name in ("reports", "price_observations") if name in existing]
+        if not names:
+            return
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SET LOCAL lock_timeout = '5s'"))
+            for name in names:
+                connection.execute(text(f'LOCK TABLE "{name}" IN ACCESS EXCLUSIVE MODE'))
+        metadata = MetaData()
+        tables = [Table(name, metadata, autoload_with=connection) for name in names]
+        for table in tables:
+            if connection.execute(select(table).limit(1)).first() is not None:
+                raise RuntimeError(f"Refusing to drop non-empty legacy table: {table.name}")
+        for table in tables:
+            table.drop(connection)
 
 
 def upgrade_instrument_currencies(bind):

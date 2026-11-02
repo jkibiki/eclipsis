@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from models import Portfolio, PriceObservation, Transaction
+from models import Portfolio, PriceHistory, Transaction
 
 
 HOLDING = {
@@ -372,10 +372,11 @@ def test_transaction_requires_existing_portfolio(db: Session) -> None:
         db.commit()
 
 
-def test_price_observation_requires_existing_instrument(db: Session) -> None:
+def test_price_history_requires_existing_instrument_when_linked(db: Session) -> None:
     db.add(
-        PriceObservation(
-            symbol="MISSING", date=datetime(2026, 9, 30), close=Decimal("1.00")
+        PriceHistory(
+            symbol="MISSING", timestamp=datetime(2026, 9, 30), price=Decimal("1.00"),
+            source="test", instrument_id=999,
         )
     )
 
