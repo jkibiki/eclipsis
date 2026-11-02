@@ -42,6 +42,7 @@ class PriceProviderRouter:
         self._today = today
         self._sleep = sleep
         self._cooldowns: dict[str, float] = {}
+        self._network_cooldowns: dict[str, float] = {}
 
     def close(self) -> None:
         for provider in self.providers.values():
@@ -120,6 +121,10 @@ class PriceProviderRouter:
                 errors.append(RateLimitError("Provider cooling down"))
                 logger.warning("Price fallback provider=%s symbol=%s reason=rate_limited", source, label)
                 continue
+            if self._network_cooldowns.get(source, 0) > self._clock():
+                errors.append(ProviderNetworkError("Provider temporarily unavailable"))
+                logger.warning("Price fallback provider=%s symbol=%s reason=network_cooldown", source, label)
+                continue
             for attempt in range(self.max_retries + 1):
                 try:
                     quote = self._validate(
@@ -151,6 +156,10 @@ class PriceProviderRouter:
                     "Price fallback provider=%s symbol=%s reason=%s",
                     source, label, self._reason(error),
                 )
+                if isinstance(error, ProviderNetworkError) and source == "stooq":
+                    self._network_cooldowns[source] = self._clock() + 60
+                    errors.append(error)
+                    break
                 if isinstance(error, ProviderNetworkError) and attempt < self.max_retries:
                     self._sleep(min(2 ** attempt, 4))
                     continue

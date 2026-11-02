@@ -13,6 +13,17 @@
 
 ## Ceny i kursy walut
 
+### Stooq: ograniczenie opóźnień
+
+Pomiar z Pi 2026-11-02: endpoint `/q/d/l/` dla PKO na `stooq.pl` i `stooq.com`
+odpowiedział HTTP 404, nie CSV z notowaniami. Dostępność serwera nie oznacza
+dostępności danych. Nie obchodzimy ograniczeń źródła ani nie uznajemy HTML za cenę.
+Adapter ma domyślny timeout 3 s. Po błędzie sieciowym router nie ponawia Stooq
+i pomija ten provider dla kolejnych symboli przez 60 s; potem próbuje ponownie.
+Cooldown jest lokalny dla instancji routera, nie trwały. HTTP 404/unsupported
+przechodzi od razu do yfinance, bez blokowania wszystkich symboli. Retry innych
+dostawców pozostaje bez zmian. Ostatnie poprawne ceny nie są usuwane.
+
 ### yfinance
 
 Biblioteka `yfinance` jest wygodna do prototypowania i pobierania historycznych danych Yahoo Finance. Nie jest oficjalnym API Yahoo, może zmieniać zachowanie, mieć ograniczenia i nie zapewnia SLA. Sprawdź warunki Yahoo Finance, szczególnie przed wykorzystaniem komercyjnym lub udostępnianiem danych.

@@ -548,7 +548,7 @@ class StooqProvider:
     _currencies = {"WA": "PLN", "DE": "EUR"}
 
     def __init__(
-        self, *, client: httpx.Client | None = None, timeout: float = 10.0,
+        self, *, client: httpx.Client | None = None, timeout: float = 3.0,
         requests_per_minute: int = 30, sleep=time.sleep, clock=time.monotonic,
         throttle: RequestThrottle | None = None,
         today: Callable[[], date] = date.today,

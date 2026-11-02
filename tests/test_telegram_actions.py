@@ -689,7 +689,7 @@ def test_cancelled_search_suggestion_does_not_register_instrument(bot, client):
     assert client.get("/portfolio/PZU.WA").status_code == 404
 
 
-@pytest.mark.parametrize("text", ["portfolio", "health", "quota", "dowolne polecenie"])
+@pytest.mark.parametrize("text", ["portfolio", "health", "dowolne polecenie"])
 def test_every_non_slash_message_reaches_interpreter(bot, text):
     calls = []
 
@@ -778,7 +778,7 @@ def test_local_model_is_default_for_unmatched_intent(bot, monkeypatch):
         lambda engine=None, **options: engines.append((engine, options)) or model,
     )
     send(bot, "proszę obserwować PKO")
-    assert engines == [("ollama", {"json_output": True, "timeout": 15.0})]
+    assert engines == [("ollama", {"json_output": True, "timeout": 60.0})]
     assert len(model.calls) == 1
     assert bot[2].pending is not None
 

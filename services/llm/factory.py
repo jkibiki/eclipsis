@@ -112,6 +112,7 @@ class _ConfiguredLLM(LocalLLMService):
     def __init__(self, primary, fallback, json_output=False, timeout=None):
         self.primary, self.fallback = primary, fallback
         self.json_output = json_output
+        self.read_only_classifier = json_output and primary == "ollama"
         if timeout is not None and (not math.isfinite(timeout) or timeout <= 0):
             raise ValueError("LLM timeout must be finite and positive")
         self.timeout = timeout

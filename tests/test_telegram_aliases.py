@@ -9,6 +9,16 @@ from test_telegram_fx import ReportBackend
 
 
 ALIASES = [
+    ("Raport fx", "/fx"),
+    ("pokaz raport fx", "/fx"),
+    ("Zrob mi daily", "/daily"),
+    ("zrob raport dzienny", "/daily"),
+    ("wygeneruj raport portfela", "/daily portfolio"),
+    ("Quota", "/quota"),
+    ("pokaz quota", "/quota"),
+    ("stan limitow api", "/quota"),
+    ("podsumowanie walut", "/fx"),
+    ("wynik tygodnia", "/results"),
     ("podaj mi daily", "/daily"),
     ("podaj raport dzienny", "/daily"),
     ("podaj ma raport dzienny", "/daily"),
@@ -113,7 +123,7 @@ def test_aliases_route_to_read_only_handlers_without_mutation_or_llm(monkeypatch
     "dodaj walut do watchlisty",
     "jaki wpływ kursu ma na PKO?",
     "podaj daily token=private-value",
-    "portfolio", "health", "quota", "",
+    "portfolio", "health", "",
 ])
 def test_non_aliases_preserve_existing_intent_path(monkeypatch, text):
     assert _read_only_alias(text) is None
@@ -182,3 +192,88 @@ def test_alias_resolution_logs_only_matched_phrase_and_command(caplog, monkeypat
     assert len(events) == 1
     assert events[0].context == {"source_text": "pokaz uzycie", "command": "/quota"}
     assert "private-value" not in str(events[0].__dict__)
+
+
+def test_alias_suggestions_require_independent_agreement_and_never_activate():
+    from scripts.suggest_aliases import suggest_aliases
+
+    def event(identifier, query="sprawdz stan limitow", method="quota.get", **changes):
+        return {"request_id": identifier, "query": query, "engine": "gemini",
+                "outcome": "decided", "confidence": 1.0, "method": method, **changes}
+
+    assert suggest_aliases([event("one"), event("one")]) == {}
+    assert suggest_aliases([event("one"), event("two")]) == {"sprawdz stan limitow": "/quota"}
+    assert _read_only_alias("sprawdz stan limitow") is None
+    assert suggest_aliases([event("one"), event("two", method="fx.impact")]) == {}
+    assert suggest_aliases([event("one"), event("two", method="portfolio.remove")]) == {}
+    for changes in ({"confidence": 0.8}, {"query_truncated": True}, {"engine": "alias"},
+                    {"query": "nie pokaz limitow"}, {"query": "limity token=private-value"}):
+        assert suggest_aliases([event("one", **changes), event("two", **changes)]) == {}
+
+
+def test_local_read_classifier_builds_valid_decision_and_declines_writes():
+    from services.telegram_actions import IntentParser, LOCAL_READ_PROMPT
+    from services.llm.base import ServiceError
+
+    class Local:
+        read_only_classifier = True
+
+        def format_response(self, text, prompt):
+            assert prompt == LOCAL_READ_PROMPT
+            return '{"method":"portfolio.results"}'
+
+    parser = IntentParser(Local())
+    decision = parser.parse("jaki jest wynik portfela w tym tygodniu")
+    assert decision.method == "portfolio.results"
+    assert not decision.requires_confirmation
+    decision.check_ready()
+    with pytest.raises(ServiceError, match="does not handle"):
+        parser._model_plan(Local(), "usun wszystkie pozycje z portfela")
+
+
+@pytest.mark.parametrize("method", ["unknown", "portfolio.remove", "ask.query", None, []])
+def test_local_read_classifier_rejects_unsupported_decisions(method):
+    from services.telegram_actions import IntentParser
+    from services.llm.base import ServiceError
+
+    class Local:
+        read_only_classifier = True
+
+        def format_response(self, text, prompt):
+            return json.dumps({"method": method})
+
+    with pytest.raises(ServiceError):
+        IntentParser(Local()).parse("dowolna nieznana fraza")
+
+
+def test_local_read_classifier_decline_uses_validated_fallback():
+    from services.telegram_actions import IntentParser, PROMPT
+
+    class Local:
+        read_only_classifier = True
+
+        def format_response(self, text, prompt):
+            return '{"method":"unknown"}'
+
+    class Fallback:
+        def format_response(self, text, prompt):
+            assert prompt == PROMPT
+            return json.dumps({"intent": "read", "method": "quota.get", "args": {},
+                               "confidence": 1.0, "requires_confirmation": False,
+                               "missing_fields": []})
+
+    assert IntentParser(Local(), fallback=Fallback()).parse("sprawdz stan limitow").method == "quota.get"
+
+
+def test_alias_library_rejects_write_commands(tmp_path, monkeypatch):
+    import telegram_bot
+
+    library = tmp_path / "aliases.toml"
+    library.write_text('[aliases]\n"example" = "/watch PKO"\n', encoding="utf-8")
+    monkeypatch.setattr(telegram_bot, "ALIAS_LIBRARY_PATH", library)
+    telegram_bot._alias_library.cache_clear()
+    try:
+        with pytest.raises(ValueError, match="Invalid read-only"):
+            telegram_bot._alias_library()
+    finally:
+        telegram_bot._alias_library.cache_clear()

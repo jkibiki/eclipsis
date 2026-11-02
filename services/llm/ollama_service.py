@@ -74,6 +74,8 @@ class OllamaLLMService(LocalLLMService):
         }
         if self.json_output:
             payload["format"] = "json"
+            payload["keep_alive"] = "30m"
+            payload["options"] = {"num_ctx": 2048, "num_predict": 48, "temperature": 0}
         return payload
 
     def _answer(self, payload):

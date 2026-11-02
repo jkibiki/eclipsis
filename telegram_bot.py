@@ -5,6 +5,9 @@ import re
 import secrets
 import time
 import uuid
+import tomllib
+from functools import lru_cache
+from pathlib import Path
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -533,14 +536,38 @@ def _currency_report_intent(text: str) -> str | None:
     return None
 
 
+ALIAS_LIBRARY_PATH = Path(__file__).parent / "config" / "aliases.toml"
+READ_ONLY_ALIAS_COMMANDS = frozenset({
+    "/daily", "/daily portfolio", "/daily watchlist", "/fx", "/exposure",
+    "/results", "/quota", "/portfolio", "/watchlist",
+})
+
+
+@lru_cache(maxsize=1)
+def _alias_library() -> dict[str, str]:
+    with ALIAS_LIBRARY_PATH.open("rb") as source:
+        entries = tomllib.load(source).get("aliases", {})
+    aliases = {}
+    for phrase, command in entries.items():
+        normalized = _normalize_alias_text(phrase)
+        if not normalized or normalized.startswith("/") or command not in READ_ONLY_ALIAS_COMMANDS:
+            raise ValueError("Invalid read-only alias library")
+        if normalized in aliases and aliases[normalized] != command:
+            raise ValueError("Conflicting read-only aliases")
+        aliases[normalized] = command
+    return aliases
+
+
 def _read_only_alias(text: str) -> str | None:
     normalized = _normalize_alias_text(text)
     if normalized.startswith("/"):
         return None
+    if normalized in _alias_library():
+        return _alias_library()[normalized]
     report_kind = _currency_report_intent(text)
     if report_kind:
         return f"/{report_kind}"
-    prefix = r"(?:(?:podaj|daj|pokaz|poka|pokaza) (?:mi |ma )?)?"
+    prefix = r"(?:(?:podaj|daj|pokaz|poka|pokaza|zrob|wygeneruj) (?:mi |ma )?)?"
     daily = r"(?:daily|raport dzienn?y)"
     rules = (
         (rf"(?:{daily}|raport) (?:portfela|portfolio)", "/daily portfolio"),
@@ -548,10 +575,10 @@ def _read_only_alias(text: str) -> str | None:
         (rf"(?:{daily}|raport) "
          r"(?:portfela i watchlisty|watchlisty i portfela|obu list|both)", "/daily"),
         (daily, "/daily"),
-        (r"(?:fx|walut|wplyw(?:u)? (?:kursu|walut))", "/fx"),
+        (r"(?:(?:raport )?fx|walut|wplyw(?:u)? (?:kursu|walut))", "/fx"),
         (r"(?:portfel dzis(?:iaj)?|pozycje)", "/exposure"),
         (r"(?:wynik(?:i|ow)?(?:\s+tygodniow\w*)?|results)", "/results"),
-        (r"(?:uzycie|uzycue|limity)", "/quota"),
+        (r"(?:quota|uzycie|uzycue|limity)", "/quota"),
         (r"ile zostalo limitu", "/quota"),
     )
     for pattern, command in rules:
@@ -823,7 +850,7 @@ def _propose_natural_action(
                 try:
                     intent_llm = llm or llm_factory(
                         engine=engine, json_output=True,
-                        timeout=float(os.getenv("TELEGRAM_INTENT_LOCAL_TIMEOUT", "15")),
+                        timeout=float(os.getenv("TELEGRAM_INTENT_LOCAL_TIMEOUT", "60")),
                     )
                 except Exception as error:
                     log_routing_event(

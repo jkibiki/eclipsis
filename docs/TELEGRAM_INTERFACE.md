@@ -145,11 +145,24 @@ Dotychczasowe frazy raportów FX/ekspozycji w `/ask` pozostają obsługiwane.
 Rozwiązanie aliasu zapisuje zdarzenie `nl_alias` z dopasowaną, znormalizowaną
 frazą i komendą; niedopasowane wiadomości nie są logowane w tym zdarzeniu.
 
+Biblioteka dokładnych aliasów jest w `config/aliases.toml`; dopuszcza wyłącznie
+komendy raportowe/odczytowe z jawnej allowlisty. Zmiana pliku wymaga restartu
+bota. Obsługiwane są też „Raport fx”, „Zrob mi daily”, „Quota” i prefiksy
+„zrób” / „wygeneruj”. Dopasowanie nadal obejmuje całą frazę, nie jej fragment.
+
+`python -m scripts.suggest_aliases --min-occurrences 2` odczytuje do 10000
+ostatnich zdarzeń routingu z `logs` i wypisuje propozycje TOML do przeglądu.
+Wymaga co najmniej dwóch różnych ID zapytań i zgodnych decyzji odczytowych
+o confidence >= 0.95; pomija konflikty, sekrety, mutacje, negacje, istniejące
+aliasy oraz metody z argumentami (np. `daily.run`). Nie zapisuje do bazy ani
+nie aktywuje aliasów. Propozycje zatwierdza się przez przegląd/test/commit,
+nie przez bezwarunkowe uczenie na odpowiedziach modelu.
+
 Pozostałe wiadomości bez `/` trafiają do interpretera wszystkich obsługiwanych
 intencji. Zachowane regexy zapisów mają pierwszeństwo przed modelem.
 Komendy slash zachowują dotychczasowe znaczenie; `/portfolio` nadal tylko
 wyświetla portfel. Wiadomość bez dopasowanego aliasu trafia do interpretatora,
-także gdy zaczyna się od słowa `portfolio`, `health` lub `quota`.
+także gdy zaczyna się od słowa `portfolio` lub `health`; samo `quota` jest aliasem.
 
 | Metoda kanoniczna | Routing | Potwierdzenie |
 |---|---|---|
@@ -266,10 +279,14 @@ Konfiguracja hosta, timeoutu i lokalnego fallbacku pozostaje zgodna z
 od `LOCAL_LLM_ENGINE`, używanego do formatowania odpowiedzi `/ask`.
 
 Zarządzany `deploy/93-local-model.conf` wybiera `qwen2.5:1.5b`. Dla interpretera
-Ollamy fabryka jawnie włącza `format: "json"`; nie zmienia to pozostałych
-zadań formatowania. Krótki prompt podaje dozwolone akcje i przykłady zamiast
-pełnego schematu generowanego przez Pydantic. Pełna walidacja Pydantic nadal
-działa po odpowiedzi. Zwykłe usuwanie obsługuje oba szyki:
+Ollamy fabryka jawnie włącza `format: "json"`, kontekst 2048, najwyżej 48
+tokenów odpowiedzi, temperaturę 0 i `keep_alive=30m`; nie zmienia to zwykłego
+formatowania odpowiedzi. Lokalny model wybiera wyłącznie nazwę jednej z sześciu
+metod odczytowych bez argumentów. Python buduje i waliduje `IntentDecision`;
+confidence tego ograniczonego klasyfikatora to próg `MIN_CONFIDENCE`, nie ocena
+zwrócona przez model. Negacje i rozpoznane słowa mutacji omijają inferencję
+lokalną. Nieznana/nieobsługiwana metoda przechodzi do pełnego interpretera Gemini.
+Lokalny model nie tworzy planów zapisu. Zwykłe usuwanie obsługuje oba szyki:
 `usuń BSP z watchlisty` oraz `usuń z watchlisty BSP`, bez wywołania modelu.
 
 Model otrzymuje tylko bieżący tekst i kontrakt, **nie cały portfel**, i zwraca
@@ -277,7 +294,8 @@ wyłącznie JSON. Nie otrzymuje narzędzi, klienta backendu ani prawa do zapisu.
 Interpreter intencji nie tworzy ani nie zgaduje tickerów. Rozpoznawanie
 instrumentu jest osobnym krokiem; każdy zapis wymaga potwierdzenia.
 
-Lokalny interpreter ma osobny limit `TELEGRAM_INTENT_LOCAL_TIMEOUT=15` s.
+Lokalny interpreter ma osobny limit `TELEGRAM_INTENT_LOCAL_TIMEOUT=60` s,
+uwzględniający zmierzony zimny start modelu na Pi (około 20 s).
 Po błędzie wywołania, pustym wyniku lub niepoprawnym JSON/schemacie następuje
 jedna próba `TELEGRAM_INTENT_GEMINI_MODEL=gemini-3.1-flash-lite`,
 z limitem `TELEGRAM_INTENT_GEMINI_TIMEOUT=15` s. Search i router Search

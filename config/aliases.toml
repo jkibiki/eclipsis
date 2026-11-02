@@ -1,0 +1,7 @@
+[aliases]
+"raport fx" = "/fx"
+"zrob mi daily" = "/daily"
+"quota" = "/quota"
+"stan limitow api" = "/quota"
+"podsumowanie walut" = "/fx"
+"wynik tygodnia" = "/results"

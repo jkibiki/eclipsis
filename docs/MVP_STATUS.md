@@ -2,6 +2,28 @@
 
 Ostatnia aktualizacja: 2026-11-02.
 
+- 2026-11-02: rozszerzone aliasy raportów, `config/aliases.toml` i generator
+  propozycji `scripts.suggest_aliases` z logów (bez autoaktywacji i zapisów DB).
+  Stooq: live na Pi oba endpointy PL/COM zwróciły HTTP 404; timeout 3 s,
+  bez retry sieciowego i cooldown źródła 60 s. Ollama qwen2.5:1.5b odpowiada,
+  ale pełny parser nie zmieścił się w 90 s, a ograniczony pełny prompt zwracał
+  błędne decyzje. Krótki klasyfikator poprawnie rozpoznał dwa odczyty (22,73 s
+  i 5,19 s), lecz pomylił mutację; dlatego lokalnie tylko allowlista odczytów,
+  twarda blokada słów mutacji/negacji, walidacja Python i fallback Gemini.
+  Profil JSON: kontekst 2048, 48 tokenów, temperature 0, keep_alive 30m;
+  limit interpretera 60 s. Zimne ładowanie w pomiarze prostego promptu 19,84 s.
+  Lokalnie Windows/SQLite: aliasy 155 passed, integracja routingu/LLM 398 passed;
+  pełna regresja dostępna na Windows 1380 passed, 1 deselected (bez modułów
+  POSIX backup/CI/deploy i znanego preview POSIX). Diagnostyka czysta.
+  Dokładny diff na Pi w tymczasowym worktree, baza `62c1d50`: pełna regresja
+  SQLite bez modułu backupu — 1470 passed (97,20 s). Live nowego parsera bez
+  Gemini/wykonywania decyzji: wynik tygodniowy poprawny w 6,64 s, powtórnie
+  4,58 s; pytanie o limity zwróciło `unknown` i zostało poprawnie odrzucone
+  w 3,53 s (fallback przetestowany z mockiem). Generator propozycji z produkcyjnych
+  logów wykonał tylko odczyt, wynik pusty. Worktree i patch usunięte.
+  Bez testowej wysyłki Telegram ani zmian danych użytkownika.
+  Wdrożenie i CI PostgreSQL: oczekujące.
+
 - 2026-11-02: usunięcie nieużywanych modeli `Report` / `PriceObservation`
   i zależności ochrony kasowania/testów. Historia cen nadal w `price_history`,
   briefingi w `briefings`; pole obserwacji raportu FX bez zmian.

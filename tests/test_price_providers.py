@@ -555,6 +555,26 @@ def test_transient_retry_can_succeed():
     assert sleeps == [1]
 
 
+@pytest.mark.parametrize("retries", [0, 2])
+def test_stooq_network_failure_skips_retries_and_cools_down_across_symbols(retries):
+    now = [0.0]
+    sleeps = []
+    primary = adapter(error=ProviderNetworkError("secret"))
+    secondary = adapter(daily(symbol="PKO.WA", currency="PLN"))
+    routed = router(
+        {"stooq": primary, "yfinance": secondary},
+        clock=lambda: now[0], sleep=sleeps.append, max_retries=retries,
+    )
+    routed.get_daily_quote("PKO.WA")
+    secondary.get_daily_quote.return_value = daily(symbol="PZU.WA", currency="PLN")
+    routed.get_daily_quote("PZU.WA")
+    assert primary.get_daily_quote.call_count == 1
+    assert sleeps == []
+    now[0] = 61
+    routed.get_daily_quote("PZU.WA")
+    assert primary.get_daily_quote.call_count == 2
+
+
 @pytest.mark.parametrize(
     "error", [PermissionDeniedError("secret"), SymbolNotFoundError("secret"),
               InvalidResponseError("secret"), ProviderConfigurationError("secret")],

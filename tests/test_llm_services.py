@@ -79,6 +79,10 @@ def test_ollama_json_output_is_opt_in_through_factory(monkeypatch, json_output):
         assert llm_factory("ollama", json_output=json_output).format_response("Source", "Instructions") == "{}"
     payload = json.loads(calls[-1].content)
     assert payload.get("format") == ("json" if json_output else None)
+    assert payload.get("keep_alive") == ("30m" if json_output else None)
+    assert payload.get("options") == (
+        {"num_ctx": 2048, "num_predict": 48, "temperature": 0} if json_output else None
+    )
 
 
 def test_gemini_intent_fallback_disables_search_and_records_usage(monkeypatch, session_factory):
