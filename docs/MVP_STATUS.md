@@ -2,9 +2,20 @@
 
 Ostatnia aktualizacja: 2026-10-29.
 
-- 2026-10-29: `/results` — FX per waluta bez PLN; Telegram: wąska kolumna `W`,
-  data `dd.mm.yy`, kolumny wartości bez minimalnej szerokości 10.
-  `fx_effect` zostaje sumą. Testy fx_reports/telegram_fx.
+- 2026-10-29: `/results` — efekt FX rozbity per waluta ekspozycji.
+  API: `fx_by_currency`, `fx_currencies` (bez PLN; FX w bazie zawsze 0),
+  `fx_effect` pozostaje sumą. Telegram: wąska kolumna `W`, start `dd.mm.yy`,
+  kolumny walut bez minimalnej szerokości 10, żeby kilka walut mieściło się
+  w jednym wierszu monospace. Docs: `API_ENDPOINTS.md`, `TELEGRAM_INTERFACE.md`.
+  Branch `cursor/results-fx-by-currency`; PR [#49](https://github.com/jakubskibicki/eclipsis/pull/49)
+  (merge `1e6c126`) i follow-up [#50](https://github.com/jakubskibicki/eclipsis/pull/50)
+  (merge `25477e0` na `origin/main`). Lokalnie Python 3.13.1 / izolowany SQLite:
+  `python -m pytest -q tests/test_fx_reports.py tests/test_telegram_fx.py
+  tests/test_telegram_aliases.py` — 214 passed (mocki, bez live).
+  CI full + Deploy #49: runs 40943971273 / 40943971630 — success `1e6c126`.
+  CI full + Deploy #50: runs 40948755267 / 40948755276 — success `25477e0`.
+  Bez live Gemini/Ollama; smoke Telegram `/results` (4 waluty w jednym wierszu)
+  i odczyt `deploy.log` / SHA na Pi nie były w tej sesji osobno potwierdzone SSH.
 
 - 2026-10-29: czasy użytkownika w Europe/Warsaw (CET/CEST); zapis w DB nadal
   UTC naive. Nowy raport `GET /portfolio/results` + Telegram `/results`
@@ -130,9 +141,16 @@ Ostatnia aktualizacja: 2026-10-29.
   Pierwsza kopia hostPG17 nie przeszla weryfikacji PG16, nie zostala uzyta.
   Prywatny GEMINI_API_MODELS ustawiony tylko na3.1, reszta i tryb pliku
   zachowane. Kod przygotowany do CI; stan wdrozenia dopisz po sukcesie.
-**Następne zadanie: wywolac recznie `/daily` i ocenic tresc briefingu v2. Komenda prywatnego Telegrama uruchamia ten sam runner, osobne wiadomosci i ostrzezenia Search. Bez schedulera i automatycznego retry; pelna weryfikacja faktow nadal poza zakresem.**
+**Następne zadanie: (1) na Pi potwierdzić `SUCCESS deployed 25477e0` w `deploy.log`, zgodny SHA checkoutu i `active` dla `eclipsis-telegram`; (2) smoke Telegram `/results` z portfelem wielowalutowym — kolumny FX bez PLN, daty `dd.mm.yy`, wszystkie waluty w jednym wierszu; (3) potem wrócić do ręcznego `/daily` i oceny treści briefingu v2 (bez schedulera/auto-retry; pełna weryfikacja faktów poza zakresem).**
 Ten plik jest trwałym źródłem stanu projektu, nie automatycznie aktualizowanym
 cache. Po każdej sesji zapisujemy tu wynik, dowody, blokery i następny krok.
+
+- 2026-10-29 (rejestr): sesja `/results` FX per waluta — dowody powyżej
+  (PR #49/#50, lokalne 214 passed, CI/Deploy success dla `25477e0`).
+  Powiązane prace tego dnia już wcześniej odnotowane w changelogu na górze:
+  CET/CEST + pierwszy `/results`, `/portfolio` tabela, `/exposure` wynik vs koszt,
+  FX po dniach notowania + refresh przed `/fx`, backfill historyczny cen.
+  Ta sesja nie powtarza ich walidacji.
 
 - 2026-10-19,11:22:16Z: FINAL wymiany Bielika: commit23de89a wypchniety
   do main za zgoda operatora; CI39243806585 zakonczone SUCCESS deployed23de89a.
