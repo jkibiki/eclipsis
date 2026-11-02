@@ -23,8 +23,15 @@ Ostatnia aktualizacja: 2026-11-02.
   — 1415 passed (99,84 s), w tym wszystkie testy niedostępne na Windows.
   Worktree i patch usunięte; aktywne pliki bez podmiany. Diagnostyka edytowanych
   plików, składnia Pylance i `git diff --check` czyste.
-  Bez osobnego testu PostgreSQL, modułu backupu, live LLM i wysyłki Telegram.
-  Wdrożenie przez push/workflow: oczekujące na potwierdzenie.
+  Bez osobnego lokalnego testu PostgreSQL, modułu backupu, live LLM i wysyłki
+  Telegram. Commit runtime `bb4c0cb` wypchnięty na `main`; CI full
+  [41429768587](https://github.com/jakubskibicki/eclipsis/actions/runs/41429768587)
+  — success na PostgreSQL / Python 3.11 i 3.12. Deploy
+  [41429768348](https://github.com/jakubskibicki/eclipsis/actions/runs/41429768348)
+  — success. SSH: `2026-11-02T10:36:26Z SUCCESS deployed bb4c0cb`, zgodny pełny
+  SHA checkoutu i znacznika wdrożenia, bot `active`, `/health` i `/db-check` OK.
+  Live API: wszystkie cztery pary mają zgodne kursy początku/końca okresu
+  i zmianę 0%; rendering nagłówka poprawny. Nieśledzone pliki Pi zachowane.
 
 - 2026-10-29: `/results` — efekt FX rozbity per waluta ekspozycji.
   API: `fx_by_currency`, `fx_currencies` (bez PLN; FX w bazie zawsze 0),
