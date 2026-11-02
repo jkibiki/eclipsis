@@ -146,29 +146,40 @@ def _report_position_name(position: dict[str, Any]) -> str:
     return name
 
 
-def _daily_fx_lines(rates: list[dict[str, Any]]) -> list[str]:
+def _fx_rate_number(value: Any) -> str:
+    try:
+        rate = Decimal(str(value))
+        return (
+            f"{rate:.8f}".rstrip("0").rstrip(".").replace(".", ",")
+            if rate.is_finite() and rate > 0 else "brak danych"
+        )
+    except InvalidOperation:
+        return "brak danych"
+
+
+def _daily_fx_lines(rates: list[dict[str, Any]], *, period: bool = False) -> list[str]:
     if not rates:
         return []
     rows = []
     for rate in rates:
-        try:
-            latest = Decimal(str(rate.get("latest_rate")))
-            price = (
-                f"{latest:.8f}".rstrip("0").rstrip(".").replace(".", ",")
-                if latest.is_finite() and latest > 0 else "brak danych"
-            )
-        except InvalidOperation:
-            price = "brak danych"
+        price = _fx_rate_number(rate.get("end_rate" if period else "latest_rate"))
         change = _report_signed_number(rate.get("change_percent"))
         change = "brak danych" if change == "—" else change + "%"
-        rows.append((_clean_text(rate.get("pair") or "?", 20), price, change))
-    headers = ("Para", "Ostatni kurs", "Zmiana % (1d)")
+        values = (price, change)
+        if period:
+            values = (_fx_rate_number(rate.get("start_rate")), *values)
+        rows.append((_clean_text(rate.get("pair") or "?", 20), *values))
+    headers = (
+        ("Para", "Kurs od", "Kurs do", "Zmiana %") if period
+        else ("Para", "Ostatni kurs", "Zmiana % (1d)")
+    )
     widths = tuple(
         max(len(header), *(len(row[index]) for row in rows))
         for index, header in enumerate(headers)
     )
     return [
-        "Kursy FX — zmiana względem poprzedniego dnia",
+        "Kursy FX — zmiana w okresie raportu" if period
+        else "Kursy FX — zmiana względem poprzedniego dnia",
         _fx_table_row(headers[0], headers[1:], widths),
         *(_fx_table_row(row[0], row[1:], widths) for row in rows),
         "",
@@ -207,7 +218,11 @@ def _format_fx_impact_report(payload: dict[str, Any]) -> str:
         f"Suma: {_report_number(total.get('value_start'))} → "
         f"{_report_number(total.get('value_end'))} {base}",
         "",
-        *_daily_fx_lines(payload.get("daily_fx_rates") or []),
+        *_daily_fx_lines(
+            payload.get("period_fx_rates") or []
+            if "period_fx_rates" in payload else payload.get("daily_fx_rates") or [],
+            period="period_fx_rates" in payload,
+        ),
         header,
         _fx_table_row("Suma", _fx_values(total), widths),
         separator,

@@ -125,8 +125,18 @@ kurs daje `null`, nie 0%: `missing_latest` oznacza brak ostatniego kursu,
 `missing_previous` — brak prawidłowego mianownika z poprzedniego dnia.
 `previous_date` wskazuje dzień wymagany do porównania, nawet gdy danych brakuje;
 przy `missing_latest` obie daty są `null`. Kursy i procenty zachowują Decimal.
-Telegram pokazuje tę sekcję między „Suma:” a tabelą wpływu, bez kolumn Δ/C/FX;
-starsze payloady bez `daily_fx_rates` nadal są obsługiwane.
+`daily_fx_rates` pozostaje informacją o zmianie dziennej, niezależnej od okresu
+wpływu. Raport dodaje również `period_fx_rates` (dla ekspozycji `[]`): wiersze
+`pair`, `start_rate`, `end_rate`, `change_percent`. Kursy są dobierane as-of na
+granicach `period`, dokładnie jak przy wycenie pozycji, z tymi samymi regułami
+direct/inverse/cross EUR. Zmiana to `(end_rate - start_rate) / start_rate * 100`;
+brak granicy lub kursu daje `null`, nie 0%. Decimal zachowuje pełną precyzję.
+Telegram pokazuje kursy „od” i „do” oraz zmianę **w okresie raportu**, między
+„Suma:” a tabelą wpływu. Starsze payloady bez `period_fx_rates` nadal korzystają
+z sekcji dziennej. Przykład: w poniedziałek przed publikacją nowej tabeli NBP
+oba końce okresu piątek–poniedziałek mogą używać tego samego kursu piątkowego.
+Wtedy zerowy wpływ FX jest prawidłowy, nawet jeśli dzienna zmiana kursu piątek
+względem czwartku była niezerowa.
 
 Pozycja zawiera `status`, wybraną `currency`, `fallback_used`,
 `price_observations` i `fx_observations` (rzeczywiste daty, źródła, ceny).

@@ -352,6 +352,41 @@ def test_fx_report_separators_preserve_telegram_html_escaping():
     )
 
 
+def test_fx_header_prefers_report_period_over_unrelated_daily_change():
+    payload = report()
+    payload["daily_fx_rates"] = [
+        {"pair": "USD/PLN", "latest_rate": "4.001", "change_percent": "0.025"},
+    ]
+    payload["period_fx_rates"] = [
+        {"pair": "USD/PLN", "start_rate": "4.001", "end_rate": "4.001",
+         "change_percent": "0"},
+        {"pair": "EUR/PLN", "start_rate": "4", "end_rate": "4.001",
+         "change_percent": "0.025"},
+        {"pair": "JPY/PLN", "start_rate": None, "end_rate": "0.025",
+         "change_percent": None},
+    ]
+
+    answer = _format_currency_report(payload, "fx")
+
+    section = answer.split("Kursy FX — zmiana w okresie raportu\n")[1].split("\n\n")[0]
+    lines = section.splitlines()
+    assert lines[0].split() == ["Para", "Kurs", "od", "Kurs", "do", "Zmiana", "%"]
+    assert lines[1].split() == ["USD/PLN", "4,001", "4,001", "+0,00%"]
+    assert lines[2].split() == ["EUR/PLN", "4", "4,001", "+0,02%"]
+    assert lines[3].split() == ["JPY/PLN", "brak", "danych", "0,025", "brak", "danych"]
+    assert "poprzedniego dnia" not in answer
+
+
+def test_empty_period_fx_does_not_fall_back_to_daily_change():
+    payload = report()
+    payload["daily_fx_rates"] = [
+        {"pair": "USD/PLN", "latest_rate": "4", "change_percent": "1"},
+    ]
+    payload["period_fx_rates"] = []
+
+    assert "Kursy FX" not in _format_currency_report(payload, "fx")
+
+
 def test_daily_fx_section_contains_only_rates_and_signed_percentages():
     payload = report()
     payload["daily_fx_rates"] = [

@@ -45,6 +45,64 @@ def test_impact_decomposition_and_no_future_fx(db):
     assert result.total.total_change == Decimal(300)
     assert result.total.price_effect + result.total.fx_effect == result.total.total_change
     assert result.positions[0].currency == "USD"
+    assert result.period_fx_rates[0].start_rate == Decimal(4)
+    assert result.period_fx_rates[0].end_rate == Decimal(5)
+    assert result.period_fx_rates[0].change_percent == Decimal(25)
+
+
+def test_impact_header_ignores_fx_after_instrument_window(db):
+    holding(db)
+    quote(db, "TEST", "100", "USD", T0)
+    quote(db, "TEST", "100", "USD", T1)
+    quote(db, "USD/PLN", "4", "PLN", T0)
+    quote(db, "USD/PLN", "4", "PLN", T1)
+    next_day = T1 + timedelta(days=1)
+    quote(db, "USD/PLN", "4.001", "PLN", next_day)
+    db.commit()
+
+    result = fx_impact(db)
+
+    assert result.period == {"from": T0, "to": T1}
+    assert result.total.price_effect == Decimal(0)
+    assert result.total.fx_effect == Decimal(0)
+    assert result.period_fx_rates[0].start_rate == Decimal(4)
+    assert result.period_fx_rates[0].end_rate == Decimal(4)
+    assert result.period_fx_rates[0].change_percent == Decimal(0)
+    assert result.daily_fx_rates[0].latest_date == next_day.date()
+
+
+def test_impact_header_matches_carried_friday_rates_on_monday(db):
+    holding(db)
+    thursday = datetime(2026, 10, 29)
+    friday = datetime(2026, 10, 30)
+    monday = datetime(2026, 11, 2)
+    quote(db, "TEST", "100", "USD", friday)
+    quote(db, "TEST", "110", "USD", monday)
+    quote(db, "USD/PLN", "4", "PLN", thursday)
+    quote(db, "USD/PLN", "4.001", "PLN", friday)
+    db.commit()
+
+    result = fx_impact(db)
+
+    assert result.total.fx_effect == Decimal(0)
+    assert result.daily_fx_rates[0].change_percent == Decimal("0.025")
+    rate, = result.period_fx_rates
+    assert rate.start_rate == rate.end_rate == Decimal("4.001")
+    assert rate.change_percent == Decimal(0)
+
+
+def test_impact_preserves_small_fx_changes_in_report_window(db):
+    holding(db)
+    for timestamp, rate in ((T0, "4"), (T1, "4.001")):
+        quote(db, "TEST", "100", "USD", timestamp)
+        quote(db, "USD/PLN", rate, "PLN", timestamp)
+    db.commit()
+
+    result = fx_impact(db)
+
+    assert result.total.fx_effect == Decimal("0.2")
+    assert result.total.total_change == Decimal("0.2")
+    assert result.period_fx_rates[0].change_percent == Decimal("0.025")
 
 
 def test_economic_currency_converts_quote_not_relabels_it(db):
@@ -112,6 +170,9 @@ def test_eur_cross_including_inverse_pair(db):
     result = fx_impact(db)
     assert result.total.value_end == Decimal(1000)
     assert result.missing_fx_pairs == []
+    assert result.period_fx_rates[0].start_rate == Decimal(5)
+    assert result.period_fx_rates[0].end_rate == Decimal(5)
+    assert result.period_fx_rates[0].change_percent == Decimal(0)
 
 
 def test_exposure_needs_one_reading_and_pln_needs_no_fx(db):
@@ -477,7 +538,27 @@ def test_fx_endpoint_exposes_optional_daily_rate_data(db, client):
     quote(db, "USD/PLN", "4.12345678", "PLN", T1)
     db.commit()
 
-    rate, = client.get("/portfolio/fx-impact").json()["daily_fx_rates"]
+    payload = client.get("/portfolio/fx-impact").json()
+    rate, = payload["daily_fx_rates"]
 
     assert rate["latest_rate"] == "4.12345678"
     assert rate["change_percent"] is None
+    assert payload["period_fx_rates"] == [{
+        "pair": "USD/PLN", "start_rate": None, "end_rate": None,
+        "change_percent": None,
+    }]
+
+
+def test_period_fx_missing_start_is_not_zero_change(db):
+    holding(db)
+    quote(db, "TEST", "100", "USD", T0)
+    quote(db, "TEST", "100", "USD", T1)
+    quote(db, "USD/PLN", "4.001", "PLN", T1)
+    db.commit()
+
+    rate, = fx_impact(db).period_fx_rates
+
+    assert rate.start_rate is None
+    assert rate.end_rate == Decimal("4.001")
+    assert rate.change_percent is None
+    assert currency_exposure(db).period_fx_rates == []

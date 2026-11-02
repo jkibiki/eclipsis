@@ -54,6 +54,13 @@ class DailyFxRate(BaseModel):
     unavailable_reason: str | None = None
 
 
+class PeriodFxRate(BaseModel):
+    pair: str
+    start_rate: Decimal | None = None
+    end_rate: Decimal | None = None
+    change_percent: Decimal | None = None
+
+
 class CurrencyReport(BaseModel):
     base_currency: str = "PLN"
     period: dict[str, datetime | None]
@@ -64,6 +71,7 @@ class CurrencyReport(BaseModel):
     auto_added_fx_pairs: list[str]
     unpriced_reasons: list[dict]
     daily_fx_rates: list[DailyFxRate] = Field(default_factory=list)
+    period_fx_rates: list[PeriodFxRate] = Field(default_factory=list)
 
 
 def _observation(row: PriceHistory) -> dict:
@@ -233,6 +241,27 @@ def _daily_fx_rates(db: Session) -> list[DailyFxRate]:
             item.unavailable_reason = "missing_previous"
             continue
         item.change_percent = (latest - previous) / previous * Decimal(100)
+    return rates
+
+
+def _period_fx_rates(
+    quotes: StoredQuotes, pairs: list[str], start: datetime | None, end: datetime | None,
+) -> list[PeriodFxRate]:
+    rates = []
+    for pair in pairs:
+        item = PeriodFxRate(pair=pair)
+        base, quote_currency = pair.split("/")
+        for field, boundary in (("start_rate", start), ("end_rate", end)):
+            if boundary is None:
+                continue
+            if quote_currency == "PLN":
+                rate, _, _ = quotes.rate(base, boundary)
+            else:
+                rate, _ = quotes.pair(base, quote_currency, boundary)
+            setattr(item, field, rate)
+        if item.start_rate is not None and item.end_rate is not None:
+            item.change_percent = (item.end_rate - item.start_rate) / item.start_rate * 100
+        rates.append(item)
     return rates
 
 
@@ -408,6 +437,11 @@ def _report(db: Session, impact: bool) -> CurrencyReport:
             for aggregate in aggregates.values():
                 aggregate.value_start = Decimal(0)
                 aggregate.total_change = Decimal(0)
+    daily_rates = _daily_fx_rates(db) if impact else []
+    period_rates = (
+        _period_fx_rates(quotes, [rate.pair for rate in daily_rates], start, end)
+        if impact else []
+    )
     db.commit()
     return CurrencyReport(
         period={"from": start if impact else None, "to": end},
@@ -417,7 +451,7 @@ def _report(db: Session, impact: bool) -> CurrencyReport:
             {"symbol": p.symbol, "reasons": p.unpriced_reasons}
             for p in positions if p.status == "unpriced"
         ],
-        daily_fx_rates=_daily_fx_rates(db) if impact else [],
+        daily_fx_rates=daily_rates, period_fx_rates=period_rates,
     )
 
 

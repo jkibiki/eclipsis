@@ -1,6 +1,30 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-10-29.
+Ostatnia aktualizacja: 2026-11-02.
+
+- 2026-11-02: diagnoza `/fx` przez SSH na Pi (`6511b38`): okres wpływu
+  30.10–02.11 korzystał na obu granicach z kursów NBP 30.10, a nagłówek
+  pokazywał dzienną zmianę 29.10–30.10. Zerowy FX był prawidłowy; niespójny
+  był nagłówek. Nowe `period_fx_rates` pokazuje kursy początku/końca oraz zmianę
+  zgodną z okresem wpływu. `daily_fx_rates` i obliczenia wpływu bez zmian.
+  Regresje: weekend/stary NBP, kursy późniejsze niż okno, zmiana o 0,001,
+  inverse/cross EUR, braki danych, API i fallback starszych payloadów.
+  Windows Python 3.13.1 / izolowany SQLite: `python -m pytest
+  tests/test_fx_reports.py tests/test_telegram_fx.py tests/test_telegram_preview.py
+  -q --disable-warnings -k 'not test_preview_imports_and_renders_with_stdlib_only'`
+  — 156 passed, 1 deselected. Pominięty istniejący test używa ścieżki POSIX
+  jako `cwd` i na Windows zgłasza WinError 267.
+  Pełna próba Windows (bez modułu backupu i tego testu): 1334 passed,
+  80 failed w istniejących testach workflow wymagających Bash/POSIX
+  (WinError 2; także nazwa pliku niedozwolona na Windows).
+  Pi Python 3.13.5 / izolowany SQLite: dokładny diff na produkcyjnej bazie
+  `6511b38`, tymczasowy worktree w `/tmp`, `python -m pytest
+  --ignore=tests/test_database_backup.py -q --disable-warnings --tb=short`
+  — 1415 passed (99,84 s), w tym wszystkie testy niedostępne na Windows.
+  Worktree i patch usunięte; aktywne pliki bez podmiany. Diagnostyka edytowanych
+  plików, składnia Pylance i `git diff --check` czyste.
+  Bez osobnego testu PostgreSQL, modułu backupu, live LLM i wysyłki Telegram.
+  Wdrożenie przez push/workflow: oczekujące na potwierdzenie.
 
 - 2026-10-29: `/results` — efekt FX rozbity per waluta ekspozycji.
   API: `fx_by_currency`, `fx_currencies` (bez PLN; FX w bazie zawsze 0),
