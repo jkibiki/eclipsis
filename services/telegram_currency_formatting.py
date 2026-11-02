@@ -2,7 +2,7 @@
 
 import re
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from html import escape as escape_html
 from typing import Any
 
@@ -105,6 +105,19 @@ def _report_signed_number(value: Any) -> str:
     if formatted == "brak danych":
         return "—"
     return ("+" if Decimal(str(value)) >= 0 else "") + formatted
+
+
+def _weekly_report_signed_number(value: Any) -> str:
+    if value is None:
+        return "—"
+    try:
+        number = Decimal(str(value))
+        if not number.is_finite():
+            return "—"
+        rounded = number.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    except (InvalidOperation, TypeError, ValueError):
+        return "—"
+    return ("+" if rounded >= 0 else "") + f"{rounded:.0f}"
 
 
 def _fx_values(item: dict[str, Any]) -> tuple[str, ...]:
@@ -429,16 +442,16 @@ def _weekly_fx_currencies(payload: dict[str, Any], weeks: list[dict[str, Any]]) 
     return []
 
 
-def _weekly_fx_values(week: dict[str, Any], currencies: list[str]) -> tuple[str, ...]:
+def _weekly_fx_values(week: dict[str, Any], currencies: list[str]) -> tuple[Any, ...]:
     by_currency = week.get("fx_by_currency") or {}
     if currencies == ["FX"] and not by_currency:
-        return (_report_signed_number(week.get("fx_effect")),)
+        return (week.get("fx_effect"),)
     values = []
     for currency in currencies:
         if isinstance(by_currency, dict) and currency in by_currency:
-            values.append(_report_signed_number(by_currency.get(currency)))
+            values.append(by_currency.get(currency))
         else:
-            values.append(_report_signed_number(Decimal(0)))
+            values.append(Decimal(0))
     return tuple(values)
 
 
@@ -474,8 +487,13 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
     for week in priced_weeks:
         label = _clean_text(week.get("week_label") or "?", 4)
         start_text = _weekly_start_text(week.get("week_start"))
-        price = _report_signed_number(week.get("price_effect"))
-        rows.append((label, start_text, price, *_weekly_fx_values(week, list(fx_headers))))
+        price = _weekly_report_signed_number(week.get("price_effect"))
+        fx_values = tuple(
+            _weekly_report_signed_number(value)
+            for value in _weekly_fx_values(week, list(fx_headers))
+        )
+        total = _weekly_report_signed_number(week.get("total_change"))
+        rows.append((label, start_text, price, *fx_values, total))
     if not rows:
         return (
             f"Wyniki · {base}\n\n"
@@ -484,7 +502,7 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
         )
 
     # Fit many FX columns on one Telegram monospace line: no padding floors.
-    value_headers = ("C", *fx_headers)
+    value_headers = ("C", *fx_headers, "T")
     widths = (
         max(*(len(row[0]) for row in rows), len("W")),
         max(*(len(row[1]) for row in rows), len("Start")),

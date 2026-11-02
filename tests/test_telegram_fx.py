@@ -40,10 +40,10 @@ def results_report():
             {
                 "week_label": "W44",
                 "week_start": "2026-10-26",
-                "price_effect": "120.50",
+                "price_effect": "1234.50",
                 "fx_effect": "-30.25",
                 "fx_by_currency": {"EUR": "-10.25", "USD": "-20"},
-                "total_change": "90.25",
+                "total_change": "1204.25",
                 "status": "priced",
                 "unpriced_reasons": [],
             },
@@ -164,10 +164,13 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
         assert "W44" in answer and "26.10.26" in answer
         assert "W43" in answer and "19.10.26" in answer
         assert "2026" not in answer.split("Notowanie:")[0]
-        assert "+120,50" in answer
+        assert "C EUR USD" in answer and "T" in answer
+        assert "W44 26.10.26 +1235 -10 -20 +1204" in answer
+        assert "1 235" not in answer
         assert "EUR" in answer and "USD" in answer
         assert "PLN" not in answer.split("Notowanie:")[-1].split("\n", 1)[-1]
-        assert "-10,25" in answer and "-20,00" in answer
+        assert "+2" in answer and "+3" in answer
+        assert "-10" in answer and "-20" in answer
         assert "UTC" not in answer
     assert "12:00 UTC" not in answer
     assert all(markup is None for markup in telegram.markups)
