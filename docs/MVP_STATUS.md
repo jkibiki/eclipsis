@@ -20,7 +20,15 @@ Ostatnia aktualizacja: 2026-11-02.
   rekordów. Kopia przed DROP: prywatny `~/eclipsis-backups/` podkatalog
   `pre-drop-legacy-20261102T113728Z/database.dump`, 310189 bajtów, tryb 0600;
   dump z kontenera PostgreSQL i `pg_restore --list` OK. Bez live LLM i wysyłki
-  Telegram. Wdrożenie i potwierdzenie produkcyjnego schematu: oczekujące.
+  Telegram. Commit runtime `55cb3aa` wypchnięty; CI full
+  [41439110305](https://github.com/jakubskibicki/eclipsis/actions/runs/41439110305)
+  — success (PostgreSQL / Python 3.11 i 3.12). Deploy
+  [41439110454](https://github.com/jakubskibicki/eclipsis/actions/runs/41439110454)
+  — success; SSH: `2026-11-02T11:46:43Z SUCCESS deployed 55cb3aa`, zgodny pełny
+  SHA checkoutu i znacznika. Produkcyjny schemat ma 10 tabel, bez obu legacy;
+  wszystkie aktywne modele mają tabele. `/health`, `/db-check`, `/instruments`,
+  `/portfolio`, `/portfolio/fx-impact` — HTTP 200; bot `active`.
+  Nieśledzone pliki i prywatna konfiguracja Pi zachowane.
 
 - 2026-11-02: audyt routingu NL: oryginalne zapytanie (limit 1000 znaków,
   redakcja sekretów), wspólne ID, silnik, wynik/rodzaj błędu, metoda/akcje,

@@ -47,6 +47,9 @@ raportów `briefings`. Pole `price_observations` w odpowiedzi raportu FX jest
 listą obserwacji, nie tabelą bazy, i pozostaje bez zmian. Ponowne uruchomienie
 aplikacji nie odtwarza usuniętych tabel.
 
+Po wdrożeniu `55cb3aa` odczyt przez SSH potwierdził 10 aktywnych tabel
+w schemacie `public`, bez `reports` i `price_observations`. API i bot działają.
+
 ## Precyzja finansowa portfela i transakcji
 
 Ilości i ceny jednostkowe przyjmują najwyżej cztery miejsca po przecinku:
