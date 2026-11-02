@@ -1,6 +1,6 @@
 # Źródła danych
 
-> **Status:** przewodnik projektowy. Eclipsis nie ma jeszcze implementacji konektorów ani wybranego dostawcy. Przykłady pokazują możliwe integracje; przed użyciem sprawdź aktualne limity, licencje, dostępność symboli i zasady redystrybucji danych. Nie traktuj danych z nieoficjalnych źródeł jako notowań w czasie rzeczywistym.
+> **Status:** opis wdrożonych zachowań (sekcja Stooq) oraz przewodnik projektowy z przykładami integracji. Przed użyciem przykładów sprawdź aktualne limity, licencje, dostępność symboli i zasady redystrybucji danych. Nie traktuj danych z nieoficjalnych źródeł jako notowań w czasie rzeczywistym.
 
 ## Zasady wyboru i obsługi źródeł
 

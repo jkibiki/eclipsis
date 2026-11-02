@@ -22,7 +22,15 @@ Ostatnia aktualizacja: 2026-11-02.
   w 3,53 s (fallback przetestowany z mockiem). Generator propozycji z produkcyjnych
   logów wykonał tylko odczyt, wynik pusty. Worktree i patch usunięte.
   Bez testowej wysyłki Telegram ani zmian danych użytkownika.
-  Wdrożenie i CI PostgreSQL: oczekujące.
+  Runtime `c62fb9f` wypchnięty; CI full
+  [41451660410](https://github.com/jakubskibicki/eclipsis/actions/runs/41451660410)
+  — success (PostgreSQL / Python 3.11 i 3.12). Deploy
+  [41451660379](https://github.com/jakubskibicki/eclipsis/actions/runs/41451660379)
+  — success; SSH: `2026-11-02T13:20:16Z SUCCESS deployed c62fb9f`, zgodny pełny
+  SHA checkoutu i znacznika. Bot `active`, `/health` i `/db-check` OK;
+  efektywne `OLLAMA_MODEL=qwen2.5:1.5b`, `TELEGRAM_INTENT_LOCAL_TIMEOUT=60`.
+  Live na wdrożonym kodzie: cztery aliasy OK; wynik tygodniowy z Ollamy
+  poprawny w 4,64 s, bez Gemini i bez wykonania decyzji.
 
 - 2026-11-02: usunięcie nieużywanych modeli `Report` / `PriceObservation`
   i zależności ochrony kasowania/testów. Historia cen nadal w `price_history`,
