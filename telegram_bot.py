@@ -25,7 +25,7 @@ from services.llm import LocalLLMService, WebSearchEngine, llm_factory, web_sear
 from services.llm.base import ServiceError
 from services.llm.factory import GeminiIntentLLM
 from services.llm.usage_limit import DailyUsageLimiter, LIMIT_TIMEZONE
-from services.logging_config import get_logger, request_id, setup_logging
+from services.logging_config import get_logger, log_routing_event, request_id, setup_logging
 from services.telegram_actions import (
     ActionPlan, Clarification, InstrumentSuggestion, IntentDecision, IntentParser,
     MIN_CONFIDENCE, UnknownInstrument, describe_action, is_action_request,
@@ -605,7 +605,12 @@ def handle_message(
                 "action": "nl_alias",
                 "context": {"source_text": _normalize_alias_text(text), "command": alias},
             })
+            log_routing_event(text, "alias", "decided", command=alias)
             text = alias
+        else:
+            report_kind = _currency_report_intent(text)
+            if report_kind is not None:
+                log_routing_event(text, "currency_report", "decided", command=f"/{report_kind}")
     command = text.strip().split(maxsplit=1)[0].split("@", maxsplit=1)[0].lower()
     logger.info("Telegram command", extra={
         "action": "command", "context": {"command": command, "update_id": message.get("message_id")},
@@ -815,10 +820,17 @@ def _propose_natural_action(
             intent_llm = None
             if use_llm:
                 engine = os.getenv("TELEGRAM_INTENT_LLM_ENGINE", "ollama").strip().lower()
-                intent_llm = llm or llm_factory(
-                    engine=engine, json_output=True,
-                    timeout=float(os.getenv("TELEGRAM_INTENT_LOCAL_TIMEOUT", "15")),
-                )
+                try:
+                    intent_llm = llm or llm_factory(
+                        engine=engine, json_output=True,
+                        timeout=float(os.getenv("TELEGRAM_INTENT_LOCAL_TIMEOUT", "15")),
+                    )
+                except Exception as error:
+                    log_routing_event(
+                        text, engine, "failed", stage="configuration",
+                        error_type=type(error).__name__, error_kind=getattr(error, "kind", None),
+                    )
+                    raise
             parser = IntentParser(intent_llm, fallback=GeminiIntentLLM() if use_llm else None)
         plan = parser.parse(text)
         if isinstance(plan, IntentDecision):

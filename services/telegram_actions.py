@@ -5,12 +5,14 @@ import re
 from decimal import Decimal
 from types import MappingProxyType
 from typing import Literal
+from time import perf_counter
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from schemas import Currency, Price, Quantity, SYMBOL_PATTERN
 from services.llm.base import LocalLLMService, ServiceError
-from services.logging_config import get_logger
+from services.logging_config import get_logger, log_routing_event, request_id
 
 MIN_CONFIDENCE = 0.85
 MAX_INPUT_LENGTH = 1000
@@ -321,28 +323,88 @@ class IntentParser:
         self.fallback = fallback
 
     def parse(self, text: str) -> ActionPlan | IntentDecision:
+        routing_id = request_id.get() or uuid4().hex
         if not 0 < len(text) <= MAX_INPUT_LENGTH or text.lstrip().startswith("/"):
+            log_routing_event(text, "validation", "rejected", routing_id=routing_id)
             raise Clarification("Podaj krótkie polecenie (maks. 1000 znaków).")
-        price_intent = _price_refresh_intent(text)
-        if price_intent is not None:
-            return price_intent
-        plan = deterministic_plan(text)
+        try:
+            plan = _price_refresh_intent(text) or deterministic_plan(text)
+        except ValueError as error:
+            log_routing_event(
+                text, "deterministic", "failed", routing_id=routing_id,
+                error_type=type(error).__name__,
+            )
+            raise
         if plan is not None:
+            self._log_decision(text, "deterministic", plan, routing_id)
             return plan
         if self.llm is None:
+            log_routing_event(text, "deterministic", "unmatched", routing_id=routing_id)
             raise Clarification(
                 "Doprecyzuj polecenie, np. „dodaj PKO do watcha” lub "
                 "„kupiłem 5 akcji PKO po 51,20 PLN”. Możesz też użyć /ask lub /portfolio."
             )
         try:
-            return self._model_plan(self.llm, text)
+            return self._audited_model_plan(self.llm, text, routing_id, "primary")
         except (ServiceError, ValueError) as error:
             if self.fallback is None:
                 raise
             get_logger("llm").warning("Local intent failed; trying cloud interpreter", extra={
                 "action": "fallback", "context": {"error_type": type(error).__name__},
             })
-            return self._model_plan(self.fallback, text)
+            return self._audited_model_plan(self.fallback, text, routing_id, "fallback")
+
+    @staticmethod
+    def _log_decision(text, engine, plan, routing_id, **details):
+        clarification = (
+            plan.confidence < MIN_CONFIDENCE or bool(plan.missing_fields)
+            or isinstance(plan, IntentDecision) and plan.intent == "clarify"
+        )
+        if isinstance(plan, IntentDecision):
+            try:
+                plan.check_ready()
+            except Clarification:
+                clarification = True
+        log_routing_event(
+            text, engine, "clarification" if clarification else "decided",
+            routing_id=routing_id, confidence=plan.confidence,
+            method=plan.method if isinstance(plan, IntentDecision) else None,
+            actions=[action.type for action in plan.actions] if isinstance(plan, ActionPlan) else [],
+            requires_confirmation=(plan.requires_confirmation if isinstance(plan, IntentDecision)
+                                   else plan.needs_confirmation),
+            missing_fields=list(plan.missing_fields), **details,
+        )
+
+    def _audited_model_plan(self, model, text, routing_id, stage):
+        started = perf_counter()
+        try:
+            plan = self._model_plan(model, text)
+        except Exception as error:
+            engine, latency = self._log_internal_attempts(model, text, routing_id, stage, started)
+            log_routing_event(
+                text, engine, "failed", routing_id=routing_id, stage=stage,
+                error_type=type(error).__name__, error_kind=getattr(error, "kind", None),
+                latency_ms=latency,
+            )
+            raise
+        engine, latency = self._log_internal_attempts(model, text, routing_id, stage, started)
+        self._log_decision(
+            text, engine, plan, routing_id, stage=stage,
+            latency_ms=latency,
+        )
+        return plan
+
+    @staticmethod
+    def _log_internal_attempts(model, text, routing_id, stage, started):
+        attempts = getattr(model, "last_attempts", [])
+        for attempt in attempts[:-1]:
+            log_routing_event(
+                text, outcome="failed", routing_id=routing_id, stage=stage, **attempt,
+            )
+        if attempts:
+            return attempts[-1]["engine"], attempts[-1]["latency_ms"]
+        engine = getattr(model, "engine", None) or getattr(model, "primary", None) or type(model).__name__
+        return engine, round((perf_counter() - started) * 1000)
 
     @staticmethod
     def _model_plan(model, text):

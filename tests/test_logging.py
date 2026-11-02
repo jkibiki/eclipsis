@@ -1,3 +1,4 @@
+import json
 import logging
 import threading
 from collections.abc import Generator
@@ -100,6 +101,21 @@ def test_redact_keeps_regular_text() -> None:
     assert redact(text) == text
 
 
+def test_redact_preserves_structured_json_and_complete_quoted_secrets():
+    payload = {
+        "query": "pokaz portfolio api_key=private'value",
+        "nested": [{"password": "hidden value"}],
+    }
+
+    redacted = redact(json.dumps(payload))
+
+    assert json.loads(redacted) == {
+        "query": "pokaz portfolio api_key=***",
+        "nested": [{"password": "***"}],
+    }
+    assert "private" not in redacted and "hidden" not in redacted
+
+
 # ============================================================================
 # Configuration
 # ============================================================================
@@ -195,6 +211,30 @@ def test_database_handler_writes_entries(
     assert entry.endpoint == "POST /portfolio"
     assert entry.exception is None
     assert abs(entry.timestamp - utcnow()) < timedelta(minutes=1)
+
+
+def test_routing_audit_persists_redacted_query_and_engine(db_handler, db, monkeypatch):
+    from services.logging_config import get_logger as component_logger, log_routing_event
+
+    monkeypatch.setenv("ROUTING_TEST_API_KEY", SECRET)
+    logger = component_logger("routing")
+    logger.addHandler(db_handler)
+    try:
+        log_routing_event(
+            f"pokaz portfolio api_key={SECRET}", "ollama", "decided",
+            routing_id="routing-test", method="portfolio.list",
+        )
+    finally:
+        logger.removeHandler(db_handler)
+    db_handler.flush()
+
+    entry = db.scalars(select(Log).where(Log.user_action == "telegram.nl_routing")).one()
+    event = json.loads(entry.message)
+    assert event["query"] == "pokaz portfolio api_key=***"
+    assert event["engine"] == "ollama"
+    assert event["outcome"] == "decided"
+    assert event["request_id"] == "routing-test"
+    assert SECRET not in entry.message
 
 
 def test_database_handler_stores_redacted_traceback(

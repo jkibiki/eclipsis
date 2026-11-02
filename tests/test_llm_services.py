@@ -850,24 +850,41 @@ def test_structured_and_environment_redaction_cover_password_and_access_key_alia
     assert all(value == "***" for value in json.loads(output)["context"].values())
 
 
-def test_rotating_component_logs_are_separate_and_setup_is_idempotent(tmp_path, monkeypatch):
+@pytest.mark.parametrize("database_enabled", [False, True])
+def test_rotating_component_logs_are_separate_and_setup_is_idempotent(
+    tmp_path, monkeypatch, database_enabled, db, session_factory,
+):
+    from sqlalchemy import select
+    from logging_config import DatabaseLogHandler
+    from models import Log
+
     monkeypatch.setenv("LOG_DIR", str(tmp_path))
     monkeypatch.setenv("LOG_LEVEL", "DEBUG")
     monkeypatch.setenv("LOG_FORMAT", "json")
-    names = ["eclipsis.ai", "eclipsis.ai.llm", "eclipsis.ai.web_search", "eclipsis.ai.bot"]
+    monkeypatch.setenv("LOG_TO_DB", str(database_enabled).lower())
+    monkeypatch.setattr(
+        "services.logging_config.DatabaseLogHandler",
+        lambda: DatabaseLogHandler(session_factory=session_factory),
+    )
+    names = ["eclipsis.ai", "eclipsis.ai.llm", "eclipsis.ai.web_search", "eclipsis.ai.bot",
+             "eclipsis.ai.routing"]
     previous = [(logging.getLogger(name), logging.getLogger(name).handlers[:],
                  logging.getLogger(name).level, logging.getLogger(name).propagate) for name in names]
     try:
         setup_logging()
         setup_logging()
-        for component in ("llm", "web_search", "bot"):
+        for component in ("llm", "web_search", "bot", "routing"):
             get_logger(component).info(component, extra={"action": "test"})
-        for component in ("llm", "web_search", "bot"):
+        for component in ("llm", "web_search", "bot", "routing"):
             lines = (tmp_path / f"{component}.log").read_text().splitlines()
             assert len(lines) == 1
             assert json.loads(lines[0])["component"] == component
             handler = get_logger(component).handlers[0]
             assert handler.maxBytes > 0 and handler.backupCount == 3
+        for handler in get_logger("routing").handlers:
+            handler.flush()
+        stored = list(db.scalars(select(Log).where(Log.logger_name == "eclipsis.ai.routing")))
+        assert len(stored) == int(database_enabled)
     finally:
         for logger, handlers, level, propagate in previous:
             for handler in logger.handlers:

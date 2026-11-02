@@ -122,7 +122,54 @@ not represent an API call or measured historical token usage.
 See [LLM_ARCHITECTURE.md](LLM_ARCHITECTURE.md) for the budget heuristic,
 deployment, baseline and limits of billing accuracy.
 
-### Gemini / Telegram component logs
+### Natural-language routing audit
+
+Authorized private Telegram requests record their original text (after trimming,
+up to 1000 characters) and the engine that decided or failed. Slash commands and
+unauthorized/group messages are excluded. Secrets in queries are redacted; full
+model responses and prompts are not included in the routing audit.
+
+Events use logger `eclipsis.ai.routing`, `action=nl_routing` and
+`user_action=telegram.nl_routing`. The bot writes them to `logs/routing.log`
+(5 MB, 3 backups, under `LOG_DIR`) and to the existing `logs` table when
+`LOG_TO_DB=true` (the production default). No new table or schema migration is
+needed. The managed `deploy/94-routing-audit.conf` drop-in explicitly enables
+database delivery for the host bot, which otherwise defaults to development.
+The message is JSON, so routing fields survive database persistence:
+
+- `request_id`: common to all engine attempts for one parsed query;
+- `query`, `query_truncated`, `engine`, `outcome`;
+- `stage`: `primary`, `fallback`, or `configuration` for model paths;
+- `method` or `actions`, `confidence`, `requires_confirmation`, `missing_fields`
+  for parsed decisions;
+- `error_type`, `error_kind` for failures; `latency_ms` for model attempts.
+
+Engines include `alias`, `currency_report`, `deterministic`, `ollama`,
+`lm_studio`, and `gemini`. Outcomes distinguish `decided`, `clarification`,
+`unmatched`, `rejected`, and `failed`. Internal local-engine fallback is also
+recorded: an Ollama failure followed by LM Studio success names both engines.
+Low-confidence or incomplete results do not trigger extra fallback calls.
+A routing decision is not proof that the requested operation was executed;
+writes still require the existing confirmation flow.
+
+```sql
+SELECT timestamp, level, message::json ->> 'request_id' AS request_id,
+       message::json ->> 'query' AS query,
+       message::json ->> 'engine' AS engine,
+       message::json ->> 'outcome' AS outcome
+FROM logs
+WHERE user_action = 'telegram.nl_routing'
+ORDER BY timestamp DESC, id DESC
+LIMIT 100;
+```
+
+The audit contains user-supplied financial queries. Treat the database, backups
+and log files as private. File rotation does not delete database rows: no new
+automatic database-retention policy is introduced. Database delivery is
+best-effort through the existing asynchronous queue; failures never block
+routing, and the rotating file remains available.
+
+### Gemini / Telegram request logs
 
 The bot writes structured events to `logs/web_search.log` separately from
 the API logs. Every received Gemini HTTP response records `context.http_status`,

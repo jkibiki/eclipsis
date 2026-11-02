@@ -8,8 +8,9 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler, TimedRotatingFileHandler
 from pathlib import Path
+from uuid import uuid4
 
-from logging_config import redact
+from logging_config import DatabaseLogHandler, PRODUCTION_ENVIRONMENTS, _env_bool, redact
 
 
 request_id: ContextVar[str | None] = ContextVar("ai_request_id", default=None)
@@ -89,6 +90,21 @@ def get_logger(component: str) -> logging.Logger:
     return logging.getLogger(f"eclipsis.ai.{component}")
 
 
+def log_routing_event(query: str, engine: str, outcome: str, *, routing_id=None, **details):
+    identifier = routing_id or request_id.get() or uuid4().hex
+    data = _redact({
+        "request_id": identifier, "query": query[:1000],
+        "query_truncated": len(query) > 1000,
+        "engine": engine, "outcome": outcome, **details,
+    })
+    get_logger("routing").log(
+        logging.WARNING if outcome == "failed" else logging.INFO,
+        json.dumps(data, ensure_ascii=False),
+        extra={"action": "nl_routing", "user_action": "telegram.nl_routing",
+               "request_id": identifier, "context": data},
+    )
+
+
 def setup_logging() -> None:
     """Idempotently configure only the AI/bot logger tree."""
     level = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -116,7 +132,7 @@ def setup_logging() -> None:
     errors.setLevel(logging.ERROR)
     errors.setFormatter(ErrorFormatter())
     parent.addHandler(errors)
-    for component in ("llm", "web_search", "bot"):
+    for component in ("llm", "web_search", "bot", "routing"):
         logger = get_logger(component)
         logger.setLevel(level)
         logger.propagate = True
@@ -129,6 +145,11 @@ def setup_logging() -> None:
         )
         handler.setFormatter(ComponentFormatter(log_format == "json"))
         logger.addHandler(handler)
+        if component == "routing" and _env_bool(
+            "LOG_TO_DB", os.getenv("ENVIRONMENT", "development").strip().lower()
+            in PRODUCTION_ENVIRONMENTS,
+        ):
+            logger.addHandler(DatabaseLogHandler())
     # Telegram URLs and browser wire traces can contain credentials.
     for name in ("httpx", "httpcore", "selenium", "urllib3"):
         logging.getLogger(name).setLevel(logging.WARNING)

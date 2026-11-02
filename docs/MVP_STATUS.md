@@ -2,6 +2,28 @@
 
 Ostatnia aktualizacja: 2026-11-02.
 
+- 2026-11-02: audyt routingu NL: oryginalne zapytanie (limit 1000 znaków,
+  redakcja sekretów), wspólne ID, silnik, wynik/rodzaj błędu, metoda/akcje,
+  confidence, potwierdzenie i latency. Alias/deterministic oraz próby lokalne,
+  wewnętrzny fallback lokalny i fallback Gemini zapisują się w `routing.log`
+  i istniejącej tabeli `logs` (`user_action=telegram.nl_routing`), bez nowej
+  tabeli/migracji. Brak zapisu treści nieautoryzowanych/grupowych wiadomości.
+  Drop-in `94-routing-audit.conf` włącza `LOG_TO_DB=true` dla hostowego bota.
+  Redakcja JSON zachowuje strukturę; błędy zapisu DB nie blokują routingu.
+  Audyt tabel Pi (READ ONLY, 12 tabel): `reports` pusta i bez konsumentów,
+  `price_observations` pusta legacy z kontrolą kasowania, `transactions` pusta,
+  ale aktywna przez CRUD. Szczegóły w `DATABASE_SCHEMA.md`; bez DROP/zmian danych.
+  Testy lokalne Windows Python 3.13 / SQLite: moduły routingu/logowania/LLM
+  — 447 passed; po strukturalnej redakcji moduły logging/LLM — 140 passed.
+  Końcowa regresja Windows: 1335 passed, 1 deselected; pominięto moduły backupu,
+  CI/deploy wymagające POSIX i znany test preview ze ścieżką POSIX.
+  Pi Python 3.13.5 / izolowany SQLite: dokładny diff na bazie produkcyjnego
+  `17605fb`, tymczasowy worktree, `python -m pytest
+  --ignore=tests/test_database_backup.py -q --disable-warnings --tb=short`
+  — 1425 passed (103,30 s); worktree i patch usunięte. Bez live LLM,
+  testowej wysyłki Telegram ani zmian danych portfela. Wdrożenie przez
+  push/workflow oraz smoke trwałego zapisu: oczekujące na potwierdzenie.
+
 - 2026-11-02: diagnoza `/fx` przez SSH na Pi (`6511b38`): okres wpływu
   30.10–02.11 korzystał na obu granicach z kursów NBP 30.10, a nagłówek
   pokazywał dzienną zmianę 29.10–30.10. Zerowy FX był prawidłowy; niespójny

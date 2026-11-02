@@ -170,6 +170,78 @@ def test_intent_decision_fallback_on_local_failure_only(reply):
     assert len(local.calls) == len(cloud.calls) == 1
 
 
+def test_routing_audit_records_failed_engine_and_fallback_decision(caplog):
+    local = Model(ServiceError("local timeout", "timeout"))
+    local.engine = "ollama"
+    cloud = Model(model_decision())
+    cloud.engine = "gemini"
+    query = "Przedstaw stan moich inwestycji"
+
+    with caplog.at_level("INFO", logger="eclipsis.ai.routing"):
+        IntentParser(local, fallback=cloud).parse(query)
+
+    events = [json.loads(record.message) for record in caplog.records
+              if record.name == "eclipsis.ai.routing"]
+    assert [(event["engine"], event["outcome"]) for event in events] == [
+        ("ollama", "failed"), ("gemini", "decided"),
+    ]
+    assert all(event["query"] == query for event in events)
+    assert events[0]["request_id"] == events[1]["request_id"]
+    assert events[0]["request_id"]
+    assert events[0]["error_type"] == "ServiceError"
+    assert events[0]["error_kind"] == "timeout"
+    assert events[1]["method"] == "portfolio.list"
+
+
+def test_routing_audit_names_actual_local_fallback_engine(monkeypatch, caplog):
+    monkeypatch.setitem(
+        LOCAL_LLM_ENGINES, "ollama", lambda: Model(ServiceError("offline", "connection")),
+    )
+    monkeypatch.setitem(LOCAL_LLM_ENGINES, "lm_studio", lambda: Model(model_decision()))
+    monkeypatch.setenv("LOCAL_LLM_FALLBACK", "lm_studio")
+    parser = IntentParser(llm_factory(engine="ollama"))
+
+    with caplog.at_level("INFO", logger="eclipsis.ai.routing"):
+        parser.parse("Przedstaw stan moich inwestycji")
+
+    events = [json.loads(record.message) for record in caplog.records
+              if record.name == "eclipsis.ai.routing"]
+    assert [(event["engine"], event["outcome"]) for event in events] == [
+        ("ollama", "failed"), ("lm_studio", "decided"),
+    ]
+    assert len({event["request_id"] for event in events}) == 1
+
+
+@pytest.mark.parametrize("reply,outcome", [
+    (model_decision(confidence=0.4), "clarification"),
+    (model_decision(intent="ask", method="ask.query"), "clarification"),
+    ("invalid JSON", "failed"),
+])
+def test_routing_audit_distinguishes_clarification_from_invalid_response(caplog, reply, outcome):
+    with caplog.at_level("INFO", logger="eclipsis.ai.routing"):
+        try:
+            IntentParser(Model(reply)).parse("Przedstaw stan moich inwestycji")
+        except ValueError:
+            assert outcome == "failed"
+
+    event, = [json.loads(record.message) for record in caplog.records
+              if record.name == "eclipsis.ai.routing"]
+    assert event["outcome"] == outcome
+
+
+def test_routing_audit_records_both_engine_failures(caplog):
+    parser = IntentParser(Model("invalid JSON"), fallback=Model(ServiceError("offline", "connection")))
+    with caplog.at_level("INFO", logger="eclipsis.ai.routing"):
+        with pytest.raises(ServiceError):
+            parser.parse("Przedstaw stan moich inwestycji")
+
+    events = [json.loads(record.message) for record in caplog.records
+              if record.name == "eclipsis.ai.routing"]
+    assert [event["stage"] for event in events] == ["primary", "fallback"]
+    assert all(event["outcome"] == "failed" for event in events)
+    assert len({event["request_id"] for event in events}) == 1
+
+
 @pytest.mark.parametrize("overrides", [
     {"confidence": 0.4},
     {"missing_fields": ["args.selection"], "method": "daily.run"},

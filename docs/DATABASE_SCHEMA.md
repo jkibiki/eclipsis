@@ -6,6 +6,35 @@
 
 Model wspiera codzienny briefing Telegram, portfolio-aware Q&A oraz pamięć rozmów i tez. Portfel jest źródłem kontekstu. Istniejące `portfolios`, `transactions`, `watched_instruments`, `price_observations`, `price_history`, `reports` i `logs` pozostają bez zmian w tym PR. Nazwy docelowe poniżej wymagają późniejszego mapowania/migracji, a nie równoległego wdrożenia dwóch źródeł prawdy.
 
+## Audyt aktualnej bazy (2026-11-02)
+
+Sprawdzone przez SSH na Pi: schemat `public`, dokładne `COUNT(*)` w transakcji
+READ ONLY oraz odwołania w kodzie. Liczności są jednorazowym pomiarem, nie
+bieżącym monitoringiem. Produkcja ma 12 tabel; większość nazw w docelowym
+szkicu poniżej nie oznacza istniejących tabel.
+
+| Tabela | Wiersze | Stan i wykorzystanie |
+|---|---:|---|
+| `instruments` | 26 | Aktywny katalog, API, ceny i briefingi |
+| `portfolios` | 14 | Aktywny portfel, wyceny i kontekst |
+| `watched_instruments` | 1 | Aktywna watchlista |
+| `price_history` | 523 | Aktywna historia notowań dostawców i FX |
+| `briefings` | 241 | Aktywne artefakty i historia briefingów |
+| `briefing_instruments` | 422 | Aktywne powiązania/snapshoty briefingów |
+| `api_usage` | 18 | Aktywne liczniki i blokada rejestru Gemini |
+| `gemini_usage_events` | 311 | Aktywny audyt prób Gemini i budżetu Search |
+| `logs` | 1920 | Aktywne logi aplikacji; także audyt routingu NL |
+| `transactions` | 0 | Pusta, ale aktywna: CRUD `/transactions`, aktualizacja portfela, ochrona historii |
+| `price_observations` | 0 | Legacy OHLC: brak produkcyjnego zapisu/odczytu cen; nadal sprawdzana przy usuwaniu instrumentu |
+| `reports` | 0 | Nieaktywny model `Report`: brak produkcyjnych czytelników/pisarzy; treści briefingów są w `briefings` |
+
+Kandydat do późniejszego usunięcia: `reports`. `price_observations` wymaga
+wcześniejszego usunięcia zależności w ochronie kasowania i testach oraz
+sprawdzenia innych instalacji pod kątem danych historycznych. `transactions`
+nie jest nieużywaną tabelą tylko dlatego, że obecnie nie ma w niej rekordów.
+Nie wykonano `DROP`, migracji ani czyszczenia danych; sama zmiana modeli ORM
+nie usuwa tabel, a pozostawiony model odtworzyłby usuniętą tabelę przy starcie.
+
 ## Precyzja finansowa portfela i transakcji
 
 Ilości i ceny jednostkowe przyjmują najwyżej cztery miejsca po przecinku:

@@ -11,6 +11,7 @@ Environment variables (all optional, read from the process or `.env`):
 - ``LOG_FILE``: overrides the file path; an empty value disables file logging.
 """
 
+import json
 import logging
 import logging.handlers
 import os
@@ -75,9 +76,29 @@ _REDACTION_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 
 def redact(text: str) -> str:
     """Mask passwords, tokens and credentials embedded in ``text``."""
+    if text.lstrip().startswith(("{", "[")):
+        try:
+            value = json.loads(text)
+            return json.dumps(_redact_json(value), ensure_ascii=False)
+        except (ValueError, RecursionError):
+            pass
     for pattern, replacement in _REDACTION_PATTERNS:
         text = pattern.sub(replacement, text)
     return text
+
+
+def _redact_json(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: REDACTED if re.search(_SENSITIVE_KEY, key, re.IGNORECASE)
+            else _redact_json(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_json(item) for item in value]
+    if isinstance(value, str):
+        return redact(value)
+    return value
 
 
 class SensitiveDataFilter(logging.Filter):

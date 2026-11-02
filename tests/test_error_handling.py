@@ -183,7 +183,8 @@ def test_ollama_preflight_invalid_model_and_health_check():
 
 def test_errors_are_written_to_daily_rotated_json_log(tmp_path, monkeypatch):
     monkeypatch.setenv("LOG_DIR", str(tmp_path))
-    names = ["eclipsis.ai", "eclipsis.ai.llm", "eclipsis.ai.web_search", "eclipsis.ai.bot"]
+    names = ["eclipsis.ai", "eclipsis.ai.llm", "eclipsis.ai.web_search", "eclipsis.ai.bot",
+             "eclipsis.ai.routing"]
     previous = [(logging.getLogger(name), logging.getLogger(name).handlers[:],
                  logging.getLogger(name).level, logging.getLogger(name).propagate) for name in names]
     try:

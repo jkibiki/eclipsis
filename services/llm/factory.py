@@ -2,6 +2,7 @@
 
 import os
 import math
+from time import perf_counter
 
 from services.logging_config import get_logger
 from .base import LocalLLMService, ServiceError, WebSearchEngine
@@ -95,6 +96,8 @@ class _ConfiguredSearch(WebSearchEngine):
 
 
 class GeminiIntentLLM(LocalLLMService):
+    engine = "gemini"
+
     def format_response(self, text: str, prompt: str) -> str:
         engine = GeminiAPIWebSearchEngine(
             models=[os.getenv("TELEGRAM_INTENT_GEMINI_MODEL", "gemini-3.1-flash-lite")],
@@ -116,13 +119,16 @@ class _ConfiguredLLM(LocalLLMService):
         # Last formatting failure hidden by the raw-text passthrough, for notifications.
         self.last_error: ServiceError | None = None
         self.last_response_from_model = False
+        self.last_attempts = []
 
     def format_response(self, text: str, prompt: str) -> str:
         self.last_error = None
         self.last_response_from_model = False
+        self.last_attempts = []
         for name in dict.fromkeys((self.primary, self.fallback)):
             if not name or name == "none":
                 continue
+            started = perf_counter()
             try:
                 adapter = _create(LOCAL_LLM_ENGINES, name)
                 if isinstance(adapter, OllamaLLMService) and self.timeout is not None:
@@ -131,9 +137,16 @@ class _ConfiguredLLM(LocalLLMService):
                     adapter.json_output = self.json_output
                 answer = adapter.format_response(text, prompt)
                 self.last_response_from_model = True
+                self.last_attempts.append({
+                    "engine": name, "latency_ms": round((perf_counter() - started) * 1000),
+                })
                 return answer
             except ServiceError as exc:
                 self.last_error = exc
+                self.last_attempts.append({
+                    "engine": name, "error_type": type(exc).__name__, "error_kind": exc.kind,
+                    "latency_ms": round((perf_counter() - started) * 1000),
+                })
                 get_logger("llm").warning("Formatting unavailable; trying fallback", extra={
                     "action": "fallback", "context": {
                         "engine": name, "error_kind": exc.kind,

@@ -1,3 +1,4 @@
+import json
 import logging
 
 import pytest
@@ -40,6 +41,20 @@ ALIASES = [
     ("  POKAŻ   MI  PORTFEL  DZIŚ?! ", "/exposure"),
     ("  PODAJ  RAPORT  DZIENNY! ", "/daily"),
 ]
+
+
+def test_alias_routing_audit_keeps_original_query_and_command(caplog):
+    query = "  POKAŻ   MI  PORTFEL  DZIŚ?! "
+    with caplog.at_level(logging.INFO, logger="eclipsis.ai.routing"):
+        handle_message(telegram_message(query), 42, ReportBackend(), FakeTelegram())
+
+    events = [json.loads(record.message) for record in caplog.records
+              if record.name == "eclipsis.ai.routing"]
+    assert len(events) == 1
+    assert events[0]["query"] == query.strip()
+    assert events[0]["engine"] == "alias"
+    assert events[0]["outcome"] == "decided"
+    assert events[0]["command"] == "/exposure"
 
 
 @pytest.mark.parametrize("text,command", ALIASES)
