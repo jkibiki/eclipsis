@@ -73,10 +73,11 @@ testy migracji muszą dodatkowo przejść na PostgreSQL.
 zastępuje `portfolios` ani `transactions`. Zdarzenia przechowują typ, symbol,
 ilość/cenę lub kwotę dywidendy, prowizję, podatek, walutę, zapisany kurs do
 waluty bazowej, czas zdarzenia i notatki. `init_db()` tworzy ją przez
-`Base.metadata.create_all`; nie wymaga migracji ani zmiany istniejących danych.
+`Base.metadata.create_all` i addytywnie uzupełnia kolumny kosztów/podatku
+przez `upgrade_portfolio_ledger`.
 
 `services/portfolio_ledger.py` wylicza projekcję FIFO z zapisanych zdarzeń.
-Prowizje i podatki zakupu zwiększają koszt partii; prowizje i podatki sprzedaży
+Prowizje i opłaty przewalutowania zakupu zwiększają koszt partii; opłaty sprzedaży
 zmniejszają wynik realizowany; dywidenda raportuje kwotę netto. Kurs FX jest
 jawnie wymagany dla zdarzeń spoza `BASE_CURRENCY` (domyślnie PLN), a każde
 wyliczenie przelicza wartości historyczne po kursie zapisanym przy zdarzeniu.
@@ -86,8 +87,9 @@ niezależnym źródłem prawdy.
 Księga obsługuje BUY, SELL i DIVIDEND; zaczyna się od pierwszego zakupu,
 bez salda otwarcia. Import CSV opisano w [API](API_ENDPOINTS.md#initial-load-csv).
 Nie wycenia pozycji po aktualnych notowaniach i nie oblicza
-zobowiązania podatkowego — podatek wprowadzany przy zdarzeniu jest zapisaną
-kwotą. Nie obsługuje jeszcze korekt/odwróceń, gotówki, przewalutowania jako
+zobowiązania podatkowego. BUY/SELL nie przyjmują niezerowego podatku rocznego;
+potrącenie dywidendy może być zapisane z wyciągu lub odtworzone z kwoty netto.
+Nie obsługuje jeszcze korekt/odwróceń, gotówki, przewalutowania jako
 osobnego przepływu ani korporacyjnych zmian ilości (split/scalenie). Do czasu
 importu, uzgodnienia i osobnej decyzji o przełączeniu stary interfejs portfela
 pozostaje bez zmian.
@@ -97,6 +99,21 @@ Jeśli takie wpisy już istnieją, aktualizacja przerywa się bez ich usuwania:
 wymagane jest jawne zastąpienie ich historią rzeczywistych zakupów. Nowe tabele
 na SQLite również odrzucają ten typ; dla dawnych tabel SQLite import/API oraz
 projekcja odrzucają go, bez automatycznej przebudowy tabel.
+
+Prowizja API `commission_amount` jest przechowywana w dawnej kolumnie
+`fee_amount`; jej waluta i kurs mają nowe nullable kolumny
+`commission_currency`/`commission_fx_rate_to_base`. Dla wcześniejszych wpisów
+NULL oznacza dotychczasową walutę/kurs zdarzenia. Osobna opłata przewalutowania:
+`fx_fee_amount` (domyślnie 0), `fx_fee_currency` i `fx_fee_rate_to_base`.
+Nie zgadujemy historycznej części kosztu związanej z przewalutowaniem.
+Migracja zachowuje stare kwoty, również wcześniej zapisane podatki BUY/SELL.
+
+`tax_source` rozróżnia `reported` (domyślnie dla dawnych danych) i
+`estimated_from_net`; `withholding_rate` przechowuje stawkę rekonstrukcji.
+Brutto i podatek są zapisywane po rekonstrukcji, netto jest ich różnicą.
+Domyślne 19% obowiązuje jedynie dla wejścia netto w PLN; dla innych walut
+wymagana jest jawna stawka. Zaokrąglenie brutto do groszy nie zastępuje
+dokładnych danych brokera. Szczegóły kontraktu: [API](API_ENDPOINTS.md).
 
 ## Zaimplementowane artefakty briefingów
 

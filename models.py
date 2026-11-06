@@ -116,12 +116,23 @@ class PortfolioLedgerEvent(Base):
     unit_price = Column(Numeric(24, 8), nullable=True)
     gross_amount = Column(Numeric(24, 8), nullable=True)
     fee_amount = Column(Numeric(24, 8), nullable=False, default=0)
+    commission_currency = Column(String(3), nullable=True)
+    commission_fx_rate_to_base = Column(Numeric(24, 12), nullable=True)
+    fx_fee_amount = Column(Numeric(24, 8), nullable=False, default=0)
+    fx_fee_currency = Column(String(3), nullable=True)
+    fx_fee_rate_to_base = Column(Numeric(24, 12), nullable=True)
     tax_amount = Column(Numeric(24, 8), nullable=False, default=0)
+    tax_source = Column(String(24), nullable=False, default="reported")
+    withholding_rate = Column(Numeric(8, 6), nullable=True)
     currency = Column(String(3), nullable=False)
     fx_rate_to_base = Column(Numeric(24, 12), nullable=False, default=1)
     occurred_at = Column(DateTime, nullable=False, index=True)
     notes = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    @property
+    def net_amount(self):
+        return self.gross_amount - self.tax_amount if self.gross_amount is not None else None
 
     __table_args__ = (
         CheckConstraint(
@@ -129,6 +140,15 @@ class PortfolioLedgerEvent(Base):
             name="ck_portfolio_ledger_event_type",
         ),
         CheckConstraint("fee_amount >= 0 AND tax_amount >= 0", name="ck_ledger_costs_nonnegative"),
+        CheckConstraint("fx_fee_amount >= 0", name="ck_ledger_fx_fee_nonnegative"),
+        CheckConstraint(
+            "commission_fx_rate_to_base IS NULL OR commission_fx_rate_to_base > 0",
+            name="ck_ledger_commission_fx_positive",
+        ),
+        CheckConstraint(
+            "fx_fee_rate_to_base IS NULL OR fx_fee_rate_to_base > 0",
+            name="ck_ledger_fx_fee_rate_positive",
+        ),
         CheckConstraint("quantity IS NULL OR quantity > 0", name="ck_ledger_quantity_positive"),
         CheckConstraint("unit_price IS NULL OR unit_price >= 0", name="ck_ledger_price_nonnegative"),
         CheckConstraint("gross_amount IS NULL OR gross_amount > 0", name="ck_ledger_amount_positive"),
@@ -306,6 +326,21 @@ def upgrade_portfolio_ledger(bind):
             connection.execute(text(
                 "LOCK TABLE portfolio_ledger_events IN ACCESS EXCLUSIVE MODE"
             ))
+        columns = {column["name"] for column in inspect(connection).get_columns("portfolio_ledger_events")}
+        additions = {
+            "commission_currency": "VARCHAR(3)",
+            "commission_fx_rate_to_base": "NUMERIC(24,12)",
+            "fx_fee_amount": "NUMERIC(24,8) NOT NULL DEFAULT 0 CHECK (fx_fee_amount >= 0)",
+            "fx_fee_currency": "VARCHAR(3)",
+            "fx_fee_rate_to_base": "NUMERIC(24,12)",
+            "tax_source": "VARCHAR(24) NOT NULL DEFAULT 'reported'",
+            "withholding_rate": "NUMERIC(8,6)",
+        }
+        for name, definition in additions.items():
+            if name not in columns:
+                connection.execute(text(
+                    f"ALTER TABLE portfolio_ledger_events ADD COLUMN {name} {definition}"
+                ))
         if connection.scalar(text(
             "SELECT 1 FROM portfolio_ledger_events "
             "WHERE event_type = 'OPENING_BALANCE' LIMIT 1"

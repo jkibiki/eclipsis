@@ -151,15 +151,48 @@ zaimportować i uzgodnić historię.
 | `GET` | `/portfolio-ledger/events` | Historia (opcjonalny filtr `symbol`) |
 | `GET` | `/portfolio-ledger/summary` | Projekcja historii FIFO w walucie `BASE_CURRENCY` (domyślnie PLN) |
 
-BUY/SELL wymagają `quantity` i `unit_price`; DIVIDEND wymaga
-`gross_amount`. Każde zdarzenie przyjmuje `fee_amount`, `tax_amount`, kod
+BUY/SELL wymagają `quantity` i `unit_price`; DIVIDEND przyjmuje albo
+`net_amount`, albo parę `gross_amount`/`tax_amount`. Każde zdarzenie przyjmuje kod
 `currency` i opcjonalny `fx_rate_to_base`; dla waluty innej niż bazowa kurs jest
 wymagany. Kurs zapisuje się przy zdarzeniu, więc późniejsze zmiany źródeł kursów
 nie zmieniają historycznego wyniku. Kwoty i ceny są w walucie zdarzenia.
 
+Koszty są rozdzielone:
+
+- `commission_amount`, `commission_currency`, `commission_fx_rate_to_base`:
+  prowizja brokera (domyślnie waluta zdarzenia);
+- `fx_fee_amount`, `fx_fee_currency`, `fx_fee_rate_to_base`: jawna opłata
+  przewalutowania; przy dodatniej kwocie waluta jest wymagana.
+
+Kurs kosztu wynosi 1 w walucie bazowej, dziedziczy kurs zdarzenia dla tej samej
+waluty lub wymaga jawnego podania dla innej waluty. Spread zawarty w kursie
+transakcji nie jest automatycznie doliczany jako opłata. Dawne `fee_amount`
+nie jest przyjmowane przez nowe API/CSV; w DB kolumna zachowuje wcześniejsze
+wartości i odpowiada teraz prowizji.
+
+Polska dywidenda w PLN: `net_amount` to wypłata po potrąceniu podatku, przed
+ewentualnymi osobno zapisanymi opłatami. Domyślna stawka wynosi 0.19; system
+liczy `brutto = netto / (1 - stawka)`, zaokrągla brutto do groszy HALF_UP,
+a podatek stanowi różnicę brutto-netto. Odpowiedź zawiera `net_amount`,
+`gross_amount`, `tax_amount`, `withholding_rate` oraz
+`tax_source="estimated_from_net"`. To rekonstrukcja, nie gwarancja zgodności
+z zaokrągleniami brokera. Gdy masz dokładne dane wyciągu, podaj brutto i podatek:
+`tax_source="reported"`. Dla netto w walucie obcej wymagane jest jawne
+`withholding_rate` (np. 0.15); stawka 19% nie jest stosowana automatycznie.
+Netto i brutto/podatek nie mogą być jednocześnie wejściem.
+
+```json
+{"event_type":"DIVIDEND","symbol":"PKO","net_amount":"81.00","currency":"PLN","occurred_at":"2024-08-08T12:00:00+02:00"}
+```
+
 Summary odtwarza ilość i pozostały koszt nabycia FIFO, realizowany wynik netto
-kosztów/podatków sprzedaży oraz dywidendę netto. Koszt zakupu uwzględnia opłaty
-i podatek transakcyjny. Sprzedaż przekraczająca ilość odtworzoną z księgi zwraca
+kosztów sprzedaży oraz dywidendę netto pomniejszoną o osobne opłaty.
+`commissions_base` i `fx_fees_base` pokazują koszty oddzielnie; `fees_base`
+pozostaje ich sumą, już uwzględnioną w wynikach (nie odejmuj jej ponownie).
+Koszt zakupu uwzględnia obie opłaty. BUY/SELL odrzucają niezerowe `tax_amount`:
+nie naliczamy podatku rocznego per transakcja, a wynik nie jest wyliczeniem PIT.
+Starsze wpisy z podatkiem transakcyjnym zachowują wcześniejsze wyliczenie.
+Sprzedaż przekraczająca ilość odtworzoną z księgi zwraca
 `409`; wpisy są append-only (korekta wymaga osobnego zdarzenia korekcyjnego,
 które nie jest jeszcze zaimplementowane). Księga zaczyna się od pierwszego
 zakupu; nie ma salda otwarcia. Ilość może mieć do 8 miejsc po przecinku,
@@ -172,11 +205,12 @@ Szablon z fikcyjnymi danymi: [portfolio-ledger-init.csv](examples/portfolio-ledg
 Zastąp wszystkie przykładowe wiersze własną pełną historią. Format: CSV UTF-8,
 separator przecinek, kropka dziesiętna, daty ISO 8601 z offsetem (zalecane);
 puste opcjonalne komórki oznaczają brak pola. `quantity`/`unit_price` są puste
-dla dywidendy, `gross_amount` dla BUY/SELL. `fee_amount` to nadal pojedyncza
-opłata w walucie zdarzenia; rozdzielenie kosztów przewalutowania jest osobnym,
-jeszcze niewdrożonym rozszerzeniem. BUY/SELL na zwykłym polskim rachunku:
-`tax_amount=0`; rocznego podatku nie wpisuj do każdej sprzedaży. Dywidenda
-nadal wymaga brutto i rzeczywiście potrąconego podatku, nie kwoty netto.
+dla dywidendy, pola brutto/netto dla BUY/SELL. BUY/SELL: `tax_amount` puste
+lub 0; rocznego podatku nie wpisuj do każdej sprzedaży. Szablon zawiera dywidendę
+wprowadzoną netto. Dla wyciągu z brutto i podatkiem pozostaw `net_amount` oraz
+`withholding_rate` puste. API i import korzystają z tej samej walidacji i
+rekonstrukcji podatku. Dostosuj prowizję i koszt przewalutowania do walut
+rzeczywiście pobranych przez brokera, nie doliczaj spreadu po raz drugi.
 
 Na laptopie, w repo na branchu z ledgerem, po instalacji zależności:
 
@@ -189,7 +223,8 @@ python -m scripts.import_portfolio_ledger moja-historia.csv
 python -m scripts.import_portfolio_ledger moja-historia.csv --commit
 ```
 
-Nowa tabela musi już istnieć (utworzona przez `init_db()` podczas wdrożenia);
+Nowa tabela musi już istnieć i mieć aktualne kolumny kosztów
+(utworzone/uzupełnione przez `init_db()` podczas wdrożenia);
 import nie uruchamia migracji. Przed zapisem wykonaj kopię bazy. Domyślny
 dry-run waliduje i wycofuje transakcję, `--commit` zapisuje wszystko atomowo.
 Import wymaga pustej księgi, więc powtórne uruchomienie po zapisie nie dubluje

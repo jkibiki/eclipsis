@@ -281,16 +281,26 @@ class LedgerEventCreate(BaseModel):
     event_type: LedgerEventType
     symbol: str = Field(min_length=1, max_length=20, pattern=SYMBOL_PATTERN)
     quantity: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=8)
-    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=4)
+    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=20, decimal_places=4)
     gross_amount: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=8)
-    fee_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=24, decimal_places=8)
-    tax_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=24, decimal_places=8)
+    net_amount: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=2)
+    withholding_rate: Decimal | None = Field(default=None, ge=0, lt=1, max_digits=8, decimal_places=6)
+    commission_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=24, decimal_places=8)
+    commission_currency: Currency | None = None
+    commission_fx_rate_to_base: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=12)
+    fx_fee_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=24, decimal_places=8)
+    fx_fee_currency: Currency | None = None
+    fx_fee_rate_to_base: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=12)
+    tax_amount: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=8)
     currency: Currency
     fx_rate_to_base: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=12)
     occurred_at: datetime
     notes: str | None = None
 
-    @field_validator("symbol", "currency", "event_type", mode="before")
+    @field_validator(
+        "symbol", "currency", "event_type", "commission_currency", "fx_fee_currency",
+        mode="before",
+    )
     @classmethod
     def normalize_code(cls, value: object) -> object:
         return _normalize_code(value)
@@ -311,8 +321,24 @@ class LedgerEventCreate(BaseModel):
         ):
             if self.quantity is None or self.unit_price is None or self.gross_amount is not None:
                 raise ValueError("trades require quantity and unit_price only")
-        elif self.gross_amount is None or self.quantity is not None or self.unit_price is not None:
-            raise ValueError("dividends require gross_amount only")
+            if self.net_amount is not None or self.withholding_rate is not None or self.tax_amount not in (None, 0):
+                raise ValueError("BUY/SELL cannot include dividend fields or annual income tax")
+        else:
+            if self.quantity is not None or self.unit_price is not None:
+                raise ValueError("dividends cannot include quantity or unit_price")
+            if (self.gross_amount is None) == (self.net_amount is None):
+                raise ValueError("dividends require exactly one of gross_amount or net_amount")
+            if self.net_amount is not None:
+                if self.tax_amount is not None:
+                    raise ValueError("net dividend input cannot also include tax_amount")
+                if self.currency != "PLN" and self.withholding_rate is None:
+                    raise ValueError("foreign net dividends require an explicit withholding_rate")
+            elif self.withholding_rate is not None or self.tax_amount is None:
+                raise ValueError("gross dividends require reported tax_amount, not withholding_rate")
+            elif self.tax_amount > self.gross_amount:
+                raise ValueError("dividend tax cannot exceed gross_amount")
+        if self.fx_fee_amount > 0 and self.fx_fee_currency is None:
+            raise ValueError("fx_fee_currency is required for a conversion fee")
         return self
 
 
@@ -325,8 +351,16 @@ class LedgerEventResponse(BaseModel):
     quantity: Decimal | None
     unit_price: Decimal | None
     gross_amount: Decimal | None
-    fee_amount: Decimal
+    net_amount: Decimal | None
+    commission_amount: Decimal = Field(validation_alias="fee_amount")
+    commission_currency: str | None
+    commission_fx_rate_to_base: Decimal | None
+    fx_fee_amount: Decimal
+    fx_fee_currency: str | None
+    fx_fee_rate_to_base: Decimal | None
     tax_amount: Decimal
+    tax_source: str
+    withholding_rate: Decimal | None
     currency: str
     fx_rate_to_base: Decimal
     occurred_at: datetime
@@ -347,6 +381,8 @@ class LedgerPosition(BaseModel):
     realized_gain_base: Decimal
     dividends_net_base: Decimal
     fees_base: Decimal
+    commissions_base: Decimal
+    fx_fees_base: Decimal
     taxes_base: Decimal
 
 
