@@ -9,12 +9,12 @@ from pydantic import ValidationError
 from briefing.manual_run import inspect_targets
 from main import app
 from prices.service import get_price_provider
-from services.llm.base import ServiceError
+from services.llm.base import LocalLLMService, ServiceError
 from services.llm.factory import LOCAL_LLM_ENGINES, llm_factory
 from services.llm.usage_ledger import current_search_purpose
 from services.telegram_actions import (
     ActionPlan, Clarification, CONFIRMATION_POLICY, IntentDecision, IntentParser,
-    deterministic_plan, prepare_plan,
+    deterministic_plan, prepare_plan, resolve_daily_instrument,
 )
 from telegram_bot import BackendClient, BackendError, Confirmations, handle_callback, handle_message
 from test_telegram_bot import FakeTelegram, callback_for, telegram_message
@@ -26,7 +26,7 @@ CATALOG = [
 ]
 
 
-class Model:
+class Model(LocalLLMService):
     def __init__(self, answer):
         self.answer = answer
         self.calls = []
@@ -88,6 +88,7 @@ def model_decision(**overrides):
     ("portfolio.list", {}, False),
     ("watchlist.list", {}, False),
     ("daily.run", {"selection": "portfolio"}, False),
+    ("daily.run", {"instrument_query": "stooxx banks"}, False),
     ("prices.refresh_now", {}, False),
     ("prices.refresh_yesterday", {}, False),
     ("ask.query", {"question": "Dlaczego kurs spada?"}, False),
@@ -117,6 +118,8 @@ def test_method_policy_overrides_model_confirmation(method, args, expected):
     {"confidence": 1.1},
     {"requires_confirmation": "false"},
     {"method": "daily.run", "args": {"selection": "portfolio /watch PKO"}},
+    {"method": "daily.run", "args": {"selection": "portfolio", "instrument_query": "PKO"}},
+    {"method": "daily.run", "args": {"instrument_query": "   "}},
     {"method": "prices.refresh_now", "args": {"symbol": "PKO"}},
     {"method": "prices.refresh_yesterday", "args": {"date": "2026-10-02"}},
     {"method": "ask.query", "intent": "ask", "args": {"question": 123}},
@@ -317,6 +320,145 @@ def bot(client, monkeypatch):
 def send(bot, text, **kwargs):
     backend, telegram, confirmations = bot
     handle_message(telegram_message(text), 42, backend, telegram, confirmations, **kwargs)
+
+
+@pytest.mark.parametrize("text", ["Daily stooxx banks", "daily stoxx banks", "daily X7PS.MI"])
+@pytest.mark.parametrize("local_failure", [False, True])
+def test_daily_instrument_name_resolves_portfolio_ticker_with_llm(bot, client, monkeypatch, text, local_failure):
+    assert client.post("/instruments", json={
+        "symbol": "X7PS.MI", "name": "Invesco STOXX Europe 600 Optimised Banks UCITS ETF Acc",
+        "asset_type": "ETF", "currency": "EUR",
+    }).status_code == 201
+    assert client.post("/portfolio", json={
+        "symbol": "X7PS.MI", "quantity": "3.8813", "avg_purchase_price": "241.7000",
+        "currency": "EUR",
+    }).status_code == 201
+    selections = []
+    monkeypatch.setattr(
+        "telegram_bot._run_daily_briefing",
+        lambda send_message, *, selection=None: selections.append(selection),
+    )
+    model = Model(ServiceError("Local unavailable", "timeout") if local_failure else '{"symbol":"X7PS.MI"}')
+    cloud = Model('{"symbol":"X7PS.MI"}')
+    send(bot, text, intent_parser=IntentParser(model, fallback=cloud))
+    assert selections == ["X7PS.MI"]
+    assert len(model.calls) == (0 if text == "daily X7PS.MI" else 1)
+    assert len(cloud.calls) == (1 if local_failure and text != "daily X7PS.MI" else 0)
+    if model.calls:
+        source = json.loads(model.calls[0][0])
+        assert source["query"] == text.split(maxsplit=1)[1]
+        assert source["instruments"] == [{
+            "symbol": "X7PS.MI", "name": "Invesco STOXX Europe 600 Optimised Banks UCITS ETF Acc",
+        }]
+    assert bot[2].pending is None
+    assert client.get("/portfolio/X7PS.MI").json()["quantity"] == "3.8813"
+
+
+@pytest.mark.parametrize("query", [
+    "X7PS", "x7ps.mi",
+    "Invesco STOXX Europe 600 Optimised Banks UCITS ETF Acc",
+])
+def test_daily_resolver_joins_catalog_names_to_tracked_symbols(query):
+    catalog = [{
+        "symbol": "X7PS.MI", "name": "Invesco STOXX Europe 600 Optimised Banks UCITS ETF Acc",
+    }]
+    assert resolve_daily_instrument(query, catalog, [], [{"symbol": "X7PS.MI", "name": None}]) == "X7PS.MI"
+    assert resolve_daily_instrument(query, catalog, [{"symbol": "X7PS.MI"}], []) == "X7PS.MI"
+
+
+@pytest.mark.parametrize("query", ["X7PS", "Invesco STOXX Europe 600 Optimised Banks"])
+def test_daily_resolver_rejects_multiple_candidates(query):
+    catalog = [
+        {"symbol": "X7PS.MI", "name": "Invesco STOXX Europe 600 Optimised Banks"},
+        {"symbol": "X7PS.DE", "name": "Invesco STOXX Europe 600 Optimised Banks"},
+    ]
+    with pytest.raises(Clarification, match=r"X7PS.DE, X7PS.MI"):
+        resolve_daily_instrument(query, catalog, [], catalog)
+
+
+@pytest.mark.parametrize("query", ["unknown fund", "stoxx energy", "stooxx", " "])
+def test_daily_resolver_does_not_guess_unmatched_names(query):
+    catalog = [{"symbol": "X7PS.MI", "name": "Invesco STOXX Europe 600 Optimised Banks"}]
+    with pytest.raises(Clarification):
+        resolve_daily_instrument(query, catalog, [], catalog)
+
+
+@pytest.mark.parametrize("answer", [
+    ServiceError("Timeout", "timeout"), "not JSON", "[]", '{"symbol":null}',
+    '{"symbol":"INVENTED"}', '{"symbol":["X7PS.MI"]}',
+    '{"symbol":"X7PS.MI","extra":true}',
+])
+def test_daily_instrument_resolution_falls_back_to_cloud(answer, caplog):
+    catalog = [{"symbol": "X7PS.MI", "name": "Invesco STOXX Europe 600 Banks"}]
+    local = Model(answer)
+    cloud = Model('{"symbol":"X7PS.MI"}')
+    assert resolve_daily_instrument(
+        "stooxx banks", catalog, [], catalog, llm=local, fallback=cloud,
+    ) == "X7PS.MI"
+    assert len(local.calls) == len(cloud.calls) == 1
+    assert local.calls == cloud.calls
+    assert "instrument_resolution" in caplog.text
+
+
+@pytest.mark.parametrize("query", ["STOXX Banks", "banks", "europejskie banki", "stooxx banks"])
+def test_daily_partial_and_semantic_names_use_model(query):
+    catalog = [{"symbol": "X7PS.MI", "name": "Invesco STOXX Europe 600 Banks"}]
+    model = Model('{"symbol":"X7PS.MI"}')
+    cloud = Model(AssertionError("Successful local match must not call cloud"))
+    assert resolve_daily_instrument(query, catalog, [], catalog, llm=model, fallback=cloud) == "X7PS.MI"
+    assert len(model.calls) == 1
+    assert cloud.calls == []
+
+
+def test_daily_instrument_resolution_rejects_both_invalid_model_answers():
+    catalog = [{"symbol": "X7PS.MI", "name": "Invesco STOXX Europe 600 Banks"}]
+    local = Model('{"symbol":"INVENTED"}')
+    cloud = Model('{"symbol":null}')
+    with pytest.raises(Clarification):
+        resolve_daily_instrument("banks", catalog, [], catalog, llm=local, fallback=cloud)
+    assert len(local.calls) == len(cloud.calls) == 1
+
+
+def test_daily_instrument_resolution_does_not_accept_local_passthrough():
+    catalog = [{"symbol": "X7PS.MI", "name": "Invesco STOXX Europe 600 Banks"}]
+    local = Model('{"symbol":"X7PS.MI"}')
+    local.last_response_from_model = False
+    local.last_error = ServiceError("Local unavailable", "timeout")
+    cloud = Model('{"symbol":"X7PS.MI"}')
+    assert resolve_daily_instrument("banks", catalog, [], catalog, llm=local, fallback=cloud) == "X7PS.MI"
+    assert len(local.calls) == len(cloud.calls) == 1
+
+
+def test_daily_resolver_ignores_untracked_names_but_preserves_explicit_catalog_ticker():
+    catalog = [{"symbol": "X7PS.MI", "name": "Invesco STOXX Europe 600 Optimised Banks"}]
+    with pytest.raises(Clarification):
+        resolve_daily_instrument("stoxx banks", catalog, [], [])
+    assert resolve_daily_instrument("x7ps.mi", catalog, [], []) == "X7PS.MI"
+
+
+@pytest.mark.parametrize("text", ["daily unknown fund", "daily stooxx banks"])
+def test_daily_unmatched_name_does_not_start_briefing_or_search(bot, monkeypatch, text):
+    monkeypatch.setattr(
+        "telegram_bot._run_daily_briefing", lambda *args, **kwargs: pytest.fail("Unexpected briefing"),
+    )
+    model = Model(AssertionError("Unknown daily names must not call an LLM"))
+    send(bot, text, intent_parser=IntentParser(model))
+    assert "Podaj dokładny ticker" in bot[1].messages[-1][1]
+    assert model.calls == []
+    assert bot[2].pending is None
+
+
+def test_model_daily_name_resolves_tracked_instrument_before_briefing(bot, client, monkeypatch):
+    assert client.post("/watchlist", json={"symbol": "PKO"}).status_code == 201
+    selections = []
+    monkeypatch.setattr(
+        "telegram_bot._run_daily_briefing",
+        lambda send_message, *, selection=None: selections.append(selection),
+    )
+    model = Model(model_decision(method="daily.run", args={"instrument_query": "PKO BP"}))
+    send(bot, "Przygotuj briefing dla PKO BP", intent_parser=IntentParser(model))
+    assert selections == ["PKO"]
+    assert len(model.calls) == 1
 
 
 def confirm(bot, decision="confirm"):

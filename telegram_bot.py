@@ -32,7 +32,7 @@ from services.logging_config import get_logger, log_routing_event, request_id, s
 from services.telegram_actions import (
     ActionPlan, Clarification, InstrumentSuggestion, IntentDecision, IntentParser,
     MIN_CONFIDENCE, UnknownInstrument, describe_action, is_action_request,
-    prepare_plan,
+    prepare_plan, resolve_daily_instrument,
 )
 
 load_dotenv()
@@ -880,6 +880,13 @@ def _propose_natural_action(
                 if decision.method == "ask.query":
                     # Preserve the user's question rather than a model paraphrase.
                     return f"{command} {text}"
+                if decision.method == "daily.run" and decision.args.get("instrument_query"):
+                    symbol = resolve_daily_instrument(
+                        decision.args["instrument_query"], backend.instruments()["items"],
+                        backend.watchlist()["items"], backend.portfolio()["items"],
+                        llm=parser.llm, fallback=parser.fallback,
+                    )
+                    return f"{command} {symbol}"
                 if decision.method == "daily.run" and decision.args.get("selection"):
                     return f"{command} {decision.args['selection']}"
                 return command

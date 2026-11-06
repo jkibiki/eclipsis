@@ -289,10 +289,28 @@ lokalną. Nieznana/nieobsługiwana metoda przechodzi do pełnego interpretera Ge
 Lokalny model nie tworzy planów zapisu. Zwykłe usuwanie obsługuje oba szyki:
 `usuń BSP z watchlisty` oraz `usuń z watchlisty BSP`, bez wywołania modelu.
 
-Model otrzymuje tylko bieżący tekst i kontrakt, **nie cały portfel**, i zwraca
+Interpreter intencji otrzymuje tylko bieżący tekst i kontrakt, **nie cały portfel**, i zwraca
 wyłącznie JSON. Nie otrzymuje narzędzi, klienta backendu ani prawa do zapisu.
 Interpreter intencji nie tworzy ani nie zgaduje tickerów. Rozpoznawanie
 instrumentu jest osobnym krokiem; każdy zapis wymaga potwierdzenia.
+
+`daily <nazwa instrumentu>` (także `zrób daily dla <nazwa>`) jest rozpoznawane
+deterministycznie, przed LLM. Python łączy symbole portfela i watchlisty z nazwami
+w katalogu. Dokładny ticker, jednoznaczny ticker bez sufiksu lub pełna nazwa
+nie wymagają modelu. Pozostałe frazy, np. `Daily stooxx banks`, rozwiązuje
+osobne wywołanie Ollamy: otrzymuje frazę oraz listę nazw i tickerów z portfela
+i watchlisty (bez ilości i cen), a zwraca JSON `{"symbol":"X7PS.MI"}` lub
+`{"symbol":null}`. Nie ma dopasowania po słowach ani podobieństwie znaków
+w Pythonie. Timeout, błędny JSON, brak dopasowania lub ticker spoza listy
+uruchamiają fallback do Gemini z tą samą listą, bez Google Search.
+Jeden zwrócony ticker z listy wystarcza do uruchomienia daily, bez progu
+confidence i dodatkowego potwierdzenia. Niepowodzenie obu modeli albo
+niejednoznaczne dopasowanie dokładne wymaga podania tickera; briefing nie startuje.
+Jawny pełny ticker z katalogu nadal jest dozwolony. Audyt rozróżnia wywołania
+resolvera etapem `instrument_resolution` i zapisuje docelową komendę.
+Pełny interpreter Gemini może też zwrócić `daily.run` z `args.instrument_query`
+zamiast `args.selection`; nazwa przechodzi przez ten sam resolver.
+Sam briefing nadal korzysta z istniejącej ścieżki `/daily SYMBOL` i jej LLM.
 
 Lokalny interpreter ma osobny limit `TELEGRAM_INTENT_LOCAL_TIMEOUT=60` s,
 uwzględniający zmierzony zimny start modelu na Pi (około 20 s).
