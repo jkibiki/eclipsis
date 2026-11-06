@@ -1,6 +1,40 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-11-02.
+Ostatnia aktualizacja: 2026-11-06.
+
+- 2026-11-06: regresja live roboczego resolvera daily na Pi, izolowany
+  worktree na `c62fb9f`, rzeczywista lista 14 pozycji portfela i 1 watchlisty.
+  Po załadowaniu produkcyjnego `.env` do procesu testowego: 9/9 przypadków
+  poprawnych. Dokładny ticker i pełna nazwa bez LLM (0,035–0,037 s).
+  Rozgrzana Ollama `qwen2.5:1.5b`: `stooxx banks` 4,502 s, powtórnie
+  3,581 s; `stoxx banks` 3,914 s; `europejskie banki` 5,543 s; `banks`
+  4,014 s — wszystkie wskazały `X7PS.MI`. Nieznana nazwa: timeout lokalny
+  60,165 s, rzeczywisty Gemini zwrócił null w 1,034 s; poprawne doprecyzowanie.
+  Wymuszony rzeczywisty lokalny timeout w osobnym adapterze (limit 0,001 s):
+  Gemini wskazał `X7PS.MI` w 0,714 s; końcowa komenda w 0,920 s.
+  Pierwszy przebieg na zimnym modelu przekraczał 60 s; listowy prompt miał
+  około 512 tokenów, a Ollama kontynuowała przetwarzanie po timeoutcie klienta.
+  Fallback tego pierwszego przebiegu nie był miarodajny: brak załadowania
+  `.env` w testowym worktree, nie brak klucza w produkcyjnej konfiguracji.
+  Zestaw nie jest benchmarkiem ogólnej trafności ani dowodem niskiej latencji
+  zimnego startu. Testowano wybór tickera i końcową komendę, nie generowanie
+  briefingu/research. Stan pozycji i watchlisty przed/po identyczny; bez
+  wysyłki Telegram i bez wykonanych briefingów. Worktree usunięty;
+  bez wdrożenia, zmian kodu runtime, konfiguracji ani restartu bota.
+
+- 2026-11-06: robocza obsługa `daily <nazwa>`: dokładne dopasowania bez LLM,
+  pozostałe frazy przez Ollamę z listą nazw i tickerów portfela/watchlisty,
+  fallback Gemini bez Search. Usunięte dopasowanie słów i `SequenceMatcher`.
+  Python akceptuje wyłącznie ticker z przekazanej listy; bez progu confidence
+  i potwierdzenia dla daily. Brak poprawnej odpowiedzi obu modeli zatrzymuje
+  briefing. Audyt modelowego wyboru zapisuje etap `instrument_resolution`.
+  Windows: routing/bot/aliasy 495 passed; po uzupełnieniu testów daily
+  38 passed, cały moduł akcji 200 passed. Pi: dokładny diff czterech plików
+  w tymczasowym worktree na produkcyjnym `c62fb9f`, testy akcji, bota,
+  aliasów, manualnego briefingu i kontraktów — 597 passed (41,74 s).
+  Worktree usunięty. Kontrola sygnatur: 11 zgodnych wywołań; diagnostyka czysta.
+  Bez pełnej regresji, live LLM, testowej wysyłki Telegram ani zmian portfela.
+  Zmiana nie jest wdrożona; aktywny bot na Pi pozostał na `c62fb9f`.
 
 - 2026-11-02: rozszerzone aliasy raportów, `config/aliases.toml` i generator
   propozycji `scripts.suggest_aliases` z logów (bez autoaktywacji i zapisów DB).
