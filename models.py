@@ -104,6 +104,45 @@ class Transaction(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class PortfolioLedgerEvent(Base):
+    """Append-only financial events for the next-generation portfolio ledger."""
+
+    __tablename__ = "portfolio_ledger_events"
+
+    id = Column(Integer, primary_key=True)
+    event_type = Column(String(24), nullable=False, index=True)
+    symbol = Column(String(20), nullable=False, index=True)
+    quantity = Column(Numeric(24, 8), nullable=True)
+    unit_price = Column(Numeric(24, 8), nullable=True)
+    gross_amount = Column(Numeric(24, 8), nullable=True)
+    fee_amount = Column(Numeric(24, 8), nullable=False, default=0)
+    tax_amount = Column(Numeric(24, 8), nullable=False, default=0)
+    currency = Column(String(3), nullable=False)
+    fx_rate_to_base = Column(Numeric(24, 12), nullable=False, default=1)
+    occurred_at = Column(DateTime, nullable=False, index=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('BUY', 'SELL', 'DIVIDEND', 'OPENING_BALANCE')",
+            name="ck_portfolio_ledger_event_type",
+        ),
+        CheckConstraint("fee_amount >= 0 AND tax_amount >= 0", name="ck_ledger_costs_nonnegative"),
+        CheckConstraint("quantity IS NULL OR quantity > 0", name="ck_ledger_quantity_positive"),
+        CheckConstraint("unit_price IS NULL OR unit_price >= 0", name="ck_ledger_price_nonnegative"),
+        CheckConstraint("gross_amount IS NULL OR gross_amount > 0", name="ck_ledger_amount_positive"),
+        CheckConstraint("fx_rate_to_base > 0", name="ck_ledger_fx_positive"),
+        CheckConstraint(
+            "(event_type IN ('BUY', 'SELL', 'OPENING_BALANCE') "
+            "AND quantity IS NOT NULL AND unit_price IS NOT NULL AND gross_amount IS NULL) "
+            "OR (event_type = 'DIVIDEND' AND quantity IS NULL "
+            "AND unit_price IS NULL AND gross_amount IS NOT NULL)",
+            name="ck_ledger_event_fields",
+        ),
+    )
+
+
 class WatchedInstrument(Base):
     """Instrumenty obserwowane (ale nie w portfelu)"""
     __tablename__ = "watched_instruments"

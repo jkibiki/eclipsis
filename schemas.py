@@ -3,7 +3,9 @@ from decimal import Decimal
 from enum import Enum
 from typing import Annotated
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator,
+)
 
 
 CURRENCY_PATTERN = r"^[A-Z]{3}$"
@@ -265,6 +267,94 @@ class TransactionResponse(BaseModel):
 class TransactionListResponse(BaseModel):
     total: int
     items: list[TransactionResponse]
+
+
+class LedgerEventType(str, Enum):
+    BUY = "BUY"
+    SELL = "SELL"
+    DIVIDEND = "DIVIDEND"
+    OPENING_BALANCE = "OPENING_BALANCE"
+
+
+class LedgerEventCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_type: LedgerEventType
+    symbol: str = Field(min_length=1, max_length=20, pattern=SYMBOL_PATTERN)
+    quantity: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=8)
+    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=8)
+    gross_amount: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=8)
+    fee_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=24, decimal_places=8)
+    tax_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=24, decimal_places=8)
+    currency: Currency
+    fx_rate_to_base: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=12)
+    occurred_at: datetime
+    notes: str | None = None
+
+    @field_validator("symbol", "currency", "event_type", mode="before")
+    @classmethod
+    def normalize_code(cls, value: object) -> object:
+        return _normalize_code(value)
+
+    @field_validator("occurred_at")
+    @classmethod
+    def normalize_occurred_at(cls, value: datetime) -> datetime:
+        if value.tzinfo is not None:
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        if value > datetime.now(timezone.utc).replace(tzinfo=None):
+            raise ValueError("event date cannot be in the future")
+        return value
+
+    @model_validator(mode="after")
+    def validate_event_fields(self) -> "LedgerEventCreate":
+        if self.event_type in (
+            LedgerEventType.BUY, LedgerEventType.SELL, LedgerEventType.OPENING_BALANCE,
+        ):
+            if self.quantity is None or self.unit_price is None or self.gross_amount is not None:
+                raise ValueError("trades and opening balances require quantity and unit_price only")
+        elif self.gross_amount is None or self.quantity is not None or self.unit_price is not None:
+            raise ValueError("dividends require gross_amount only")
+        return self
+
+
+class LedgerEventResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_type: LedgerEventType
+    symbol: str
+    quantity: Decimal | None
+    unit_price: Decimal | None
+    gross_amount: Decimal | None
+    fee_amount: Decimal
+    tax_amount: Decimal
+    currency: str
+    fx_rate_to_base: Decimal
+    occurred_at: datetime
+    notes: str | None
+    created_at: datetime
+
+
+class LedgerEventListResponse(BaseModel):
+    total: int
+    items: list[LedgerEventResponse]
+
+
+class LedgerPosition(BaseModel):
+    symbol: str
+    currency: str
+    quantity: Decimal
+    cost_basis_base: Decimal
+    realized_gain_base: Decimal
+    dividends_net_base: Decimal
+    fees_base: Decimal
+    taxes_base: Decimal
+
+
+class LedgerSummaryResponse(BaseModel):
+    base_currency: Currency
+    as_of: datetime
+    positions: list[LedgerPosition]
 
 
 class LogLevel(str, Enum):

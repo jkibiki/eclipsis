@@ -67,6 +67,30 @@ i wymaga jawnej decyzji operatora; nie obcina ich automatycznie. Przed
 wdrożeniem należy wykonać kopię bazy. SQLite nie egzekwuje deklarowanej skali;
 testy migracji muszą dodatkowo przejść na PostgreSQL.
 
+## Równoległa księga portfela v2 (eksperymentalna)
+
+`portfolio_ledger_events` jest nową, addytywną tabelą i na tym etapie nie
+zastępuje `portfolios` ani `transactions`. Zdarzenia przechowują typ, symbol,
+ilość/cenę lub kwotę dywidendy, prowizję, podatek, walutę, zapisany kurs do
+waluty bazowej, czas zdarzenia i notatki. `init_db()` tworzy ją przez
+`Base.metadata.create_all`; nie wymaga migracji ani zmiany istniejących danych.
+
+`services/portfolio_ledger.py` wylicza projekcję FIFO z zapisanych zdarzeń.
+Prowizje i podatki zakupu zwiększają koszt partii; prowizje i podatki sprzedaży
+zmniejszają wynik realizowany; dywidenda raportuje kwotę netto. Kurs FX jest
+jawnie wymagany dla zdarzeń spoza `BASE_CURRENCY` (domyślnie PLN), a każde
+wyliczenie przelicza wartości historyczne po kursie zapisanym przy zdarzeniu.
+Pozostałe ilości i baza kosztowa są odtwarzalne z księgi; nie są drugim
+niezależnym źródłem prawdy.
+
+Pierwsza wersja obsługuje BUY, SELL, DIVIDEND i OPENING_BALANCE. Nie importuje
+starych danych, nie wycenia pozycji po aktualnych notowaniach i nie oblicza
+zobowiązania podatkowego — podatek wprowadzany przy zdarzeniu jest zapisaną
+kwotą. Nie obsługuje jeszcze korekt/odwróceń, gotówki, przewalutowania jako
+osobnego przepływu ani korporacyjnych zmian ilości (split/scalenie). Do czasu
+importu, uzgodnienia i osobnej decyzji o przełączeniu stary interfejs portfela
+pozostaje bez zmian.
+
 ## Zaimplementowane artefakty briefingów
 
 Oprócz poniższego docelowego szkicu `models.py` definiuje już `briefings` i

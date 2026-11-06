@@ -138,6 +138,33 @@ oba końce okresu piątek–poniedziałek mogą używać tego samego kursu piąt
 Wtedy zerowy wpływ FX jest prawidłowy, nawet jeśli dzienna zmiana kursu piątek
 względem czwartku była niezerowa.
 
+### Równoległa księga portfela v2 (eksperymentalna)
+
+Nowe endpointy `/portfolio-ledger/*` używają tabeli `portfolio_ledger_events`
+i nie zmieniają ani nie zasilają automatycznie starego `/portfolio` oraz
+`/transactions`. To pierwszy etap migracji — przed przełączeniem trzeba
+zaimportować i uzgodnić historię.
+
+| Metoda | Ścieżka | Zastosowanie |
+|---|---|---|
+| `POST` | `/portfolio-ledger/events` | Dopisanie BUY, SELL, DIVIDEND lub OPENING_BALANCE |
+| `GET` | `/portfolio-ledger/events` | Historia (opcjonalny filtr `symbol`) |
+| `GET` | `/portfolio-ledger/summary` | Projekcja historii FIFO w walucie `BASE_CURRENCY` (domyślnie PLN) |
+
+BUY/SELL/OPENING_BALANCE wymagają `quantity` i `unit_price`; DIVIDEND wymaga
+`gross_amount`. Każde zdarzenie przyjmuje `fee_amount`, `tax_amount`, kod
+`currency` i opcjonalny `fx_rate_to_base`; dla waluty innej niż bazowa kurs jest
+wymagany. Kurs zapisuje się przy zdarzeniu, więc późniejsze zmiany źródeł kursów
+nie zmieniają historycznego wyniku. Kwoty i ceny są w walucie zdarzenia.
+
+Summary odtwarza ilość i pozostały koszt nabycia FIFO, realizowany wynik netto
+kosztów/podatków sprzedaży oraz dywidendę netto. Koszt zakupu uwzględnia opłaty
+i podatek transakcyjny. Sprzedaż przekraczająca ilość odtworzoną z księgi zwraca
+`409`; wpisy są append-only (korekta wymaga osobnego zdarzenia korekcyjnego,
+które nie jest jeszcze zaimplementowane). Brak danych sprzed początku
+prowadzonej księgi należy reprezentować przez OPENING_BALANCE; nie jest to
+automatyczne odtworzenie historycznej ceny ani wycena rynkowa.
+
 Pozycja zawiera `status`, wybraną `currency`, `fallback_used`,
 `price_observations` i `fx_observations` (rzeczywiste daty, źródła, ceny).
 Przy fallbacku zachowane są także powody nieudanej wyceny ekonomicznej.
