@@ -11,6 +11,7 @@ from prices.service import close_price_provider
 from routes.instruments import router as instruments_router
 from routes.logs import router as logs_router
 from routes.portfolio import router as portfolio_router
+from routes.portfolio_ledger import router as portfolio_ledger_router
 from routes.prices import router as prices_router
 from routes.transactions import router as transactions_router
 from routes.watchlist import router as watchlist_router
@@ -36,6 +37,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(portfolio_router)
+app.include_router(portfolio_ledger_router)
 app.include_router(instruments_router)
 app.include_router(transactions_router)
 app.include_router(prices_router)

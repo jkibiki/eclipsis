@@ -138,6 +138,146 @@ oba końce okresu piątek–poniedziałek mogą używać tego samego kursu piąt
 Wtedy zerowy wpływ FX jest prawidłowy, nawet jeśli dzienna zmiana kursu piątek
 względem czwartku była niezerowa.
 
+### Równoległa księga portfela v2 (eksperymentalna)
+
+Nowe endpointy `/portfolio-ledger/*` używają tabeli `portfolio_ledger_events`
+i nie zmieniają ani nie zasilają automatycznie starego `/portfolio` oraz
+`/transactions`. To pierwszy etap migracji — przed przełączeniem trzeba
+zaimportować i uzgodnić historię.
+
+| Metoda | Ścieżka | Zastosowanie |
+|---|---|---|
+| `POST` | `/portfolio-ledger/events` | Dopisanie BUY, SELL lub DIVIDEND |
+| `GET` | `/portfolio-ledger/events` | Historia (opcjonalny filtr `symbol`) |
+| `GET` | `/portfolio-ledger/summary` | Projekcja historii FIFO w walucie `BASE_CURRENCY` (domyślnie PLN) |
+| `POST` | `/portfolio-ledger/annual-taxes` | Zapis ręcznie ustalonego podatku za zakończony rok |
+| `GET` | `/portfolio-ledger/annual-taxes` | Lista zapisanych podatków rocznych |
+
+Każdy nowy wpis wymaga `broker` (nazwa, np. XTB lub BOS) i `account_type`:
+`STANDARD` (zwykły rachunek) albo `IKE`. Broker jest normalizowany do wielkich
+liter i bez skrajnych spacji; stosuj jedną nazwę konsekwentnie. Można używać
+wielu brokerów, również zwykłego rachunku i IKE u tego samego brokera.
+FIFO i wyniki są oddzielne dla `(symbol, broker, account_type)`. Sprzedaż
+nie korzysta z jednostek u innego brokera ani na innym typie rachunku.
+Summary i historia zwracają oba pola. GET `/events` przyjmuje filtry
+`symbol`, `broker`, `account_type`; GET `/summary`: `broker`, `account_type`.
+
+```json
+{"event_type":"BUY","symbol":"PKO","broker":"BOS","account_type":"IKE","quantity":"0.1234","unit_price":"30.1234","currency":"PLN","occurred_at":"2024-01-03T10:00:00+01:00"}
+```
+
+BUY/SELL wymagają `quantity` i `unit_price`; DIVIDEND przyjmuje albo
+`net_amount`, albo parę `gross_amount`/`tax_amount`. Każde zdarzenie przyjmuje kod
+`currency` i opcjonalny `fx_rate_to_base`; dla waluty innej niż bazowa kurs jest
+wymagany. Kurs zapisuje się przy zdarzeniu, więc późniejsze zmiany źródeł kursów
+nie zmieniają historycznego wyniku. Kwoty i ceny są w walucie zdarzenia.
+
+Koszty są rozdzielone:
+
+- `commission_amount`, `commission_currency`, `commission_fx_rate_to_base`:
+  prowizja brokera (domyślnie waluta zdarzenia);
+- `fx_fee_amount`, `fx_fee_currency`, `fx_fee_rate_to_base`: jawna opłata
+  przewalutowania; przy dodatniej kwocie waluta jest wymagana.
+
+Kurs kosztu wynosi 1 w walucie bazowej, dziedziczy kurs zdarzenia dla tej samej
+waluty lub wymaga jawnego podania dla innej waluty. Spread zawarty w kursie
+transakcji nie jest automatycznie doliczany jako opłata. Dawne `fee_amount`
+nie jest przyjmowane przez nowe API/CSV; w DB kolumna zachowuje wcześniejsze
+wartości i odpowiada teraz prowizji.
+
+Polska dywidenda w PLN: `net_amount` to wypłata po potrąceniu podatku, przed
+ewentualnymi osobno zapisanymi opłatami. Domyślna stawka wynosi 0.19 na
+`STANDARD`, a 0 na `IKE`; system
+liczy `brutto = netto / (1 - stawka)`, zaokrągla brutto do groszy HALF_UP,
+a podatek stanowi różnicę brutto-netto. Odpowiedź zawiera `net_amount`,
+`gross_amount`, `tax_amount`, `withholding_rate` oraz
+`tax_source="estimated_from_net"`. To rekonstrukcja, nie gwarancja zgodności
+z zaokrągleniami brokera. Gdy masz dokładne dane wyciągu, podaj brutto i podatek:
+`tax_source="reported"`. Dla netto w walucie obcej wymagane jest jawne
+`withholding_rate` (np. 0.15); stawka 19% nie jest stosowana automatycznie.
+Netto i brutto/podatek nie mogą być jednocześnie wejściem.
+
+```json
+{"event_type":"DIVIDEND","symbol":"PKO","broker":"BOS","account_type":"STANDARD","net_amount":"81.00","currency":"PLN","occurred_at":"2024-08-08T12:00:00+02:00"}
+```
+
+Summary odtwarza ilość i pozostały koszt nabycia FIFO, realizowany wynik netto
+kosztów sprzedaży oraz dywidendę netto pomniejszoną o osobne opłaty.
+`commissions_base` i `fx_fees_base` pokazują koszty oddzielnie; `fees_base`
+pozostaje ich sumą, już uwzględnioną w wynikach (nie odejmuj jej ponownie).
+Koszt zakupu uwzględnia obie opłaty. BUY/SELL nie mają pola `tax_amount`
+w żądaniu ani odpowiedzi (nawet jawne 0 jest odrzucane):
+nie naliczamy podatku rocznego per transakcja, a wynik nie jest wyliczeniem PIT.
+Starsze wpisy z podatkiem transakcyjnym zachowują wcześniejsze wyliczenie.
+Sprzedaż przekraczająca ilość odtworzoną z księgi zwraca
+`409`; wpisy są append-only (korekta wymaga osobnego zdarzenia korekcyjnego,
+które nie jest jeszcze zaimplementowane). Księga zaczyna się od pierwszego
+zakupu; nie ma salda otwarcia. Ilość może mieć do 8 miejsc po przecinku,
+cena jednostkowa do 4; nadmiarowe istotne cyfry są odrzucane, nie obcinane.
+Dokupywanie i częściowe sprzedaże rozliczają kolejne partie FIFO.
+
+### Initial load CSV
+
+Szablon z fikcyjnymi danymi: [portfolio-ledger-init.csv](examples/portfolio-ledger-init.csv).
+Zastąp wszystkie przykładowe wiersze własną pełną historią. Format: CSV UTF-8,
+separator przecinek, kropka dziesiętna, daty ISO 8601 z offsetem (zalecane);
+puste opcjonalne komórki oznaczają brak pola. `quantity`/`unit_price` są puste
+dla dywidendy, pola brutto/netto dla BUY/SELL. BUY/SELL: komórka `tax_amount`
+musi być pusta; rocznego podatku nie wpisuj do każdej sprzedaży. Szablon zawiera dywidendę
+wprowadzoną netto. Dla wyciągu z brutto i podatkiem pozostaw `net_amount` oraz
+`withholding_rate` puste. API i import korzystają z tej samej walidacji i
+rekonstrukcji podatku. Dostosuj prowizję i koszt przewalutowania do walut
+rzeczywiście pobranych przez brokera, nie doliczaj spreadu po raz drugi.
+
+Na laptopie, w repo na branchu z ledgerem, po instalacji zależności:
+
+```bash
+# Terminal 1: tunel SSH; dopasuj użytkownika, host oraz lokalny port.
+ssh -N -L 15432:127.0.0.1:5432 user@database-host
+# Terminal 2: ustaw DATABASE_URL w lokalnym, ignorowanym .env,
+# kierując połączenie na 127.0.0.1:15432, do właściwej bazy.
+python -m scripts.import_portfolio_ledger moja-historia.csv
+python -m scripts.import_portfolio_ledger moja-historia.csv --commit
+```
+
+Nowa tabela musi już istnieć i mieć aktualne kolumny kosztów
+(utworzone/uzupełnione przez `init_db()` podczas wdrożenia);
+import nie uruchamia migracji. Przed zapisem wykonaj kopię bazy. Domyślny
+dry-run waliduje i wycofuje transakcję, `--commit` zapisuje wszystko atomowo.
+Import wymaga pustej księgi, więc powtórne uruchomienie po zapisie nie dubluje
+historii. Wiersze są sortowane po czasie; przy identycznym czasie zachowują
+kolejność z CSV. Błąd wiersza wskazuje numer linii, brakujące FX albo historyczne
+oversell przerywają import. Stare `portfolios` i `transactions` nie są zmieniane.
+
+Codzienny refresh śledzi pozycje ledgera z ilością > 0, a dla symboli jeszcze
+nieprowadzonych w ledgerze dodatnie ilości starego portfela. Sprzedaż częściowa
+nie wyłącza cen; całkowita wyłącza, ponowny zakup włącza. Watchlista i jawnie
+śledzone instrumenty FOREX pozostają niezależnymi powodami pobierania cen.
+Historyczne notowania sprzedanych papierów nie są kasowane. Jawne żądanie
+odświeżenia konkretnego symbolu nadal działa.
+
+### Podatek roczny
+
+Podatek za rok zapisuje się osobno, nie jako BUY/SELL ani jako potrącenie
+dywidendy. Kwota `amount` jest w PLN, nieujemna (0 jest dozwolone).
+`tax_year` musi być zakończonym rokiem; powtórny zapis tego samego roku zwraca
+409. Endpoint zapisuje ręcznie ustaloną kwotę rozliczenia, nie oblicza PIT
+ani nie oznacza daty faktycznej zapłaty. Nie zmienia FIFO, ilości aktywów ani
+wyniku pozycji w `/summary`; roczne kwoty odczytuje się osobnym GET.
+
+```http
+POST /portfolio-ledger/annual-taxes
+Content-Type: application/json
+
+{"tax_year":2024,"amount":"38.00","notes":"Rozliczenie PIT za 2024"}
+```
+
+Kontrakty wejścia BUY/SELL i DIVIDEND są osobnymi wariantami OpenAPI,
+wybieranymi przez `event_type`. Import CSV stosuje te same warianty:
+kolumna podatku służy wyłącznie dywidendom. Annual tax nie jest częścią
+initial load transakcji; wprowadź go osobnym endpointem. Rejestr podatku rocznego pozostaje ogólny,
+nie jest przypisany brokerowi ani IKE i nie nalicza automatycznie podatku IKE.
+
 Pozycja zawiera `status`, wybraną `currency`, `fallback_used`,
 `price_observations` i `fx_observations` (rzeczywiste daty, źródła, ceny).
 Przy fallbacku zachowane są także powody nieudanej wyceny ekonomicznej.

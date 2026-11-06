@@ -104,6 +104,89 @@ class Transaction(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class PortfolioLedgerEvent(Base):
+    """Append-only financial events for the next-generation portfolio ledger."""
+
+    __tablename__ = "portfolio_ledger_events"
+
+    id = Column(Integer, primary_key=True)
+    event_type = Column(String(24), nullable=False, index=True)
+    symbol = Column(String(20), nullable=False, index=True)
+    broker = Column(String(100), nullable=True)
+    account_type = Column(String(10), nullable=True)
+    quantity = Column(Numeric(24, 8), nullable=True)
+    unit_price = Column(Numeric(24, 8), nullable=True)
+    gross_amount = Column(Numeric(24, 8), nullable=True)
+    fee_amount = Column(Numeric(24, 8), nullable=False, default=0)
+    commission_currency = Column(String(3), nullable=True)
+    commission_fx_rate_to_base = Column(Numeric(24, 12), nullable=True)
+    fx_fee_amount = Column(Numeric(24, 8), nullable=False, default=0)
+    fx_fee_currency = Column(String(3), nullable=True)
+    fx_fee_rate_to_base = Column(Numeric(24, 12), nullable=True)
+    tax_amount = Column(Numeric(24, 8), nullable=False, default=0)
+    tax_source = Column(String(24), nullable=False, default="reported")
+    withholding_rate = Column(Numeric(8, 6), nullable=True)
+    currency = Column(String(3), nullable=False)
+    fx_rate_to_base = Column(Numeric(24, 12), nullable=False, default=1)
+    occurred_at = Column(DateTime, nullable=False, index=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    @property
+    def net_amount(self):
+        return self.gross_amount - self.tax_amount if self.gross_amount is not None else None
+
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('BUY', 'SELL', 'DIVIDEND')",
+            name="ck_portfolio_ledger_event_type",
+        ),
+        CheckConstraint("fee_amount >= 0 AND tax_amount >= 0", name="ck_ledger_costs_nonnegative"),
+        CheckConstraint("fx_fee_amount >= 0", name="ck_ledger_fx_fee_nonnegative"),
+        CheckConstraint(
+            "account_type IS NULL OR account_type IN ('STANDARD', 'IKE')",
+            name="ck_ledger_account_type",
+        ),
+        CheckConstraint(
+            "commission_fx_rate_to_base IS NULL OR commission_fx_rate_to_base > 0",
+            name="ck_ledger_commission_fx_positive",
+        ),
+        CheckConstraint(
+            "fx_fee_rate_to_base IS NULL OR fx_fee_rate_to_base > 0",
+            name="ck_ledger_fx_fee_rate_positive",
+        ),
+        CheckConstraint("quantity IS NULL OR quantity > 0", name="ck_ledger_quantity_positive"),
+        CheckConstraint("unit_price IS NULL OR unit_price >= 0", name="ck_ledger_price_nonnegative"),
+        CheckConstraint("gross_amount IS NULL OR gross_amount > 0", name="ck_ledger_amount_positive"),
+        CheckConstraint("fx_rate_to_base > 0", name="ck_ledger_fx_positive"),
+        CheckConstraint(
+            "(event_type IN ('BUY', 'SELL') "
+            "AND quantity IS NOT NULL AND unit_price IS NOT NULL AND gross_amount IS NULL) "
+            "OR (event_type = 'DIVIDEND' AND quantity IS NULL "
+            "AND unit_price IS NULL AND gross_amount IS NOT NULL)",
+            name="ck_ledger_event_fields",
+        ),
+    )
+
+
+class PortfolioAnnualTax(Base):
+    """Manually reported annual income tax, independent of instrument trades."""
+
+    __tablename__ = "portfolio_annual_taxes"
+
+    tax_year = Column(Integer, primary_key=True)
+    amount = Column(Numeric(18, 2), nullable=False)
+    currency = Column(String(3), nullable=False, default="PLN")
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("amount >= 0", name="ck_annual_tax_amount"),
+        CheckConstraint("tax_year >= 1900 AND tax_year <= 9999", name="ck_annual_tax_year"),
+        CheckConstraint("currency = 'PLN'", name="ck_annual_tax_currency"),
+    )
+
+
 class WatchedInstrument(Base):
     """Instrumenty obserwowane (ale nie w portfelu)"""
     __tablename__ = "watched_instruments"
@@ -251,11 +334,63 @@ def init_db():
     """Utwórz wszystkie tabele"""
     drop_unused_legacy_tables(engine)
     Base.metadata.create_all(bind=engine)
+    upgrade_portfolio_ledger(bind=engine)
     upgrade_instrument_currencies(engine)
     upgrade_financial_precision(engine)
     upgrade_price_history(engine)
     upgrade_gemini_usage_events(engine)
     print("✅ Tabele utworzone w PostgreSQL")
+
+
+def upgrade_portfolio_ledger(bind):
+    """Remove the experimental opening-balance contract without deleting data."""
+    with bind.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SET LOCAL lock_timeout = '5s'"))
+            connection.execute(text(
+                "LOCK TABLE portfolio_ledger_events IN ACCESS EXCLUSIVE MODE"
+            ))
+        columns = {column["name"] for column in inspect(connection).get_columns("portfolio_ledger_events")}
+        additions = {
+            "broker": "VARCHAR(100)",
+            "account_type": "VARCHAR(10) CHECK (account_type IN ('STANDARD', 'IKE'))",
+            "commission_currency": "VARCHAR(3)",
+            "commission_fx_rate_to_base": "NUMERIC(24,12)",
+            "fx_fee_amount": "NUMERIC(24,8) NOT NULL DEFAULT 0 CHECK (fx_fee_amount >= 0)",
+            "fx_fee_currency": "VARCHAR(3)",
+            "fx_fee_rate_to_base": "NUMERIC(24,12)",
+            "tax_source": "VARCHAR(24) NOT NULL DEFAULT 'reported'",
+            "withholding_rate": "NUMERIC(8,6)",
+        }
+        for name, definition in additions.items():
+            if name not in columns:
+                connection.execute(text(
+                    f"ALTER TABLE portfolio_ledger_events ADD COLUMN {name} {definition}"
+                ))
+        if connection.scalar(text(
+            "SELECT 1 FROM portfolio_ledger_events "
+            "WHERE event_type = 'OPENING_BALANCE' LIMIT 1"
+        )) is not None:
+            raise ValueError(
+                "Ledger contains OPENING_BALANCE events; replace them with actual "
+                "purchase history before upgrading"
+            )
+        if connection.dialect.name == "postgresql":
+            constraints = inspect(connection).get_check_constraints("portfolio_ledger_events")
+            for constraint in constraints:
+                if "OPENING_BALANCE" in constraint["sqltext"]:
+                    name = constraint["name"]
+                    target = next(
+                        item for item in PortfolioLedgerEvent.__table__.constraints
+                        if item.name == name
+                    )
+                    connection.execute(text(
+                        f'ALTER TABLE portfolio_ledger_events DROP CONSTRAINT "{name}"'
+                    ))
+                    connection.execute(text(
+                        f'ALTER TABLE portfolio_ledger_events ADD CONSTRAINT "{name}" '
+                        f'CHECK ({target.sqltext})'
+                    ))
 
 
 def drop_unused_legacy_tables(bind):

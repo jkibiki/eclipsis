@@ -1,9 +1,11 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from enum import Enum
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator,
+)
 
 
 CURRENCY_PATTERN = r"^[A-Z]{3}$"
@@ -265,6 +267,186 @@ class TransactionResponse(BaseModel):
 class TransactionListResponse(BaseModel):
     total: int
     items: list[TransactionResponse]
+
+
+class LedgerEventType(str, Enum):
+    BUY = "BUY"
+    SELL = "SELL"
+    DIVIDEND = "DIVIDEND"
+
+
+class LedgerEventCommon(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str = Field(min_length=1, max_length=20, pattern=SYMBOL_PATTERN)
+    broker: str = Field(min_length=1, max_length=100)
+    account_type: Literal["STANDARD", "IKE"]
+    commission_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=24, decimal_places=8)
+    commission_currency: Currency | None = None
+    commission_fx_rate_to_base: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=12)
+    fx_fee_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=24, decimal_places=8)
+    fx_fee_currency: Currency | None = None
+    fx_fee_rate_to_base: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=12)
+    currency: Currency
+    fx_rate_to_base: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=12)
+    occurred_at: datetime
+    notes: str | None = None
+
+    @field_validator("broker", mode="before")
+    @classmethod
+    def normalize_broker(cls, value: object) -> object:
+        return value.strip().upper() if isinstance(value, str) else value
+
+    @field_validator(
+        "symbol", "currency", "commission_currency", "fx_fee_currency",
+        mode="before",
+    )
+    @classmethod
+    def normalize_code(cls, value: object) -> object:
+        return _normalize_code(value)
+
+    @field_validator("occurred_at")
+    @classmethod
+    def normalize_occurred_at(cls, value: datetime) -> datetime:
+        if value.tzinfo is not None:
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        if value > datetime.now(timezone.utc).replace(tzinfo=None):
+            raise ValueError("event date cannot be in the future")
+        return value
+
+    @model_validator(mode="after")
+    def validate_costs(self) -> "LedgerEventCommon":
+        if self.fx_fee_amount > 0 and self.fx_fee_currency is None:
+            raise ValueError("fx_fee_currency is required for a conversion fee")
+        return self
+
+
+class LedgerTradeCreate(LedgerEventCommon):
+    event_type: Literal["BUY", "SELL"]
+    quantity: Decimal = Field(gt=0, max_digits=24, decimal_places=8)
+    unit_price: Decimal = Field(ge=0, max_digits=20, decimal_places=4)
+
+
+class LedgerDividendCreate(LedgerEventCommon):
+    event_type: Literal["DIVIDEND"]
+    gross_amount: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=8)
+    net_amount: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=2)
+    withholding_rate: Decimal | None = Field(default=None, ge=0, lt=1, max_digits=8, decimal_places=6)
+    tax_amount: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=8)
+
+    @model_validator(mode="after")
+    def validate_dividend(self) -> "LedgerDividendCreate":
+        if (self.gross_amount is None) == (self.net_amount is None):
+            raise ValueError("dividends require exactly one of gross_amount or net_amount")
+        if self.net_amount is not None:
+            if self.tax_amount is not None:
+                raise ValueError("net dividend input cannot also include tax_amount")
+            if self.currency != "PLN" and self.withholding_rate is None:
+                raise ValueError("foreign net dividends require an explicit withholding_rate")
+        elif self.withholding_rate is not None or self.tax_amount is None:
+            raise ValueError("gross dividends require reported tax_amount, not withholding_rate")
+        elif self.tax_amount > self.gross_amount:
+            raise ValueError("dividend tax cannot exceed gross_amount")
+        return self
+
+
+LedgerEventCreate = Annotated[
+    LedgerTradeCreate | LedgerDividendCreate, Field(discriminator="event_type"),
+]
+ledger_event_adapter = TypeAdapter(LedgerEventCreate)
+
+
+class AnnualTaxCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tax_year: int = Field(ge=1900, le=9999)
+    amount: Decimal = Field(ge=0, max_digits=18, decimal_places=2)
+    notes: str | None = None
+
+    @field_validator("tax_year")
+    @classmethod
+    def completed_year(cls, value: int) -> int:
+        if value >= datetime.now(timezone.utc).year:
+            raise ValueError("tax_year must be a completed calendar year")
+        return value
+
+
+class AnnualTaxResponse(AnnualTaxCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    currency: Literal["PLN"]
+    created_at: datetime
+
+
+class AnnualTaxListResponse(BaseModel):
+    total: int
+    items: list[AnnualTaxResponse]
+
+
+class LedgerResponseCommon(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    symbol: str
+    broker: str | None
+    account_type: Literal["STANDARD", "IKE"] | None
+    commission_amount: Decimal = Field(validation_alias="fee_amount")
+    commission_currency: str | None
+    commission_fx_rate_to_base: Decimal | None
+    fx_fee_amount: Decimal
+    fx_fee_currency: str | None
+    fx_fee_rate_to_base: Decimal | None
+    currency: str
+    fx_rate_to_base: Decimal
+    occurred_at: datetime
+    notes: str | None
+    created_at: datetime
+
+
+class LedgerTradeResponse(LedgerResponseCommon):
+    event_type: Literal["BUY", "SELL"]
+    quantity: Decimal
+    unit_price: Decimal
+
+
+class LedgerDividendResponse(LedgerResponseCommon):
+    event_type: Literal["DIVIDEND"]
+    gross_amount: Decimal
+    net_amount: Decimal
+    tax_amount: Decimal
+    tax_source: str
+    withholding_rate: Decimal | None
+
+
+LedgerEventResponse = Annotated[
+    LedgerTradeResponse | LedgerDividendResponse, Field(discriminator="event_type"),
+]
+
+
+class LedgerEventListResponse(BaseModel):
+    total: int
+    items: list[LedgerEventResponse]
+
+
+class LedgerPosition(BaseModel):
+    symbol: str
+    broker: str | None
+    account_type: Literal["STANDARD", "IKE"] | None
+    currency: str
+    quantity: Decimal
+    cost_basis_base: Decimal
+    realized_gain_base: Decimal
+    dividends_net_base: Decimal
+    fees_base: Decimal
+    commissions_base: Decimal
+    fx_fees_base: Decimal
+    taxes_base: Decimal
+
+
+class LedgerSummaryResponse(BaseModel):
+    base_currency: Currency
+    as_of: datetime
+    positions: list[LedgerPosition]
 
 
 class LogLevel(str, Enum):

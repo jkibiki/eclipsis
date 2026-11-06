@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from logging_config import get_logger
 from instrument_logging import catalog_names, instrument_label, instrument_log_context
-from models import Instrument, Portfolio, PriceHistory, WatchedInstrument
+from models import Instrument, Portfolio, PortfolioLedgerEvent, PriceHistory, WatchedInstrument
 from prices.fx import _register_pairs, ensure_fx_pairs, instrument_currencies
 from prices.providers import (
     TWELVE_DATA_FREE_REQUESTS_PER_MINUTE,
@@ -204,7 +204,20 @@ def convert_to_base(price: Decimal, rate: Decimal) -> Decimal:
 # ============================================================================
 
 def tracked_symbols(db: Session) -> list[str]:
-    portfolio = db.scalars(select(Portfolio.symbol))
+    from services.portfolio_ledger import summarize_ledger
+
+    events = list(db.scalars(select(PortfolioLedgerEvent)))
+    ledger_symbols = {event.symbol for event in events if event.event_type in ("BUY", "SELL")}
+    ledger_positions = summarize_ledger(events).positions
+    portfolio = [
+        symbol for symbol in db.scalars(
+            select(Portfolio.symbol).where(Portfolio.quantity > 0)
+        ) if symbol not in ledger_symbols
+    ]
+    portfolio.extend(
+        position.symbol for position in ledger_positions
+        if position.symbol in ledger_symbols and position.quantity > 0
+    )
     watched = db.scalars(select(WatchedInstrument.symbol))
     forex = db.scalars(select(Instrument.symbol).where(Instrument.asset_type == "FOREX"))
     return sorted({s.strip().upper() for s in [*portfolio, *watched, *forex] if s})
@@ -216,6 +229,14 @@ def _known_currencies(db: Session) -> dict[str, str]:
     for symbol, currency in db.execute(select(Portfolio.symbol, Portfolio.currency)):
         if currency:
             currencies[symbol] = currency
+    for event in db.scalars(
+        select(PortfolioLedgerEvent).where(
+            PortfolioLedgerEvent.event_type.in_(("BUY", "SELL"))
+        ).order_by(
+            PortfolioLedgerEvent.occurred_at, PortfolioLedgerEvent.id
+        )
+    ):
+        currencies[event.symbol] = event.currency
     for symbol, currency, nominal_currency in db.execute(
         select(Instrument.symbol, Instrument.currency, Instrument.nominal_currency)
     ):

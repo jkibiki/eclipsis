@@ -67,6 +67,71 @@ i wymaga jawnej decyzji operatora; nie obcina ich automatycznie. Przed
 wdrożeniem należy wykonać kopię bazy. SQLite nie egzekwuje deklarowanej skali;
 testy migracji muszą dodatkowo przejść na PostgreSQL.
 
+## Równoległa księga portfela v2 (eksperymentalna)
+
+`portfolio_ledger_events` jest nową, addytywną tabelą i na tym etapie nie
+zastępuje `portfolios` ani `transactions`. Zdarzenia przechowują typ, symbol,
+brokera i typ rachunku STANDARD/IKE, ilość/cenę lub kwotę dywidendy, prowizję, podatek, walutę, zapisany kurs do
+waluty bazowej, czas zdarzenia i notatki. `init_db()` tworzy ją przez
+`Base.metadata.create_all` i addytywnie uzupełnia kolumny kosztów/podatku
+przez `upgrade_portfolio_ledger`.
+
+`services/portfolio_ledger.py` wylicza projekcję FIFO z zapisanych zdarzeń.
+Prowizje i opłaty przewalutowania zakupu zwiększają koszt partii; opłaty sprzedaży
+zmniejszają wynik realizowany; dywidenda raportuje kwotę netto. Kurs FX jest
+jawnie wymagany dla zdarzeń spoza `BASE_CURRENCY` (domyślnie PLN), a każde
+wyliczenie przelicza wartości historyczne po kursie zapisanym przy zdarzeniu.
+Pozostałe ilości i baza kosztowa są odtwarzalne z księgi; nie są drugim
+niezależnym źródłem prawdy.
+
+Księga obsługuje BUY, SELL i DIVIDEND; zaczyna się od pierwszego zakupu,
+bez salda otwarcia. Import CSV opisano w [API](API_ENDPOINTS.md#initial-load-csv).
+Nie wycenia pozycji po aktualnych notowaniach i nie oblicza
+zobowiązania podatkowego. BUY/SELL nie mają pola podatku w kontrakcie API/CSV;
+potrącenie dywidendy może być zapisane z wyciągu lub odtworzone z kwoty netto.
+Nie obsługuje jeszcze korekt/odwróceń, gotówki, przewalutowania jako
+osobnego przepływu ani korporacyjnych zmian ilości (split/scalenie). Do czasu
+importu, uzgodnienia i osobnej decyzji o przełączeniu stary interfejs portfela
+pozostaje bez zmian.
+
+`init_db()` usuwa dawny wariant OPENING_BALANCE z ograniczeń PostgreSQL.
+Jeśli takie wpisy już istnieją, aktualizacja przerywa się bez ich usuwania:
+wymagane jest jawne zastąpienie ich historią rzeczywistych zakupów. Nowe tabele
+na SQLite również odrzucają ten typ; dla dawnych tabel SQLite import/API oraz
+projekcja odrzucają go, bez automatycznej przebudowy tabel.
+
+Prowizja API `commission_amount` jest przechowywana w dawnej kolumnie
+`fee_amount`; jej waluta i kurs mają nowe nullable kolumny
+`commission_currency`/`commission_fx_rate_to_base`. Dla wcześniejszych wpisów
+NULL oznacza dotychczasową walutę/kurs zdarzenia. Osobna opłata przewalutowania:
+`fx_fee_amount` (domyślnie 0), `fx_fee_currency` i `fx_fee_rate_to_base`.
+Nie zgadujemy historycznej części kosztu związanej z przewalutowaniem.
+Migracja zachowuje stare kwoty, również wcześniej zapisane podatki BUY/SELL.
+
+`tax_source` rozróżnia `reported` (domyślnie dla dawnych danych) i
+`estimated_from_net`; `withholding_rate` przechowuje stawkę rekonstrukcji.
+Brutto i podatek są zapisywane po rekonstrukcji, netto jest ich różnicą.
+Domyślne 19% obowiązuje jedynie dla wejścia netto w PLN na STANDARD;
+na IKE domyślne potrącenie wynosi 0. Dla innych walut
+wymagana jest jawna stawka. Zaokrąglenie brutto do groszy nie zastępuje
+dokładnych danych brokera. Szczegóły kontraktu: [API](API_ENDPOINTS.md).
+
+`portfolio_annual_taxes` przechowuje ręcznie ustalony podatek za rok:
+`tax_year` (PK, jeden wpis na rok), `amount NUMERIC(18,2)`, walutę PLN,
+notatki i czas utworzenia. Jest tworzona addytywnie przez `init_db()`.
+Nie ma powiązania z konkretną sprzedażą/instrumentem; nie zmienia projekcji
+FIFO ani potrąceń dywidend. To rejestr kwot rozliczenia rocznego, nie kalkulator
+PIT ani historia płatności. Dawna kolumna zdarzeń `tax_amount` pozostaje
+w bazie dla potrąceń dywidend i zachowania starszych danych.
+
+Nowe API i CSV wymagają `broker` oraz `account_type` (STANDARD albo IKE).
+FIFO jest grupowane po symbolu, brokerze i typie rachunku, bez wspólnych
+partii między brokerami/typami. Nie ma dodatkowego rejestru brokerów ani IKZE.
+Migracja dodaje nullable kolumny do istniejących wpisów bez zgadywania brokera
+i typu: stare NULL pozostają osobną, nieprzypisaną grupą, widoczną w summary.
+Nowa sprzedaż nie może korzystać z tej grupy. Codzienne ceny są pobierane,
+jeśli dodatnia pozycja istnieje u choć jednego brokera lub na IKE.
+
 ## Zaimplementowane artefakty briefingów
 
 Oprócz poniższego docelowego szkicu `models.py` definiuje już `briefings` i
