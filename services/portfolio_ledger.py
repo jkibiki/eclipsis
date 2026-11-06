@@ -5,12 +5,44 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable
 
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
 from models import PortfolioLedgerEvent
 from prices.service import get_base_currency
-from schemas import LedgerPosition, LedgerSummaryResponse
+from schemas import LedgerEventCreate, LedgerPosition, LedgerSummaryResponse
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0")
+
+
+def append_events(
+    db: Session, payloads: list[LedgerEventCreate], *, require_empty: bool = False,
+) -> list[PortfolioLedgerEvent]:
+    """Validate and flush a complete batch; the caller owns commit/rollback."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(728413902)"))
+    if require_empty and db.scalar(select(PortfolioLedgerEvent.id).limit(1)) is not None:
+        raise ValueError("Initial load requires an empty ledger; no rows were imported")
+    events = []
+    for payload in payloads:
+        rate = payload.fx_rate_to_base
+        if payload.currency == get_base_currency():
+            if rate is not None and rate != 1:
+                raise ValueError("Base currency requires fx_rate_to_base = 1")
+            rate = Decimal("1")
+        elif rate is None:
+            raise ValueError(
+                f"fx_rate_to_base is required when currency is not {get_base_currency()}"
+            )
+        events.append(PortfolioLedgerEvent(
+            **payload.model_dump(exclude={"fx_rate_to_base"}),
+            fx_rate_to_base=rate,
+        ))
+    db.add_all(events)
+    db.flush()
+    summarize_ledger(db.scalars(select(PortfolioLedgerEvent)))
+    return events
 
 
 def summarize_ledger(events: Iterable[PortfolioLedgerEvent]) -> LedgerSummaryResponse:
@@ -32,7 +64,7 @@ def summarize_ledger(events: Iterable[PortfolioLedgerEvent]) -> LedgerSummaryRes
             fees += fee_base
             taxes += tax_base
 
-            if event.event_type in ("BUY", "OPENING_BALANCE"):
+            if event.event_type == "BUY":
                 quantity = Decimal(event.quantity)
                 total_cost = (
                     quantity * Decimal(event.unit_price) + Decimal(event.fee_amount)
@@ -67,6 +99,8 @@ def summarize_ledger(events: Iterable[PortfolioLedgerEvent]) -> LedgerSummaryRes
                     Decimal(event.gross_amount) - Decimal(event.fee_amount)
                     - Decimal(event.tax_amount)
                 ) * rate
+            else:
+                raise ValueError(f"Unsupported ledger event type: {event.event_type}")
 
         positions.append(
             LedgerPosition(

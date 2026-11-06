@@ -125,7 +125,7 @@ class PortfolioLedgerEvent(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "event_type IN ('BUY', 'SELL', 'DIVIDEND', 'OPENING_BALANCE')",
+            "event_type IN ('BUY', 'SELL', 'DIVIDEND')",
             name="ck_portfolio_ledger_event_type",
         ),
         CheckConstraint("fee_amount >= 0 AND tax_amount >= 0", name="ck_ledger_costs_nonnegative"),
@@ -134,7 +134,7 @@ class PortfolioLedgerEvent(Base):
         CheckConstraint("gross_amount IS NULL OR gross_amount > 0", name="ck_ledger_amount_positive"),
         CheckConstraint("fx_rate_to_base > 0", name="ck_ledger_fx_positive"),
         CheckConstraint(
-            "(event_type IN ('BUY', 'SELL', 'OPENING_BALANCE') "
+            "(event_type IN ('BUY', 'SELL') "
             "AND quantity IS NOT NULL AND unit_price IS NOT NULL AND gross_amount IS NULL) "
             "OR (event_type = 'DIVIDEND' AND quantity IS NULL "
             "AND unit_price IS NULL AND gross_amount IS NOT NULL)",
@@ -290,11 +290,46 @@ def init_db():
     """Utwórz wszystkie tabele"""
     drop_unused_legacy_tables(engine)
     Base.metadata.create_all(bind=engine)
+    upgrade_portfolio_ledger(bind=engine)
     upgrade_instrument_currencies(engine)
     upgrade_financial_precision(engine)
     upgrade_price_history(engine)
     upgrade_gemini_usage_events(engine)
     print("✅ Tabele utworzone w PostgreSQL")
+
+
+def upgrade_portfolio_ledger(bind):
+    """Remove the experimental opening-balance contract without deleting data."""
+    with bind.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SET LOCAL lock_timeout = '5s'"))
+            connection.execute(text(
+                "LOCK TABLE portfolio_ledger_events IN ACCESS EXCLUSIVE MODE"
+            ))
+        if connection.scalar(text(
+            "SELECT 1 FROM portfolio_ledger_events "
+            "WHERE event_type = 'OPENING_BALANCE' LIMIT 1"
+        )) is not None:
+            raise ValueError(
+                "Ledger contains OPENING_BALANCE events; replace them with actual "
+                "purchase history before upgrading"
+            )
+        if connection.dialect.name == "postgresql":
+            constraints = inspect(connection).get_check_constraints("portfolio_ledger_events")
+            for constraint in constraints:
+                if "OPENING_BALANCE" in constraint["sqltext"]:
+                    name = constraint["name"]
+                    target = next(
+                        item for item in PortfolioLedgerEvent.__table__.constraints
+                        if item.name == name
+                    )
+                    connection.execute(text(
+                        f'ALTER TABLE portfolio_ledger_events DROP CONSTRAINT "{name}"'
+                    ))
+                    connection.execute(text(
+                        f'ALTER TABLE portfolio_ledger_events ADD CONSTRAINT "{name}" '
+                        f'CHECK ({target.sqltext})'
+                    ))
 
 
 def drop_unused_legacy_tables(bind):

@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from models import PortfolioLedgerEvent, get_db
@@ -9,10 +9,11 @@ from schemas import (
     LedgerEventResponse,
     LedgerSummaryResponse,
 )
-from prices.service import get_base_currency
-from services.portfolio_ledger import summarize_ledger
+from logging_config import get_logger
+from services.portfolio_ledger import append_events, summarize_ledger
 
 router = APIRouter(prefix="/portfolio-ledger", tags=["portfolio-ledger-v2"])
+logger = get_logger("routes.portfolio_ledger")
 
 
 def _ordered_events(db: Session, symbol: str | None = None) -> list[PortfolioLedgerEvent]:
@@ -40,38 +41,18 @@ def list_ledger_events(
 def create_ledger_event(
     payload: LedgerEventCreate, db: Session = Depends(get_db)
 ) -> PortfolioLedgerEvent:
-    target_currency = get_base_currency()
-    rate = payload.fx_rate_to_base
-    if payload.currency == target_currency:
-        rate = rate or 1
-    elif rate is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"fx_rate_to_base is required when currency is not {target_currency}",
-        )
-
-    if db.get_bind().dialect.name == "postgresql":
-        db.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext(:symbol))"),
-            {"symbol": payload.symbol},
-        )
-
-    event = PortfolioLedgerEvent(
-        **payload.model_dump(exclude={"fx_rate_to_base"}),
-        fx_rate_to_base=rate,
-    )
-    db.add(event)
-    db.flush()
     try:
-        summarize_ledger(_ordered_events(db))
+        event = append_events(db, [payload])[0]
     except ValueError as exc:
         db.rollback()
+        logger.warning("Ledger event rejected: %s", exc)
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+            status_code=409 if "oversells" in str(exc) else 422, detail=str(exc)
         ) from exc
 
     db.commit()
     db.refresh(event)
+    logger.info("Ledger event created: id=%s symbol=%s", event.id, event.symbol)
     return event
 
 

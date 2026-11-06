@@ -273,7 +273,6 @@ class LedgerEventType(str, Enum):
     BUY = "BUY"
     SELL = "SELL"
     DIVIDEND = "DIVIDEND"
-    OPENING_BALANCE = "OPENING_BALANCE"
 
 
 class LedgerEventCreate(BaseModel):
@@ -282,7 +281,7 @@ class LedgerEventCreate(BaseModel):
     event_type: LedgerEventType
     symbol: str = Field(min_length=1, max_length=20, pattern=SYMBOL_PATTERN)
     quantity: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=8)
-    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=8)
+    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=4)
     gross_amount: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=8)
     fee_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=24, decimal_places=8)
     tax_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=24, decimal_places=8)
@@ -308,10 +307,10 @@ class LedgerEventCreate(BaseModel):
     @model_validator(mode="after")
     def validate_event_fields(self) -> "LedgerEventCreate":
         if self.event_type in (
-            LedgerEventType.BUY, LedgerEventType.SELL, LedgerEventType.OPENING_BALANCE,
+            LedgerEventType.BUY, LedgerEventType.SELL,
         ):
             if self.quantity is None or self.unit_price is None or self.gross_amount is not None:
-                raise ValueError("trades and opening balances require quantity and unit_price only")
+                raise ValueError("trades require quantity and unit_price only")
         elif self.gross_amount is None or self.quantity is not None or self.unit_price is not None:
             raise ValueError("dividends require gross_amount only")
         return self

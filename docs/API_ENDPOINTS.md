@@ -147,11 +147,11 @@ zaimportować i uzgodnić historię.
 
 | Metoda | Ścieżka | Zastosowanie |
 |---|---|---|
-| `POST` | `/portfolio-ledger/events` | Dopisanie BUY, SELL, DIVIDEND lub OPENING_BALANCE |
+| `POST` | `/portfolio-ledger/events` | Dopisanie BUY, SELL lub DIVIDEND |
 | `GET` | `/portfolio-ledger/events` | Historia (opcjonalny filtr `symbol`) |
 | `GET` | `/portfolio-ledger/summary` | Projekcja historii FIFO w walucie `BASE_CURRENCY` (domyślnie PLN) |
 
-BUY/SELL/OPENING_BALANCE wymagają `quantity` i `unit_price`; DIVIDEND wymaga
+BUY/SELL wymagają `quantity` i `unit_price`; DIVIDEND wymaga
 `gross_amount`. Każde zdarzenie przyjmuje `fee_amount`, `tax_amount`, kod
 `currency` i opcjonalny `fx_rate_to_base`; dla waluty innej niż bazowa kurs jest
 wymagany. Kurs zapisuje się przy zdarzeniu, więc późniejsze zmiany źródeł kursów
@@ -161,9 +161,48 @@ Summary odtwarza ilość i pozostały koszt nabycia FIFO, realizowany wynik nett
 kosztów/podatków sprzedaży oraz dywidendę netto. Koszt zakupu uwzględnia opłaty
 i podatek transakcyjny. Sprzedaż przekraczająca ilość odtworzoną z księgi zwraca
 `409`; wpisy są append-only (korekta wymaga osobnego zdarzenia korekcyjnego,
-które nie jest jeszcze zaimplementowane). Brak danych sprzed początku
-prowadzonej księgi należy reprezentować przez OPENING_BALANCE; nie jest to
-automatyczne odtworzenie historycznej ceny ani wycena rynkowa.
+które nie jest jeszcze zaimplementowane). Księga zaczyna się od pierwszego
+zakupu; nie ma salda otwarcia. Ilość może mieć do 8 miejsc po przecinku,
+cena jednostkowa do 4; nadmiarowe istotne cyfry są odrzucane, nie obcinane.
+Dokupywanie i częściowe sprzedaże rozliczają kolejne partie FIFO.
+
+### Initial load CSV
+
+Szablon z fikcyjnymi danymi: [portfolio-ledger-init.csv](examples/portfolio-ledger-init.csv).
+Zastąp wszystkie przykładowe wiersze własną pełną historią. Format: CSV UTF-8,
+separator przecinek, kropka dziesiętna, daty ISO 8601 z offsetem (zalecane);
+puste opcjonalne komórki oznaczają brak pola. `quantity`/`unit_price` są puste
+dla dywidendy, `gross_amount` dla BUY/SELL. `fee_amount` to nadal pojedyncza
+opłata w walucie zdarzenia; rozdzielenie kosztów przewalutowania jest osobnym,
+jeszcze niewdrożonym rozszerzeniem. BUY/SELL na zwykłym polskim rachunku:
+`tax_amount=0`; rocznego podatku nie wpisuj do każdej sprzedaży. Dywidenda
+nadal wymaga brutto i rzeczywiście potrąconego podatku, nie kwoty netto.
+
+Na laptopie, w repo na branchu z ledgerem, po instalacji zależności:
+
+```bash
+# Terminal 1: tunel SSH; dopasuj użytkownika, host oraz lokalny port.
+ssh -N -L 15432:127.0.0.1:5432 user@database-host
+# Terminal 2: ustaw DATABASE_URL w lokalnym, ignorowanym .env,
+# kierując połączenie na 127.0.0.1:15432, do właściwej bazy.
+python -m scripts.import_portfolio_ledger moja-historia.csv
+python -m scripts.import_portfolio_ledger moja-historia.csv --commit
+```
+
+Nowa tabela musi już istnieć (utworzona przez `init_db()` podczas wdrożenia);
+import nie uruchamia migracji. Przed zapisem wykonaj kopię bazy. Domyślny
+dry-run waliduje i wycofuje transakcję, `--commit` zapisuje wszystko atomowo.
+Import wymaga pustej księgi, więc powtórne uruchomienie po zapisie nie dubluje
+historii. Wiersze są sortowane po czasie; przy identycznym czasie zachowują
+kolejność z CSV. Błąd wiersza wskazuje numer linii, brakujące FX albo historyczne
+oversell przerywają import. Stare `portfolios` i `transactions` nie są zmieniane.
+
+Codzienny refresh śledzi pozycje ledgera z ilością > 0, a dla symboli jeszcze
+nieprowadzonych w ledgerze dodatnie ilości starego portfela. Sprzedaż częściowa
+nie wyłącza cen; całkowita wyłącza, ponowny zakup włącza. Watchlista i jawnie
+śledzone instrumenty FOREX pozostają niezależnymi powodami pobierania cen.
+Historyczne notowania sprzedanych papierów nie są kasowane. Jawne żądanie
+odświeżenia konkretnego symbolu nadal działa.
 
 Pozycja zawiera `status`, wybraną `currency`, `fallback_used`,
 `price_observations` i `fx_observations` (rzeczywiste daty, źródła, ceny).

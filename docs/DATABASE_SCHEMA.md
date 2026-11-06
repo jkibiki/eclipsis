@@ -83,13 +83,20 @@ wyliczenie przelicza wartości historyczne po kursie zapisanym przy zdarzeniu.
 Pozostałe ilości i baza kosztowa są odtwarzalne z księgi; nie są drugim
 niezależnym źródłem prawdy.
 
-Pierwsza wersja obsługuje BUY, SELL, DIVIDEND i OPENING_BALANCE. Nie importuje
-starych danych, nie wycenia pozycji po aktualnych notowaniach i nie oblicza
+Księga obsługuje BUY, SELL i DIVIDEND; zaczyna się od pierwszego zakupu,
+bez salda otwarcia. Import CSV opisano w [API](API_ENDPOINTS.md#initial-load-csv).
+Nie wycenia pozycji po aktualnych notowaniach i nie oblicza
 zobowiązania podatkowego — podatek wprowadzany przy zdarzeniu jest zapisaną
 kwotą. Nie obsługuje jeszcze korekt/odwróceń, gotówki, przewalutowania jako
 osobnego przepływu ani korporacyjnych zmian ilości (split/scalenie). Do czasu
 importu, uzgodnienia i osobnej decyzji o przełączeniu stary interfejs portfela
 pozostaje bez zmian.
+
+`init_db()` usuwa dawny wariant OPENING_BALANCE z ograniczeń PostgreSQL.
+Jeśli takie wpisy już istnieją, aktualizacja przerywa się bez ich usuwania:
+wymagane jest jawne zastąpienie ich historią rzeczywistych zakupów. Nowe tabele
+na SQLite również odrzucają ten typ; dla dawnych tabel SQLite import/API oraz
+projekcja odrzucają go, bez automatycznej przebudowy tabel.
 
 ## Zaimplementowane artefakty briefingów
 
