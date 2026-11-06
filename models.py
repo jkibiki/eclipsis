@@ -163,6 +163,24 @@ class PortfolioLedgerEvent(Base):
     )
 
 
+class PortfolioAnnualTax(Base):
+    """Manually reported annual income tax, independent of instrument trades."""
+
+    __tablename__ = "portfolio_annual_taxes"
+
+    tax_year = Column(Integer, primary_key=True)
+    amount = Column(Numeric(18, 2), nullable=False)
+    currency = Column(String(3), nullable=False, default="PLN")
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("amount >= 0", name="ck_annual_tax_amount"),
+        CheckConstraint("tax_year >= 1900 AND tax_year <= 9999", name="ck_annual_tax_year"),
+        CheckConstraint("currency = 'PLN'", name="ck_annual_tax_currency"),
+    )
+
+
 class WatchedInstrument(Base):
     """Instrumenty obserwowane (ale nie w portfelu)"""
     __tablename__ = "watched_instruments"

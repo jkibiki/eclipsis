@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from models import SessionLocal
-from schemas import LedgerEventCreate
+from schemas import LedgerDividendCreate, LedgerEventCreate, LedgerTradeCreate, ledger_event_adapter
 from services.portfolio_ledger import append_events
 
 
@@ -18,7 +18,7 @@ def read_events(path: Path) -> list[LedgerEventCreate]:
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
         fields = reader.fieldnames
-        allowed = set(LedgerEventCreate.model_fields)
+        allowed = set(LedgerTradeCreate.model_fields) | set(LedgerDividendCreate.model_fields)
         if not fields or len(fields) != len(set(fields)) or not set(fields) <= allowed:
             raise ValueError("CSV contains missing, duplicate or unsupported column headers")
         events = []
@@ -26,7 +26,7 @@ def read_events(path: Path) -> list[LedgerEventCreate]:
             if None in row or any(value is None for value in row.values()):
                 raise ValueError(f"CSV line {reader.line_num}: incorrect number of columns")
             try:
-                events.append(LedgerEventCreate.model_validate({
+                events.append(ledger_event_adapter.validate_python({
                     key: value.strip() for key, value in row.items() if value.strip()
                 }))
             except ValidationError as exc:

@@ -24,7 +24,9 @@ def event(**overrides: object) -> dict[str, object]:
 
 
 def post_event(client: TestClient, **overrides: object):
-    return client.post("/portfolio-ledger/events", json=event(**overrides))
+    return client.post("/portfolio-ledger/events", json={
+        key: value for key, value in event(**overrides).items() if value is not None
+    })
 
 
 def test_ledger_keeps_legacy_portfolio_unchanged_and_calculates_fifo(client):
@@ -355,3 +357,40 @@ def test_net_dividend_overflow_rejected_without_writes(client):
     )
     assert response.status_code == 422
     assert client.get("/portfolio-ledger/events").json()["total"] == 0
+
+
+def test_trade_schema_and_response_have_no_tax_fields(client):
+    response = post_event(client)
+    assert response.status_code == 201
+    assert "tax_amount" not in response.json()
+    assert "tax_source" not in response.json()
+    assert post_event(client, tax_amount="0").status_code == 422
+    assert post_event(client, tax_amount="19").status_code == 422
+    schema = client.get("/openapi.json").json()["components"]["schemas"]["LedgerTradeCreate"]
+    assert "tax_amount" not in schema["properties"]
+
+
+def test_annual_tax_is_separate_from_fifo_and_dividends(client):
+    post_event(client)
+    before = client.get("/portfolio-ledger/summary").json()["positions"]
+    response = client.post("/portfolio-ledger/annual-taxes", json={
+        "tax_year": 2024, "amount": "38.00", "notes": "Annual PIT settlement",
+    })
+    assert response.status_code == 201
+    assert response.json()["currency"] == "PLN"
+    assert response.json()["amount"] == "38.00"
+    assert client.get("/portfolio-ledger/annual-taxes").json()["total"] == 1
+    assert client.get("/portfolio-ledger/summary").json()["positions"] == before
+    assert client.post("/portfolio-ledger/annual-taxes", json={
+        "tax_year": 2024, "amount": "38.00",
+    }).status_code == 409
+
+
+@pytest.mark.parametrize("payload", [
+    {"tax_year": 9999, "amount": "1"},
+    {"tax_year": 2024, "amount": "-1"},
+    {"tax_year": 2024, "amount": "1.123"},
+    {"tax_year": 2024, "amount": "1", "symbol": "PKO"},
+])
+def test_annual_tax_validation(client, payload):
+    assert client.post("/portfolio-ledger/annual-taxes", json=payload).status_code == 422

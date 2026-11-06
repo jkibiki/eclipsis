@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from models import PortfolioLedgerEvent
 from prices.service import get_base_currency
-from schemas import LedgerEventCreate, LedgerPosition, LedgerSummaryResponse
+from schemas import LedgerDividendCreate, LedgerEventCreate, LedgerPosition, LedgerSummaryResponse
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0")
@@ -65,8 +65,10 @@ def append_events(
         elif payload.fx_fee_rate_to_base is not None:
             raise ValueError("fx_fee_rate_to_base requires fx_fee_currency")
         values["tax_source"] = "reported"
-        values["tax_amount"] = payload.tax_amount or ZERO
-        if payload.net_amount is not None:
+        values["tax_amount"] = (
+            (payload.tax_amount or ZERO) if isinstance(payload, LedgerDividendCreate) else ZERO
+        )
+        if isinstance(payload, LedgerDividendCreate) and payload.net_amount is not None:
             withholding = payload.withholding_rate if payload.withholding_rate is not None else Decimal("0.19")
             gross = (payload.net_amount / (1 - withholding)).quantize(CENT, ROUND_HALF_UP)
             if gross >= Decimal("1e16"):

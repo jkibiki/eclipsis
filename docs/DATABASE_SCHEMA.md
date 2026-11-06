@@ -87,7 +87,7 @@ niezależnym źródłem prawdy.
 Księga obsługuje BUY, SELL i DIVIDEND; zaczyna się od pierwszego zakupu,
 bez salda otwarcia. Import CSV opisano w [API](API_ENDPOINTS.md#initial-load-csv).
 Nie wycenia pozycji po aktualnych notowaniach i nie oblicza
-zobowiązania podatkowego. BUY/SELL nie przyjmują niezerowego podatku rocznego;
+zobowiązania podatkowego. BUY/SELL nie mają pola podatku w kontrakcie API/CSV;
 potrącenie dywidendy może być zapisane z wyciągu lub odtworzone z kwoty netto.
 Nie obsługuje jeszcze korekt/odwróceń, gotówki, przewalutowania jako
 osobnego przepływu ani korporacyjnych zmian ilości (split/scalenie). Do czasu
@@ -114,6 +114,14 @@ Brutto i podatek są zapisywane po rekonstrukcji, netto jest ich różnicą.
 Domyślne 19% obowiązuje jedynie dla wejścia netto w PLN; dla innych walut
 wymagana jest jawna stawka. Zaokrąglenie brutto do groszy nie zastępuje
 dokładnych danych brokera. Szczegóły kontraktu: [API](API_ENDPOINTS.md).
+
+`portfolio_annual_taxes` przechowuje ręcznie ustalony podatek za rok:
+`tax_year` (PK, jeden wpis na rok), `amount NUMERIC(18,2)`, walutę PLN,
+notatki i czas utworzenia. Jest tworzona addytywnie przez `init_db()`.
+Nie ma powiązania z konkretną sprzedażą/instrumentem; nie zmienia projekcji
+FIFO ani potrąceń dywidend. To rejestr kwot rozliczenia rocznego, nie kalkulator
+PIT ani historia płatności. Dawna kolumna zdarzeń `tax_amount` pozostaje
+w bazie dla potrąceń dywidend i zachowania starszych danych.
 
 ## Zaimplementowane artefakty briefingów
 

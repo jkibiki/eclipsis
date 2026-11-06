@@ -1,19 +1,46 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
-from models import PortfolioLedgerEvent, get_db
+from models import PortfolioAnnualTax, PortfolioLedgerEvent, get_db
 from schemas import (
     LedgerEventCreate,
     LedgerEventListResponse,
     LedgerEventResponse,
     LedgerSummaryResponse,
+    AnnualTaxCreate,
+    AnnualTaxResponse,
+    AnnualTaxListResponse,
 )
 from logging_config import get_logger
 from services.portfolio_ledger import append_events, summarize_ledger
 
 router = APIRouter(prefix="/portfolio-ledger", tags=["portfolio-ledger-v2"])
 logger = get_logger("routes.portfolio_ledger")
+
+
+@router.post("/annual-taxes", response_model=AnnualTaxResponse, status_code=201)
+def create_annual_tax(payload: AnnualTaxCreate, db: Session = Depends(get_db)):
+    tax = PortfolioAnnualTax(**payload.model_dump(), currency="PLN")
+    db.add(tax)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if db.get(PortfolioAnnualTax, payload.tax_year) is None:
+            raise
+        logger.warning("Annual tax already recorded: year=%s", payload.tax_year)
+        raise HTTPException(status_code=409, detail="Tax already recorded for this year") from exc
+    db.refresh(tax)
+    logger.info("Annual tax recorded: year=%s amount=%s", tax.tax_year, tax.amount)
+    return tax
+
+
+@router.get("/annual-taxes", response_model=AnnualTaxListResponse)
+def list_annual_taxes(db: Session = Depends(get_db)):
+    items = list(db.scalars(select(PortfolioAnnualTax).order_by(PortfolioAnnualTax.tax_year)))
+    return AnnualTaxListResponse(total=len(items), items=items)
 
 
 def _ordered_events(db: Session, symbol: str | None = None) -> list[PortfolioLedgerEvent]:

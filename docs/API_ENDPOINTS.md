@@ -150,6 +150,8 @@ zaimportować i uzgodnić historię.
 | `POST` | `/portfolio-ledger/events` | Dopisanie BUY, SELL lub DIVIDEND |
 | `GET` | `/portfolio-ledger/events` | Historia (opcjonalny filtr `symbol`) |
 | `GET` | `/portfolio-ledger/summary` | Projekcja historii FIFO w walucie `BASE_CURRENCY` (domyślnie PLN) |
+| `POST` | `/portfolio-ledger/annual-taxes` | Zapis ręcznie ustalonego podatku za zakończony rok |
+| `GET` | `/portfolio-ledger/annual-taxes` | Lista zapisanych podatków rocznych |
 
 BUY/SELL wymagają `quantity` i `unit_price`; DIVIDEND przyjmuje albo
 `net_amount`, albo parę `gross_amount`/`tax_amount`. Każde zdarzenie przyjmuje kod
@@ -189,7 +191,8 @@ Summary odtwarza ilość i pozostały koszt nabycia FIFO, realizowany wynik nett
 kosztów sprzedaży oraz dywidendę netto pomniejszoną o osobne opłaty.
 `commissions_base` i `fx_fees_base` pokazują koszty oddzielnie; `fees_base`
 pozostaje ich sumą, już uwzględnioną w wynikach (nie odejmuj jej ponownie).
-Koszt zakupu uwzględnia obie opłaty. BUY/SELL odrzucają niezerowe `tax_amount`:
+Koszt zakupu uwzględnia obie opłaty. BUY/SELL nie mają pola `tax_amount`
+w żądaniu ani odpowiedzi (nawet jawne 0 jest odrzucane):
 nie naliczamy podatku rocznego per transakcja, a wynik nie jest wyliczeniem PIT.
 Starsze wpisy z podatkiem transakcyjnym zachowują wcześniejsze wyliczenie.
 Sprzedaż przekraczająca ilość odtworzoną z księgi zwraca
@@ -205,8 +208,8 @@ Szablon z fikcyjnymi danymi: [portfolio-ledger-init.csv](examples/portfolio-ledg
 Zastąp wszystkie przykładowe wiersze własną pełną historią. Format: CSV UTF-8,
 separator przecinek, kropka dziesiętna, daty ISO 8601 z offsetem (zalecane);
 puste opcjonalne komórki oznaczają brak pola. `quantity`/`unit_price` są puste
-dla dywidendy, pola brutto/netto dla BUY/SELL. BUY/SELL: `tax_amount` puste
-lub 0; rocznego podatku nie wpisuj do każdej sprzedaży. Szablon zawiera dywidendę
+dla dywidendy, pola brutto/netto dla BUY/SELL. BUY/SELL: komórka `tax_amount`
+musi być pusta; rocznego podatku nie wpisuj do każdej sprzedaży. Szablon zawiera dywidendę
 wprowadzoną netto. Dla wyciągu z brutto i podatkiem pozostaw `net_amount` oraz
 `withholding_rate` puste. API i import korzystają z tej samej walidacji i
 rekonstrukcji podatku. Dostosuj prowizję i koszt przewalutowania do walut
@@ -238,6 +241,27 @@ nie wyłącza cen; całkowita wyłącza, ponowny zakup włącza. Watchlista i ja
 śledzone instrumenty FOREX pozostają niezależnymi powodami pobierania cen.
 Historyczne notowania sprzedanych papierów nie są kasowane. Jawne żądanie
 odświeżenia konkretnego symbolu nadal działa.
+
+### Podatek roczny
+
+Podatek za rok zapisuje się osobno, nie jako BUY/SELL ani jako potrącenie
+dywidendy. Kwota `amount` jest w PLN, nieujemna (0 jest dozwolone).
+`tax_year` musi być zakończonym rokiem; powtórny zapis tego samego roku zwraca
+409. Endpoint zapisuje ręcznie ustaloną kwotę rozliczenia, nie oblicza PIT
+ani nie oznacza daty faktycznej zapłaty. Nie zmienia FIFO, ilości aktywów ani
+wyniku pozycji w `/summary`; roczne kwoty odczytuje się osobnym GET.
+
+```http
+POST /portfolio-ledger/annual-taxes
+Content-Type: application/json
+
+{"tax_year":2024,"amount":"38.00","notes":"Rozliczenie PIT za 2024"}
+```
+
+Kontrakty wejścia BUY/SELL i DIVIDEND są osobnymi wariantami OpenAPI,
+wybieranymi przez `event_type`. Import CSV stosuje te same warianty:
+kolumna podatku służy wyłącznie dywidendom. Annual tax nie jest częścią
+initial load transakcji; wprowadź go osobnym endpointem.
 
 Pozycja zawiera `status`, wybraną `currency`, `fallback_used`,
 `price_observations` i `fx_observations` (rzeczywiste daty, źródła, ceny).
