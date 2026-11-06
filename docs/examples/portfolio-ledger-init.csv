@@ -1,6 +1,6 @@
-event_type,symbol,quantity,unit_price,gross_amount,net_amount,tax_amount,withholding_rate,commission_amount,commission_currency,commission_fx_rate_to_base,fx_fee_amount,fx_fee_currency,fx_fee_rate_to_base,currency,fx_rate_to_base,occurred_at,notes
-BUY,PKO,1.2345,30.1234,,,,,1,PLN,1,0,,,PLN,1,2012-01-03T10:00:00+01:00,Example first purchase
-BUY,PKO,0.7655,32.5678,,,,,1,PLN,1,0,,,PLN,1,2012-02-03T10:00:00+01:00,Example additional purchase
-SELL,PKO,0.5,40.1234,,,,,1,PLN,1,0,,,PLN,1,2012-03-03T10:00:00+01:00,Example partial sale
-DIVIDEND,PKO,,,,8.10,,,0,,,0,,,PLN,1,2012-08-03T10:00:00+02:00,Example net Polish dividend
-SELL,PKO,1.5,45.1234,,,,,1,PLN,1,0,,,PLN,1,2013-01-03T10:00:00+01:00,Example closing sale
+event_type,symbol,broker,account_type,quantity,unit_price,gross_amount,net_amount,tax_amount,withholding_rate,commission_amount,commission_currency,commission_fx_rate_to_base,fx_fee_amount,fx_fee_currency,fx_fee_rate_to_base,currency,fx_rate_to_base,occurred_at,notes
+BUY,PKO,BROKER A,STANDARD,1.2345,30.1234,,,,,1,PLN,1,0,,,PLN,1,2012-01-03T10:00:00+01:00,Example first purchase
+BUY,PKO,BROKER A,STANDARD,0.7655,32.5678,,,,,1,PLN,1,0,,,PLN,1,2012-02-03T10:00:00+01:00,Example additional purchase
+SELL,PKO,BROKER A,STANDARD,0.5,40.1234,,,,,1,PLN,1,0,,,PLN,1,2012-03-03T10:00:00+01:00,Example partial sale
+DIVIDEND,PKO,BROKER A,STANDARD,,,,8.10,,,0,,,0,,,PLN,1,2012-08-03T10:00:00+02:00,Example net Polish dividend
+SELL,PKO,BROKER A,STANDARD,1.5,45.1234,,,,,1,PLN,1,0,,,PLN,1,2013-01-03T10:00:00+01:00,Example closing sale

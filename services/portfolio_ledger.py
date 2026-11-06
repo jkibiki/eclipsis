@@ -69,7 +69,10 @@ def append_events(
             (payload.tax_amount or ZERO) if isinstance(payload, LedgerDividendCreate) else ZERO
         )
         if isinstance(payload, LedgerDividendCreate) and payload.net_amount is not None:
-            withholding = payload.withholding_rate if payload.withholding_rate is not None else Decimal("0.19")
+            withholding = (
+                payload.withholding_rate if payload.withholding_rate is not None
+                else (ZERO if payload.account_type == "IKE" else Decimal("0.19"))
+            )
             gross = (payload.net_amount / (1 - withholding)).quantize(CENT, ROUND_HALF_UP)
             if gross >= Decimal("1e16"):
                 raise ValueError("Reconstructed gross dividend exceeds ledger amount range")
@@ -94,10 +97,10 @@ def summarize_ledger(events: Iterable[PortfolioLedgerEvent]) -> LedgerSummaryRes
 def _summarize_ledger(events: Iterable[PortfolioLedgerEvent]) -> LedgerSummaryResponse:
     grouped = defaultdict(list)
     for event in events:
-        grouped[event.symbol].append(event)
+        grouped[(event.symbol, event.broker or "", event.account_type or "")].append(event)
 
     positions = []
-    for symbol, symbol_events in sorted(grouped.items()):
+    for (symbol, broker, account_type), symbol_events in sorted(grouped.items()):
         lots: deque[list[Decimal]] = deque()
         realized = dividends = commissions = fx_fees = taxes = ZERO
         currency = symbol_events[0].currency
@@ -136,7 +139,8 @@ def _summarize_ledger(events: Iterable[PortfolioLedgerEvent]) -> LedgerSummaryRe
                         lots.popleft()
                 if remaining > ZERO:
                     raise ValueError(
-                        f"Ledger history oversells {symbol} by {remaining} units"
+                        f"Ledger history oversells {symbol} at {broker or 'unassigned'} "
+                        f"({account_type or 'unassigned'}) by {remaining} units"
                     )
                 proceeds = quantity * Decimal(event.unit_price) * rate - fee_base - tax_base
                 realized += proceeds - cost
@@ -148,6 +152,8 @@ def _summarize_ledger(events: Iterable[PortfolioLedgerEvent]) -> LedgerSummaryRe
         positions.append(
             LedgerPosition(
                 symbol=symbol,
+                broker=broker or None,
+                account_type=account_type or None,
                 currency=currency,
                 quantity=sum((lot[0] for lot in lots), ZERO),
                 cost_basis_base=sum((lot[1] for lot in lots), ZERO).quantize(

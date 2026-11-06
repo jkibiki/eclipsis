@@ -71,7 +71,7 @@ testy migracji muszą dodatkowo przejść na PostgreSQL.
 
 `portfolio_ledger_events` jest nową, addytywną tabelą i na tym etapie nie
 zastępuje `portfolios` ani `transactions`. Zdarzenia przechowują typ, symbol,
-ilość/cenę lub kwotę dywidendy, prowizję, podatek, walutę, zapisany kurs do
+brokera i typ rachunku STANDARD/IKE, ilość/cenę lub kwotę dywidendy, prowizję, podatek, walutę, zapisany kurs do
 waluty bazowej, czas zdarzenia i notatki. `init_db()` tworzy ją przez
 `Base.metadata.create_all` i addytywnie uzupełnia kolumny kosztów/podatku
 przez `upgrade_portfolio_ledger`.
@@ -111,7 +111,8 @@ Migracja zachowuje stare kwoty, również wcześniej zapisane podatki BUY/SELL.
 `tax_source` rozróżnia `reported` (domyślnie dla dawnych danych) i
 `estimated_from_net`; `withholding_rate` przechowuje stawkę rekonstrukcji.
 Brutto i podatek są zapisywane po rekonstrukcji, netto jest ich różnicą.
-Domyślne 19% obowiązuje jedynie dla wejścia netto w PLN; dla innych walut
+Domyślne 19% obowiązuje jedynie dla wejścia netto w PLN na STANDARD;
+na IKE domyślne potrącenie wynosi 0. Dla innych walut
 wymagana jest jawna stawka. Zaokrąglenie brutto do groszy nie zastępuje
 dokładnych danych brokera. Szczegóły kontraktu: [API](API_ENDPOINTS.md).
 
@@ -122,6 +123,14 @@ Nie ma powiązania z konkretną sprzedażą/instrumentem; nie zmienia projekcji
 FIFO ani potrąceń dywidend. To rejestr kwot rozliczenia rocznego, nie kalkulator
 PIT ani historia płatności. Dawna kolumna zdarzeń `tax_amount` pozostaje
 w bazie dla potrąceń dywidend i zachowania starszych danych.
+
+Nowe API i CSV wymagają `broker` oraz `account_type` (STANDARD albo IKE).
+FIFO jest grupowane po symbolu, brokerze i typie rachunku, bez wspólnych
+partii między brokerami/typami. Nie ma dodatkowego rejestru brokerów ani IKZE.
+Migracja dodaje nullable kolumny do istniejących wpisów bez zgadywania brokera
+i typu: stare NULL pozostają osobną, nieprzypisaną grupą, widoczną w summary.
+Nowa sprzedaż nie może korzystać z tej grupy. Codzienne ceny są pobierane,
+jeśli dodatnia pozycja istnieje u choć jednego brokera lub na IKE.
 
 ## Zaimplementowane artefakty briefingów
 

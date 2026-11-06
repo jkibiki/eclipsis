@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -43,20 +45,29 @@ def list_annual_taxes(db: Session = Depends(get_db)):
     return AnnualTaxListResponse(total=len(items), items=items)
 
 
-def _ordered_events(db: Session, symbol: str | None = None) -> list[PortfolioLedgerEvent]:
+def _ordered_events(
+    db: Session, symbol: str | None = None, broker: str | None = None,
+    account_type: str | None = None,
+) -> list[PortfolioLedgerEvent]:
     query = select(PortfolioLedgerEvent).order_by(
         PortfolioLedgerEvent.occurred_at, PortfolioLedgerEvent.id
     )
     if symbol is not None:
         query = query.where(PortfolioLedgerEvent.symbol == symbol.strip().upper())
+    if broker is not None:
+        query = query.where(PortfolioLedgerEvent.broker == broker.strip().upper())
+    if account_type is not None:
+        query = query.where(PortfolioLedgerEvent.account_type == account_type)
     return list(db.scalars(query))
 
 
 @router.get("/events", response_model=LedgerEventListResponse)
 def list_ledger_events(
-    symbol: str | None = None, db: Session = Depends(get_db)
+    symbol: str | None = None, broker: str | None = None,
+    account_type: Literal["STANDARD", "IKE"] | None = None,
+    db: Session = Depends(get_db),
 ) -> LedgerEventListResponse:
-    items = _ordered_events(db, symbol)
+    items = _ordered_events(db, symbol, broker, account_type)
     return LedgerEventListResponse(total=len(items), items=items)
 
 
@@ -84,5 +95,9 @@ def create_ledger_event(
 
 
 @router.get("/summary", response_model=LedgerSummaryResponse)
-def get_ledger_summary(db: Session = Depends(get_db)) -> LedgerSummaryResponse:
-    return summarize_ledger(_ordered_events(db))
+def get_ledger_summary(
+    broker: str | None = None,
+    account_type: Literal["STANDARD", "IKE"] | None = None,
+    db: Session = Depends(get_db),
+) -> LedgerSummaryResponse:
+    return summarize_ledger(_ordered_events(db, broker=broker, account_type=account_type))

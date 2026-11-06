@@ -279,6 +279,8 @@ class LedgerEventCommon(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     symbol: str = Field(min_length=1, max_length=20, pattern=SYMBOL_PATTERN)
+    broker: str = Field(min_length=1, max_length=100)
+    account_type: Literal["STANDARD", "IKE"]
     commission_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=24, decimal_places=8)
     commission_currency: Currency | None = None
     commission_fx_rate_to_base: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=12)
@@ -289,6 +291,11 @@ class LedgerEventCommon(BaseModel):
     fx_rate_to_base: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=12)
     occurred_at: datetime
     notes: str | None = None
+
+    @field_validator("broker", mode="before")
+    @classmethod
+    def normalize_broker(cls, value: object) -> object:
+        return value.strip().upper() if isinstance(value, str) else value
 
     @field_validator(
         "symbol", "currency", "commission_currency", "fx_fee_currency",
@@ -381,6 +388,8 @@ class LedgerResponseCommon(BaseModel):
 
     id: int
     symbol: str
+    broker: str | None
+    account_type: Literal["STANDARD", "IKE"] | None
     commission_amount: Decimal = Field(validation_alias="fee_amount")
     commission_currency: str | None
     commission_fx_rate_to_base: Decimal | None
@@ -421,6 +430,8 @@ class LedgerEventListResponse(BaseModel):
 
 class LedgerPosition(BaseModel):
     symbol: str
+    broker: str | None
+    account_type: Literal["STANDARD", "IKE"] | None
     currency: str
     quantity: Decimal
     cost_basis_base: Decimal

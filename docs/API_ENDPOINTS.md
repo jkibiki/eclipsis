@@ -153,6 +153,19 @@ zaimportować i uzgodnić historię.
 | `POST` | `/portfolio-ledger/annual-taxes` | Zapis ręcznie ustalonego podatku za zakończony rok |
 | `GET` | `/portfolio-ledger/annual-taxes` | Lista zapisanych podatków rocznych |
 
+Każdy nowy wpis wymaga `broker` (nazwa, np. XTB lub BOS) i `account_type`:
+`STANDARD` (zwykły rachunek) albo `IKE`. Broker jest normalizowany do wielkich
+liter i bez skrajnych spacji; stosuj jedną nazwę konsekwentnie. Można używać
+wielu brokerów, również zwykłego rachunku i IKE u tego samego brokera.
+FIFO i wyniki są oddzielne dla `(symbol, broker, account_type)`. Sprzedaż
+nie korzysta z jednostek u innego brokera ani na innym typie rachunku.
+Summary i historia zwracają oba pola. GET `/events` przyjmuje filtry
+`symbol`, `broker`, `account_type`; GET `/summary`: `broker`, `account_type`.
+
+```json
+{"event_type":"BUY","symbol":"PKO","broker":"BOS","account_type":"IKE","quantity":"0.1234","unit_price":"30.1234","currency":"PLN","occurred_at":"2024-01-03T10:00:00+01:00"}
+```
+
 BUY/SELL wymagają `quantity` i `unit_price`; DIVIDEND przyjmuje albo
 `net_amount`, albo parę `gross_amount`/`tax_amount`. Każde zdarzenie przyjmuje kod
 `currency` i opcjonalny `fx_rate_to_base`; dla waluty innej niż bazowa kurs jest
@@ -173,7 +186,8 @@ nie jest przyjmowane przez nowe API/CSV; w DB kolumna zachowuje wcześniejsze
 wartości i odpowiada teraz prowizji.
 
 Polska dywidenda w PLN: `net_amount` to wypłata po potrąceniu podatku, przed
-ewentualnymi osobno zapisanymi opłatami. Domyślna stawka wynosi 0.19; system
+ewentualnymi osobno zapisanymi opłatami. Domyślna stawka wynosi 0.19 na
+`STANDARD`, a 0 na `IKE`; system
 liczy `brutto = netto / (1 - stawka)`, zaokrągla brutto do groszy HALF_UP,
 a podatek stanowi różnicę brutto-netto. Odpowiedź zawiera `net_amount`,
 `gross_amount`, `tax_amount`, `withholding_rate` oraz
@@ -184,7 +198,7 @@ z zaokrągleniami brokera. Gdy masz dokładne dane wyciągu, podaj brutto i poda
 Netto i brutto/podatek nie mogą być jednocześnie wejściem.
 
 ```json
-{"event_type":"DIVIDEND","symbol":"PKO","net_amount":"81.00","currency":"PLN","occurred_at":"2024-08-08T12:00:00+02:00"}
+{"event_type":"DIVIDEND","symbol":"PKO","broker":"BOS","account_type":"STANDARD","net_amount":"81.00","currency":"PLN","occurred_at":"2024-08-08T12:00:00+02:00"}
 ```
 
 Summary odtwarza ilość i pozostały koszt nabycia FIFO, realizowany wynik netto
@@ -261,7 +275,8 @@ Content-Type: application/json
 Kontrakty wejścia BUY/SELL i DIVIDEND są osobnymi wariantami OpenAPI,
 wybieranymi przez `event_type`. Import CSV stosuje te same warianty:
 kolumna podatku służy wyłącznie dywidendom. Annual tax nie jest częścią
-initial load transakcji; wprowadź go osobnym endpointem.
+initial load transakcji; wprowadź go osobnym endpointem. Rejestr podatku rocznego pozostaje ogólny,
+nie jest przypisany brokerowi ani IKE i nie nalicza automatycznie podatku IKE.
 
 Pozycja zawiera `status`, wybraną `currency`, `fallback_used`,
 `price_observations` i `fx_observations` (rzeczywiste daty, źródła, ceny).

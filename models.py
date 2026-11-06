@@ -112,6 +112,8 @@ class PortfolioLedgerEvent(Base):
     id = Column(Integer, primary_key=True)
     event_type = Column(String(24), nullable=False, index=True)
     symbol = Column(String(20), nullable=False, index=True)
+    broker = Column(String(100), nullable=True)
+    account_type = Column(String(10), nullable=True)
     quantity = Column(Numeric(24, 8), nullable=True)
     unit_price = Column(Numeric(24, 8), nullable=True)
     gross_amount = Column(Numeric(24, 8), nullable=True)
@@ -141,6 +143,10 @@ class PortfolioLedgerEvent(Base):
         ),
         CheckConstraint("fee_amount >= 0 AND tax_amount >= 0", name="ck_ledger_costs_nonnegative"),
         CheckConstraint("fx_fee_amount >= 0", name="ck_ledger_fx_fee_nonnegative"),
+        CheckConstraint(
+            "account_type IS NULL OR account_type IN ('STANDARD', 'IKE')",
+            name="ck_ledger_account_type",
+        ),
         CheckConstraint(
             "commission_fx_rate_to_base IS NULL OR commission_fx_rate_to_base > 0",
             name="ck_ledger_commission_fx_positive",
@@ -346,6 +352,8 @@ def upgrade_portfolio_ledger(bind):
             ))
         columns = {column["name"] for column in inspect(connection).get_columns("portfolio_ledger_events")}
         additions = {
+            "broker": "VARCHAR(100)",
+            "account_type": "VARCHAR(10) CHECK (account_type IN ('STANDARD', 'IKE'))",
             "commission_currency": "VARCHAR(3)",
             "commission_fx_rate_to_base": "NUMERIC(24,12)",
             "fx_fee_amount": "NUMERIC(24,8) NOT NULL DEFAULT 0 CHECK (fx_fee_amount >= 0)",
