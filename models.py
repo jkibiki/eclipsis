@@ -187,39 +187,6 @@ class PortfolioAnnualTax(Base):
     )
 
 
-class PortfolioCashFlow(Base):
-    """External cash movements into or out of a broker account."""
-
-    __tablename__ = "portfolio_cash_flows"
-
-    id = Column(Integer, primary_key=True)
-    direction = Column(String(12), nullable=False)
-    tax_year = Column(Integer, nullable=True)
-    broker = Column(String(100), nullable=False)
-    account_type = Column(String(10), nullable=False)
-    amount = Column(Numeric(24, 8), nullable=False)
-    currency = Column(String(3), nullable=False)
-    fx_rate_to_base = Column(Numeric(24, 12), nullable=False, default=1)
-    occurred_at = Column(DateTime, nullable=False, index=True)
-    notes = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-
-    __table_args__ = (
-        CheckConstraint(
-            "direction IN ('DEPOSIT', 'WITHDRAWAL', 'TAX_PAYMENT')",
-            name="ck_cash_flow_direction",
-        ),
-        CheckConstraint(
-            "(direction = 'TAX_PAYMENT' AND tax_year IS NOT NULL) OR "
-            "(direction != 'TAX_PAYMENT' AND tax_year IS NULL)",
-            name="ck_cash_flow_tax_year",
-        ),
-        CheckConstraint("account_type IN ('STANDARD', 'IKE')", name="ck_cash_flow_account_type"),
-        CheckConstraint("amount > 0", name="ck_cash_flow_amount"),
-        CheckConstraint("fx_rate_to_base > 0", name="ck_cash_flow_fx_positive"),
-    )
-
-
 class WatchedInstrument(Base):
     """Instrumenty obserwowane (ale nie w portfelu)"""
     __tablename__ = "watched_instruments"

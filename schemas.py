@@ -383,76 +383,6 @@ class AnnualTaxListResponse(BaseModel):
     items: list[AnnualTaxResponse]
 
 
-class LedgerCashFlowCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    direction: Literal["DEPOSIT", "WITHDRAWAL", "TAX_PAYMENT"]
-    tax_year: int | None = Field(default=None, ge=1900, le=9999)
-    broker: str = Field(min_length=1, max_length=100)
-    account_type: Literal["STANDARD", "IKE"]
-    amount: Decimal = Field(gt=0, max_digits=24, decimal_places=8)
-    currency: Currency
-    fx_rate_to_base: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=12)
-    occurred_at: datetime
-    notes: str | None = None
-
-    @field_validator("broker", mode="before")
-    @classmethod
-    def normalize_broker(cls, value: object) -> object:
-        return value.strip().upper() if isinstance(value, str) else value
-
-    @field_validator("currency", mode="before")
-    @classmethod
-    def normalize_currency(cls, value: object) -> object:
-        return _normalize_code(value)
-
-    @field_validator("occurred_at")
-    @classmethod
-    def normalize_occurred_at(cls, value: datetime) -> datetime:
-        if value.tzinfo is not None:
-            value = value.astimezone(timezone.utc).replace(tzinfo=None)
-        if value > datetime.now(timezone.utc).replace(tzinfo=None):
-            raise ValueError("cash flow date cannot be in the future")
-        return value
-
-    @model_validator(mode="after")
-    def require_fx_rate(self) -> "LedgerCashFlowCreate":
-        from prices.service import get_base_currency
-
-        base_currency = get_base_currency()
-        if not self.broker:
-            raise ValueError("broker cannot be blank")
-        if self.direction == "TAX_PAYMENT":
-            if self.tax_year is None or self.tax_year > self.occurred_at.year:
-                raise ValueError("tax payments require a tax_year no later than their payment year")
-        elif self.tax_year is not None:
-            raise ValueError("tax_year applies only to TAX_PAYMENT")
-        if self.currency == base_currency:
-            if self.fx_rate_to_base not in (None, Decimal("1")):
-                raise ValueError(
-                    f"{base_currency} requires fx_rate_to_base = 1"
-                )
-            self.fx_rate_to_base = Decimal("1")
-        elif self.fx_rate_to_base is None:
-            raise ValueError(
-                f"fx_rate_to_base is required when currency is not {base_currency}"
-            )
-        return self
-
-
-class LedgerCashFlowResponse(LedgerCashFlowCreate):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    fx_rate_to_base: Decimal
-    created_at: datetime
-
-
-class LedgerCashFlowListResponse(BaseModel):
-    total: int
-    items: list[LedgerCashFlowResponse]
-
-
 class LedgerResponseCommon(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -525,8 +455,6 @@ class PortfolioPerformancePeriod(BaseModel):
     end: date
     value_start: Decimal | None
     value_end: Decimal | None
-    cash_value_end: Decimal | None
-    holdings_value_end: Decimal
     deposits: Decimal
     withdrawals: Decimal
     net_result: Decimal | None

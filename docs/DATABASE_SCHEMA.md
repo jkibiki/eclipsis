@@ -124,14 +124,6 @@ FIFO ani potrąceń dywidend. To rejestr kwot rozliczenia rocznego, nie kalkulat
 PIT ani historia płatności. Dawna kolumna zdarzeń `tax_amount` pozostaje
 w bazie dla potrąceń dywidend i zachowania starszych danych.
 
-`portfolio_cash_flows` jest append-only i przechowuje wpłaty, wypłaty oraz
-płatności podatku (`direction`, opcjonalny `tax_year`, broker, typ rachunku,
-kwotę, walutę, kurs do waluty bazowej, datę i notatki). Saldo gotówki wylicza
-się z tej tabeli oraz BUY/SELL/DIVIDEND i opłat ledgera; nie jest utrzymywane
-osobno. `TAX_PAYMENT` zmniejsza saldo i przypisuje płatność do roku podatkowego,
-ale nie jest przepływem do inwestora w XIRR. Zewnętrzne DEPOSIT/WITHDRAWAL
-wpływają na XIRR i wynik kwotowy.
-
 Nowe API i CSV wymagają `broker` oraz `account_type` (STANDARD albo IKE).
 FIFO jest grupowane po symbolu, brokerze i typie rachunku, bez wspólnych
 partii między brokerami/typami. Nie ma dodatkowego rejestru brokerów ani IKZE.

@@ -151,8 +151,6 @@ zaimportować i uzgodnić historię.
 | `GET` | `/portfolio-ledger/events` | Historia (opcjonalny filtr `symbol`) |
 | `GET` | `/portfolio-ledger/summary` | Projekcja historii FIFO w walucie `BASE_CURRENCY` (domyślnie PLN) |
 | `GET` | `/portfolio-ledger/results` | Tygodniowy efekt ceny i FX dla dodatnich ilości ledgera |
-| `POST` | `/portfolio-ledger/cash-flows` | Dopisanie wpłaty, wypłaty lub zapłaty podatku |
-| `GET` | `/portfolio-ledger/cash-flows` | Historia przepływów gotówkowych |
 | `GET` | `/portfolio-ledger/performance` | Raport 365 dni i roczne wyniki/XIRR/podatek |
 | `POST` | `/portfolio-ledger/annual-taxes` | Zapis ręcznie ustalonego podatku za zakończony rok |
 | `GET` | `/portfolio-ledger/annual-taxes` | Lista zapisanych podatków rocznych |
@@ -167,33 +165,18 @@ jednostek, w tym do momentu sprzedaży. Dywidendy i opłaty nie są częścią t
 raportu. Nie jest to podsumowanie FIFO ani wyliczenie PIT. Stary
 `/portfolio/results` nadal korzysta wyłącznie ze starego `/portfolio`.
 
-Wpłaty/wypłaty do rachunku są osobnymi, append-only zdarzeniami `DEPOSIT` /
-`WITHDRAWAL`, z brokerem, typem rachunku, kwotą, walutą, kursem do waluty
-bazowej i datą. Saldo gotówki nie jest przechowywane jako pole: jest
-odtwarzane z tych przepływów oraz BUY/SELL/DIVIDEND i opłat ledgera. Historia
-musi zawierać wpłatę finansującą początkową gotówkę/pozycje; bez niej
-rekonstruowane saldo może być ujemne. Przykład:
-
-```json
-{"direction":"DEPOSIT","broker":"BOS","account_type":"STANDARD","amount":"10000","currency":"PLN","occurred_at":"2024-01-03T10:00:00+01:00"}
-```
-
-Podatek zapłacony z rachunku rejestruje się jako `TAX_PAYMENT` z `tax_year`
-(rokiem, którego dotyczy). Jest odejmowany od salda gotówki, ale nie jest
-traktowany jako wypłata do inwestora przez XIRR. Te przepływy są źródłem
-kwoty zapłaconego podatku; dla lat bez nich używana jest ręczna wartość
-`annual-taxes.amount`.
-
 `GET /portfolio-ledger/performance` zwraca okres ruchomych 365 dni oraz lata
-kalendarzowe (bieżący jako YTD), najnowsze pierwsze. Wartość obejmuje gotówkę
-i wycenione pozycje, a XIRR traktuje wpłaty jako ujemne i wypłaty jako dodatnie
-przepływy inwestora. Brak ceny lub FX oznacza jawną niekompletność i brak
-wartości/XIRR zamiast pozornie dokładnego wyniku. Roczny podatek należny jest
-szacowany jako 19% dodatniego zrealizowanego wyniku FIFO po kosztach; dywidendy
-nie wchodzą do tego obliczenia. Kwoty `TAX_PAYMENT` są używane jako podatek
-zapłacony dla danego roku; jeśli dla roku nie zapisano takiego przepływu,
-fallbackiem jest `annual-taxes.amount`. Pozostała kwota nie spada poniżej zera.
-Kalkulacja nie uwzględnia przenoszenia strat między latami.
+kalendarzowe (bieżący jako YTD), najnowsze pierwsze. Raport nie wymaga osobnych
+wpisów wpłat/wypłat ani salda gotówki. BUY jest ujemnym przepływem, SELL
+dodatnim, dywidenda dodatnim wpływem netto po podatku i opłatach. Niesprzedane
+pozycje są wyceniane na koniec okresu jako końcowy przepływ. W tabeli rocznej
+BUY pokazuje wartość zakupów, SELL — wpływy ze sprzedaży; wynik uwzględnia też
+dywidendy, prowizje i zmianę wyceny. Brak ceny lub FX oznacza jawną
+niekompletność oraz brak wyniku/XIRR zamiast pozornie dokładnego wyniku.
+Roczny podatek należny jest szacowany jako 19% dodatniego zrealizowanego wyniku
+FIFO po kosztach; dywidendy nie wchodzą do tego obliczenia. Zapisany
+`annual-taxes.amount` jest pokazywany jako podatek zapłacony. Kalkulacja nie
+uwzględnia przenoszenia strat między latami.
 
 Każdy nowy wpis wymaga `broker` (nazwa, np. XTB lub BOS) i `account_type`:
 `STANDARD` (zwykły rachunek) albo `IKE`. Broker jest normalizowany do wielkich

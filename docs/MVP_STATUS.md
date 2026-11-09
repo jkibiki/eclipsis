@@ -2,15 +2,12 @@
 
 Ostatnia aktualizacja: 2026-11-09.
 
-- 2026-11-09: lokalny endpoint `GET /portfolio-ledger/performance` oraz
-  telegramowe `/results-365` i `/results-yearly`. Dodano append-only
-  `portfolio_cash_flows` dla wpłat, wypłat i `TAX_PAYMENT`; saldo gotówki
-  odtwarza się z przepływów, transakcji, dywidend i opłat. Wartość portfela
-  obejmuje wycenione pozycje i gotówkę; XIRR rozróżnia przepływy inwestora od
-  zapłaty podatku. Roczny szacunek to 19% dodatniego zrealizowanego wyniku FIFO
-  po kosztach, bez dywidend i przenoszenia strat; brak wyceny cen/FX zgłaszany
-  jawnie. Testy: pełne `pytest -q` — 1602 passed; `git diff --check` czyste.
-  Wyłącznie lokalnie: bez testu PostgreSQL/Pi, wdrożenia, commitu ani push.
+- 2026-11-09: korekta `/portfolio-ledger/performance`: nie wymaga osobnych
+  wpłat/wypłat ani salda gotówki. BUY jest ujemnym przepływem XIRR, SELL
+  dodatnim, dywidenda dodatnim wpływem netto; końcowa wartość obejmuje tylko
+  wycenione otwarte pozycje. Roczny szacunek to 19% dodatniego zrealizowanego
+  wyniku FIFO po kosztach, bez dywidend i przenoszenia strat. Raport zachowuje
+  jawny status przy brakujących cenach/FX.
 
 - 2026-11-09: lokalny endpoint `GET /portfolio-ledger/results` i Telegram
   `/results-ledger` wraz z aliasami „wyniki ledgera” i „wyniki inwestycji

@@ -15,8 +15,8 @@ Obsługiwane komendy:
 | `/portfolio` | Portfel w tabeli monospace jak `/fx`: nazwy (bez tickerów), ilość, średnia, cena; jeden czas notowania w nagłówku (CET/CEST); ✅/❌ czy cena z dziś w Europe/Warsaw; sortowanie waluta→nazwa; pusty portfel jest jawny |
 | `/results` | Wyniki tygodniowe (20 tygodni ISO od poniedziałku, najnowsze pierwsze): wąska kolumna `W`, start `dd.mm.yy`, efekt ceny (`C`), FX per waluta (bez PLN) i suma (`T`); wartości zaokrąglone do pełnych PLN bez separatorów tysięcy; nagłówek Notowanie jak w `/portfolio` |
 | `/results-ledger` | Ten sam układ tygodniowy, ale uwzględnia BUY/SELL w tygodniu i liczy wyłącznie zmianę ceny/FX podczas posiadania jednostek; przepływ kapitału przy transakcji nie jest zyskiem; bez dywidend, opłat i wyliczenia PIT |
-| `/results-365` | Wynik kwotowy i XIRR za ostatnie 365 dni; wartość portfela, wpłaty i wypłaty w PLN; wymaga pełnej historii gotówki i cen |
-| `/results-yearly` | Tabele roczne/YTD, najnowszy rok pierwszy: wartość portfela, przepływy i wynik oraz XIRR, wynik zrealizowany i podatek |
+| `/results-365` | Wynik kwotowy i XIRR za ostatnie 365 dni; wartość otwartych pozycji oraz BUY/SELL w PLN; nie wymaga osobnego rejestru wpłat ani gotówki |
+| `/results-yearly` | Tabele roczne/YTD, najnowszy rok pierwszy: wartość otwartych pozycji, BUY/SELL i wynik oraz XIRR, wynik zrealizowany i podatek |
 | `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |

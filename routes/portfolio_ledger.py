@@ -5,11 +5,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
-from models import PortfolioAnnualTax, PortfolioCashFlow, PortfolioLedgerEvent, get_db
+from models import PortfolioAnnualTax, PortfolioLedgerEvent, get_db
 from schemas import (
-    LedgerCashFlowCreate,
-    LedgerCashFlowListResponse,
-    LedgerCashFlowResponse,
     LedgerEventCreate,
     LedgerEventListResponse,
     LedgerEventResponse,
@@ -22,7 +19,7 @@ from schemas import (
 from services.fx_reports import WeeklyResultsReport, ledger_weekly_results
 from logging_config import get_logger
 from services.portfolio_ledger import append_events, summarize_ledger
-from services.portfolio_performance import add_cash_flow, portfolio_performance
+from services.portfolio_performance import portfolio_performance
 
 router = APIRouter(prefix="/portfolio-ledger", tags=["portfolio-ledger-v2"])
 logger = get_logger("routes.portfolio_ledger")
@@ -112,28 +109,6 @@ def get_ledger_summary(
 @router.get("/results", response_model=WeeklyResultsReport)
 def get_ledger_weekly_results(db: Session = Depends(get_db)) -> WeeklyResultsReport:
     return ledger_weekly_results(db)
-
-
-@router.post("/cash-flows", response_model=LedgerCashFlowResponse, status_code=201)
-def create_ledger_cash_flow(
-    payload: LedgerCashFlowCreate, db: Session = Depends(get_db),
-) -> PortfolioCashFlow:
-    flow = add_cash_flow(db, payload)
-    db.commit()
-    db.refresh(flow)
-    logger.info(
-        "Ledger cash flow recorded: id=%s direction=%s broker=%s account_type=%s",
-        flow.id, flow.direction, flow.broker, flow.account_type,
-    )
-    return flow
-
-
-@router.get("/cash-flows", response_model=LedgerCashFlowListResponse)
-def list_ledger_cash_flows(db: Session = Depends(get_db)) -> LedgerCashFlowListResponse:
-    items = list(db.scalars(select(PortfolioCashFlow).order_by(
-        PortfolioCashFlow.occurred_at, PortfolioCashFlow.id,
-    )))
-    return LedgerCashFlowListResponse(total=len(items), items=items)
 
 
 @router.get("/performance", response_model=PortfolioPerformanceResponse)
