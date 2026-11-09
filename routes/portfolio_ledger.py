@@ -15,6 +15,7 @@ from schemas import (
     AnnualTaxResponse,
     AnnualTaxListResponse,
 )
+from services.fx_reports import WeeklyResultsReport, ledger_weekly_results
 from logging_config import get_logger
 from services.portfolio_ledger import append_events, summarize_ledger
 
@@ -101,3 +102,8 @@ def get_ledger_summary(
     db: Session = Depends(get_db),
 ) -> LedgerSummaryResponse:
     return summarize_ledger(_ordered_events(db, broker=broker, account_type=account_type))
+
+
+@router.get("/results", response_model=WeeklyResultsReport)
+def get_ledger_weekly_results(db: Session = Depends(get_db)) -> WeeklyResultsReport:
+    return ledger_weekly_results(db)

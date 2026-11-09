@@ -1,5 +1,6 @@
 """Deterministic PLN valuations from stored quotes and current quantities."""
 
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
@@ -7,7 +8,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from models import Instrument, Portfolio, PriceHistory, WatchedInstrument
+from models import (
+    Instrument, Portfolio, PortfolioLedgerEvent, PriceHistory, WatchedInstrument,
+)
 from prices.fx import ensure_fx_pairs, instrument_currencies
 from prices.service import latest_price
 
@@ -483,13 +486,20 @@ class WeeklyResultsReport(BaseModel):
     auto_added_fx_pairs: list[str] = Field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class LedgerHolding:
+    symbol: str
+    quantity: Decimal
+    currency: str
+
+
 def _monday_on_or_before(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
 
 def _holding_mark_to_market(
     quotes: StoredQuotes,
-    holding: Portfolio,
+    holding: Portfolio | LedgerHolding,
     instrument: Instrument | None,
     at: datetime,
     missing: set[str],
@@ -526,6 +536,43 @@ def _holding_mark_to_market(
 def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -> WeeklyResultsReport:
     """Portfolio price/FX effects for the last ISO weeks (Monday start), newest first."""
     holdings = list(db.scalars(select(Portfolio).order_by(Portfolio.symbol)))
+    return _weekly_results(db, holdings, weeks=weeks, as_of=as_of)
+
+
+def ledger_weekly_results(
+    db: Session, *, weeks: int = 20, as_of: date | None = None,
+) -> WeeklyResultsReport:
+    """Weekly price/FX change on current open ledger quantities only."""
+    events = db.scalars(
+        select(PortfolioLedgerEvent).where(
+            PortfolioLedgerEvent.event_type.in_(("BUY", "SELL"))
+        ).order_by(PortfolioLedgerEvent.occurred_at, PortfolioLedgerEvent.id)
+    )
+    quantities: dict[tuple[str, str], Decimal] = {}
+    for event in events:
+        if event.quantity is None or event.currency is None:
+            continue
+        key = (event.symbol, event.currency)
+        delta = Decimal(event.quantity)
+        quantities[key] = quantities.get(key, Decimal(0)) + (
+            delta if event.event_type == "BUY" else -delta
+        )
+    holdings = [
+        LedgerHolding(symbol, quantity, currency)
+        for (symbol, currency), quantity in sorted(quantities.items())
+        if quantity > 0
+    ]
+    return _weekly_results(db, holdings, weeks=weeks, as_of=as_of)
+
+
+def _weekly_results(
+    db: Session,
+    holdings: list[Portfolio | LedgerHolding],
+    *,
+    weeks: int,
+    as_of: date | None,
+) -> WeeklyResultsReport:
+    """Price/FX effects for current quantities over ISO weeks, newest first."""
     instruments = {
         row.symbol: row for row in db.scalars(
             select(Instrument).where(Instrument.symbol.in_([h.symbol for h in holdings]))

@@ -19,6 +19,9 @@ ALIASES = [
     ("stan limitow api", "/quota"),
     ("podsumowanie walut", "/fx"),
     ("wynik tygodnia", "/results"),
+    ("wyniki ledgera", "/results-ledger"),
+    ("wyniki z ledgera", "/results-ledger"),
+    ("wyniki inwestycji z ledgera", "/results-ledger"),
     ("podaj mi daily", "/daily"),
     ("podaj raport dzienny", "/daily"),
     ("podaj ma raport dzienny", "/daily"),
@@ -101,6 +104,8 @@ def test_aliases_route_to_read_only_handlers_without_mutation_or_llm(monkeypatch
         expected = ["exposure"]
     elif command == "/results":
         expected = ["results"]
+    elif command == "/results-ledger":
+        expected = ["ledger-results"]
     else:
         expected = [command]
     if command.startswith("/daily"):
@@ -137,7 +142,7 @@ def test_non_aliases_preserve_existing_intent_path(monkeypatch, text):
 
 
 @pytest.mark.parametrize("text", [
-    "/fx", "/exposure@eclipsis", "/quota", "/daily watchlist",
+    "/fx", "/exposure@eclipsis", "/quota", "/daily watchlist", "/results-ledger",
     "/fx pokaz limity", "/ask pokaz limity", "/unknown podaj mi daily",
 ])
 def test_slash_commands_bypass_alias_resolution(monkeypatch, text):
@@ -163,6 +168,8 @@ def test_slash_commands_bypass_alias_resolution(monkeypatch, text):
         assert backend.calls == ["refresh_now", "fx"]
     elif text == "/exposure@eclipsis":
         assert backend.calls == ["exposure"]
+    elif text == "/results-ledger":
+        assert backend.calls == ["ledger-results"]
     else:
         assert backend.calls == []
     if text == "/fx pokaz limity":

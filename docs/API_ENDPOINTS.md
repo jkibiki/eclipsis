@@ -150,8 +150,18 @@ zaimportować i uzgodnić historię.
 | `POST` | `/portfolio-ledger/events` | Dopisanie BUY, SELL lub DIVIDEND |
 | `GET` | `/portfolio-ledger/events` | Historia (opcjonalny filtr `symbol`) |
 | `GET` | `/portfolio-ledger/summary` | Projekcja historii FIFO w walucie `BASE_CURRENCY` (domyślnie PLN) |
+| `GET` | `/portfolio-ledger/results` | Tygodniowy efekt ceny i FX dla dodatnich ilości ledgera |
 | `POST` | `/portfolio-ledger/annual-taxes` | Zapis ręcznie ustalonego podatku za zakończony rok |
 | `GET` | `/portfolio-ledger/annual-taxes` | Lista zapisanych podatków rocznych |
+
+`/portfolio-ledger/results` zwraca ten sam format co `/portfolio/results`:
+ostatnie 20 tygodni ISO, efekt ceny (`price_effect`), efekt FX (`fx_by_currency`,
+`fx_effect`) i sumę (`total_change`). Ilości są sumowane z BUY−SELL po symbolu
+i walucie zdarzenia; uwzględniane są tylko obecnie dodatnie salda. To zmiana
+wyceny tych bieżących ilości między tygodniowymi granicami, a nie zrealizowany
+wynik FIFO ani pełna stopa zwrotu uwzględniająca przepływy. Dywidendy, prowizje
+i opłaty FX nie są częścią tego raportu. Stary `/portfolio/results` nadal
+korzysta wyłącznie ze starego `/portfolio`.
 
 Każdy nowy wpis wymaga `broker` (nazwa, np. XTB lub BOS) i `account_type`:
 `STANDARD` (zwykły rachunek) albo `IKE`. Broker jest normalizowany do wielkich

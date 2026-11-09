@@ -3,8 +3,12 @@ from decimal import Decimal
 
 import pytest
 
-from models import Instrument, Portfolio, PriceHistory, WatchedInstrument
-from services.fx_reports import currency_exposure, fx_impact, weekly_results
+from models import (
+    Instrument, Portfolio, PortfolioLedgerEvent, PriceHistory, WatchedInstrument,
+)
+from services.fx_reports import (
+    currency_exposure, fx_impact, ledger_weekly_results, weekly_results,
+)
 
 
 T0 = datetime(2026, 10, 20)
@@ -247,6 +251,7 @@ def test_reports_endpoints_empty_and_legacy_portfolio(client, db):
     assert client.get("/portfolio/fx-impact").status_code == 200
     assert client.get("/portfolio/currency-exposure").json()["total"]["value"] == "0"
     assert client.get("/portfolio/results").json()["weeks"] == []
+    assert client.get("/portfolio-ledger/results").json()["weeks"] == []
     db.add(Portfolio(
         symbol="OLD", quantity=3, avg_purchase_price=10, currency="PLN",
     ))
@@ -288,6 +293,75 @@ def test_weekly_results_last_20_iso_weeks_monday_start_newest_first(db):
     assert w43.total_change == Decimal(300)
     assert result.fx_currencies == ["USD"]
     assert current_monday not in {week.week_start for week in result.weeks}
+
+
+def test_ledger_weekly_results_uses_open_quantity_and_ignores_dividends_and_fees(db, client):
+    db.add(Instrument(
+        symbol="TEST", name="Test", asset_type="ETF", currency="USD",
+        nominal_currency="USD", economic_currency="USD",
+    ))
+    # Legacy portfolio quantities must not leak into the ledger report.
+    db.add(Portfolio(
+        symbol="TEST", quantity=100, avg_purchase_price=100, currency="USD",
+    ))
+    db.add_all([
+        PortfolioLedgerEvent(
+            event_type="BUY", symbol="TEST", broker="XTB", account_type="STANDARD",
+            quantity=2, unit_price=100, currency="USD", fx_rate_to_base=4,
+            occurred_at=datetime(2026, 10, 10),
+        ),
+        PortfolioLedgerEvent(
+            event_type="SELL", symbol="TEST", broker="XTB", account_type="STANDARD",
+            quantity=1, unit_price=105, currency="USD", fx_rate_to_base=4.5,
+            occurred_at=datetime(2026, 10, 17),
+        ),
+        PortfolioLedgerEvent(
+            event_type="DIVIDEND", symbol="TEST", broker="XTB", account_type="STANDARD",
+            gross_amount=100, tax_amount=10, fx_fee_amount=5, fx_fee_currency="PLN",
+            currency="USD", fx_rate_to_base=5,
+            occurred_at=datetime(2026, 10, 20),
+        ),
+        PortfolioLedgerEvent(
+            event_type="BUY", symbol="CLOSED", broker="XTB", account_type="STANDARD",
+            quantity=1, unit_price=10, currency="PLN", fx_rate_to_base=1,
+            occurred_at=datetime(2026, 10, 10),
+        ),
+        PortfolioLedgerEvent(
+            event_type="SELL", symbol="CLOSED", broker="XTB", account_type="STANDARD",
+            quantity=1, unit_price=10, currency="PLN", fx_rate_to_base=1,
+            occurred_at=datetime(2026, 10, 17),
+        ),
+    ])
+    as_of = date.today()
+    current_monday = as_of - timedelta(days=as_of.weekday())
+    week_start = current_monday - timedelta(weeks=1)
+    for day, price, rate in [
+        (week_start - timedelta(days=1), "100", "4"),
+        (week_start + timedelta(days=6), "110", "5"),
+    ]:
+        stamp = datetime.combine(day, datetime.min.time())
+        quote(db, "TEST", price, "USD", stamp)
+        quote(db, "USD/PLN", rate, "PLN", stamp)
+    db.commit()
+
+    result = ledger_weekly_results(db, weeks=20, as_of=as_of)
+
+    assert [week.week_label for week in result.weeks] == [
+        f"W{week_start.isocalendar().week:02d}"
+    ]
+    week = result.weeks[0]
+    assert week.status == "priced"
+    assert week.price_effect == Decimal(40)
+    assert week.fx_effect == Decimal(110)
+    assert week.fx_by_currency == {"USD": Decimal(110)}
+    assert week.total_change == Decimal(150)
+    response = client.get("/portfolio-ledger/results")
+    assert response.status_code == 200
+    api_week = response.json()["weeks"][0]
+    assert api_week["week_start"] == week_start.isoformat()
+    assert Decimal(api_week["price_effect"]) == Decimal(40)
+    assert Decimal(api_week["fx_effect"]) == Decimal(110)
+    assert Decimal(api_week["total_change"]) == Decimal(150)
 
 
 def test_weekly_results_fx_effect_split_per_currency(db):

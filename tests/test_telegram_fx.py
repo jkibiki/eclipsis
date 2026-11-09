@@ -83,7 +83,7 @@ class ReportBackend:
             raise self.error
         if self.payload is not None:
             return deepcopy(self.payload)
-        if kind == "results":
+        if kind in {"results", "ledger-results"}:
             return deepcopy(results_report())
         return deepcopy(report(kind))
 
@@ -95,6 +95,9 @@ class ReportBackend:
 
     def weekly_results(self):
         return self._report("results")
+
+    def weekly_ledger_results(self):
+        return self._report("ledger-results")
 
 
 @pytest.mark.parametrize("text,kind", [
@@ -109,12 +112,17 @@ class ReportBackend:
     ("podaj mi wyniki", "results"),
     ("pokaż wyniki tygodniowe", "results"),
     ("results", "results"),
+    ("podaj wyniki z ledgera", "ledger-results"),
+    ("wyniki inwestycji z ledgera", "ledger-results"),
+    ("pokaż wyniki inwestycji z nowego ledgera", "ledger-results"),
     ("/fx", "fx"),
     ("/fx@eclipsis", "fx"),
     ("/exposure", "exposure"),
     ("/exposure@eclipsis", "exposure"),
     ("/results", "results"),
     ("/results@eclipsis", "results"),
+    ("/results-ledger", "ledger-results"),
+    ("/results-ledger@eclipsis", "ledger-results"),
     ("/ask podaj mi wplyw fx", "fx"),
     ("/ask daj mi raport ekspozycji na waluty", "exposure"),
     ("/ask podaj wyniki", "results"),
@@ -137,6 +145,7 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
         "fx": ["refresh_now", "fx"],
         "exposure": ["exposure"],
         "results": ["results"],
+        "ledger-results": ["ledger-results"],
     }[kind]
     assert backend.calls == expected_calls
     assert telegram.messages
@@ -158,7 +167,7 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
         assert "Vanguard &amp; Global" in answer
         assert "VWCE" not in answer
         assert "Pary dodane: EUR/PLN" in answer
-    else:
+    elif kind in {"results", "ledger-results"}:
         assert "Wyniki" in answer
         assert "Notowanie:" in answer
         assert "W44" in answer and "26.10.26" in answer
@@ -618,9 +627,10 @@ def test_fx_refresh_failure_still_renders_stored_report():
     ("fx_impact", "/portfolio/fx-impact", "fx"),
     ("currency_exposure", "/portfolio/currency-exposure", "exposure"),
     ("weekly_results", "/portfolio/results", "results"),
+    ("weekly_ledger_results", "/portfolio-ledger/results", "ledger-results"),
 ])
 def test_backend_report_methods_use_existing_get_client(method, path, kind):
-    payload = results_report() if kind == "results" else report(kind)
+    payload = results_report() if kind in {"results", "ledger-results"} else report(kind)
 
     def respond(request):
         assert request.method == "GET"
@@ -645,3 +655,4 @@ def test_report_commands_are_discoverable():
     assert "/fx" in telegram.messages[0][1]
     assert "/exposure" in telegram.messages[0][1]
     assert "/results" in telegram.messages[0][1]
+    assert "/results-ledger" in telegram.messages[0][1]

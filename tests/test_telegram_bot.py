@@ -81,6 +81,18 @@ class FakeBackend:
             "auto_added_fx_pairs": [],
         }
 
+    def weekly_ledger_results(self):
+        self.calls.append("weekly_ledger_results")
+        if self.error:
+            raise self.error
+        return {
+            "base_currency": "PLN",
+            "notowanie": None,
+            "weeks": [],
+            "missing_fx_pairs": [],
+            "auto_added_fx_pairs": [],
+        }
+
     def prepare_action_plan(self, plan):
         catalog = [{"symbol": action.instrument_query.upper()} for action in plan.actions]
         return prepare_plan(plan, catalog, self.watchlist()["items"], [])

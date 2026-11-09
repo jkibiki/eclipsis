@@ -5,3 +5,6 @@
 "stan limitow api" = "/quota"
 "podsumowanie walut" = "/fx"
 "wynik tygodnia" = "/results"
+"wyniki ledgera" = "/results-ledger"
+"wyniki z ledgera" = "/results-ledger"
+"wyniki inwestycji z ledgera" = "/results-ledger"

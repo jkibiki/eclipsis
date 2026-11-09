@@ -14,6 +14,7 @@ Obsługiwane komendy:
 | `/health` | Sprawdzenie endpointu backendu `/health` |
 | `/portfolio` | Portfel w tabeli monospace jak `/fx`: nazwy (bez tickerów), ilość, średnia, cena; jeden czas notowania w nagłówku (CET/CEST); ✅/❌ czy cena z dziś w Europe/Warsaw; sortowanie waluta→nazwa; pusty portfel jest jawny |
 | `/results` | Wyniki tygodniowe (20 tygodni ISO od poniedziałku, najnowsze pierwsze): wąska kolumna `W`, start `dd.mm.yy`, efekt ceny (`C`), FX per waluta (bez PLN) i suma (`T`); wartości zaokrąglone do pełnych PLN bez separatorów tysięcy; nagłówek Notowanie jak w `/portfolio` |
+| `/results-ledger` | Ten sam układ tygodniowy, ale źródłem są dodatnie ilości nowego ledgera; raportuje wyłącznie efekt ceny i FX, bez dywidend i opłat; nie pokazuje zrealizowanego FIFO ani wyniku PIT |
 | `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |
@@ -134,6 +135,7 @@ nadmiarowe odstępy i końcowe `.!?` nie mają znaczenia.
 | `raport portfela i watchlisty`, `daily obu list` | `/daily` (obie listy) |
 | `pokaż wpływ kursu`, `poka wpływ kursu`, `walut`, `wpływ walut`, `fx` | `/fx` |
 | `pokaż mi portfel dziś`, `pokaż pozycje` | `/exposure` |
+| `wyniki ledgera`, `wyniki z ledgera`, `wyniki inwestycji z ledgera` | `/results-ledger` |
 | `pokaz uzycie`, `pokaz limity`, `ile zostało limitu` | `/quota` |
 
 Jednoznaczna reguła: frazy „portfel dziś” i „pozycje” oznaczają raport

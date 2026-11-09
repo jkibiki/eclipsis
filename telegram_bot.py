@@ -49,7 +49,8 @@ from services.time_display import as_warsaw, format_warsaw_iso_minute, warsaw_to
 MAX_MESSAGE_LENGTH = 3900
 CONFIRMATION_TTL = 300
 COMMANDS = (
-    "/health, /status, /quota, /portfolio, /fx, /exposure, /results, /watchlist, "
+    "/health, /status, /quota, /portfolio, /fx, /exposure, /results, "
+    "/results-ledger, /watchlist, "
     "/watch SYMBOL, /unwatch SYMBOL, /ask QUESTION, "
     "/daily [portfolio|watchlist|SYMBOL], /refresh_prices, /refresh_prices_yesterday"
 )
@@ -149,6 +150,9 @@ class BackendClient:
 
     def weekly_results(self) -> dict[str, Any]:
         return self._get_json("/portfolio/results")
+
+    def weekly_ledger_results(self) -> dict[str, Any]:
+        return self._get_json("/portfolio-ledger/results")
 
     def watchlist(self) -> dict[str, Any]:
         return self._get_list("/watchlist", "watchlisty")
@@ -529,6 +533,13 @@ def _currency_report_intent(text: str) -> str | None:
     ):
         return "exposure"
     if re.fullmatch(
+        prefix
+        + r"(?:raport )?(?:wynik(?:i|ow)?(?:\s+tygodniow\w*)?|results)"
+        r"(?: inwestycji)?(?: z)?(?: nowego)? ledgera?",
+        normalized,
+    ):
+        return "results-ledger"
+    if re.fullmatch(
         prefix + r"(?:raport )?(?:wynik(?:i|ow)?(?:\s+tygodniow\w*)?|results)",
         normalized,
     ):
@@ -539,7 +550,7 @@ def _currency_report_intent(text: str) -> str | None:
 ALIAS_LIBRARY_PATH = Path(__file__).parent / "config" / "aliases.toml"
 READ_ONLY_ALIAS_COMMANDS = frozenset({
     "/daily", "/daily portfolio", "/daily watchlist", "/fx", "/exposure",
-    "/results", "/quota", "/portfolio", "/watchlist",
+    "/results", "/results-ledger", "/quota", "/portfolio", "/watchlist",
 })
 
 
@@ -657,11 +668,11 @@ def handle_message(
             parts = text.split(maxsplit=1)
             report_text = parts[1] if len(parts) == 2 else ""
         report_kind = _currency_report_intent(report_text) if not report_text.startswith("/") else None
-        if command in {"/fx", "/exposure", "/results"}:
+        if command in {"/fx", "/exposure", "/results", "/results-ledger"}:
             if len(text.split()) != 1:
                 telegram.send_message(chat_id, f"Użycie: {command} (bez argumentów).")
                 return
-            report_kind = command[1:]
+            report_kind = "results-ledger" if command == "/results-ledger" else command[1:]
         if report_kind:
             if report_kind == "fx":
                 telegram.send_message(
@@ -684,8 +695,11 @@ def handle_message(
                             f"Odświeżanie zakończone z brakami/błędami "
                             f"({len(failed)}). Pokazuję raport na dostępnych danych.",
                         )
-            if report_kind == "results":
-                payload = backend.weekly_results()
+            if report_kind in {"results", "results-ledger"}:
+                payload = (
+                    backend.weekly_ledger_results()
+                    if report_kind == "results-ledger" else backend.weekly_results()
+                )
                 report = _format_weekly_results_report(payload)
             else:
                 payload = (
