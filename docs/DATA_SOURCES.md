@@ -13,6 +13,32 @@
 
 ## Ceny i kursy walut
 
+### Daily i weekly backfill ledgera
+
+Zwykły daily refresh używa `tracked_symbols()`: dodatnich ilości otwartych
+pozycji ledgera, pozycji starego portfela tylko dla symboli bez historii
+ledgera, watchlisty oraz jawnie śledzonych par FX. Zamknięte pozycje ledgera
+nie są codziennie odpytwane; ich zapisane notowania pozostają w `price_history`.
+
+Do `/results-ledger` można uzupełnić brakującą historię przez:
+
+```bash
+python -m scripts.backfill_prices --weekly-ledger --dry-run
+python -m scripts.backfill_prices --weekly-ledger 20
+```
+
+Tryb weekly planuje piątkowe granice ostatnich 20 tygodni (lub podaną liczbę),
+otwarte aktywa oraz symbole z BUY/SELL w raportowanym oknie, wraz z potrzebnymi
+kursami FX. Pomija symbol/tydzień, jeśli `price_history` ma już notowanie z tego
+tygodnia. `--dry-run` pokazuje liczbę brakujących slotów bez połączenia z
+dostawcą; uruchom go przed backfillem, aby oszacować wolumen i limity API.
+Dotychczasowy tryb `--iso-week ... --year ...` nadal uzupełnia dni robocze.
+Yahoo używa mapowań suffixów XTB `.FR`→`.PA`, `.UK`→`.L`, `.PL`→`.WA`
+i `.US`→ticker bazowy; zapis w `price_history` zachowuje symbol XTB.
+`X7PS.DE` korzysta z alternatywnego listingu `X7PS.MI` tego samego funduszu
+Invesco STOXX Europe 600 Optimised Banks (EUR); inne niejednoznaczne tickery
+pozostają jawnie nieuzupełnione zamiast otrzymywać zgadywane ceny.
+
 ### Stooq: ograniczenie opóźnień
 
 Pomiar z Pi 2026-11-02: endpoint `/q/d/l/` dla PKO na `stooq.pl` i `stooq.com`

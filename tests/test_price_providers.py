@@ -392,6 +392,25 @@ def test_yahoo_share_classes_map_internal_ticker_and_preserve_canonical_symbol(s
     assert router({})._routes(symbol) == ("twelvedata", "yfinance")
 
 
+@pytest.mark.parametrize("xtb_symbol,yahoo_symbol,currency", [
+    ("CAC.FR", "CAC.PA", "EUR"),
+    ("100D.UK", "100D.L", "GBP"),
+    ("PKN.PL", "PKN.WA", "PLN"),
+    ("MSFT.US", "MSFT", "USD"),
+    ("X7PS.DE", "X7PS.MI", "EUR"),
+])
+def test_yahoo_maps_xtb_exchange_suffixes_and_preserves_canonical_symbol(
+    xtb_symbol, yahoo_symbol, currency,
+):
+    provider, _ = yahoo(currency=currency)
+
+    quote = provider.get_daily_quote(xtb_symbol)
+
+    provider._ticker_factory.assert_called_once_with(yahoo_symbol)
+    assert quote.symbol == xtb_symbol
+    assert router({})._routes(xtb_symbol) == ("yfinance", "stooq")
+
+
 def test_yahoo_minor_units_are_converted_not_mislabelled():
     provider, _ = yahoo(
         entries=[(datetime(2026, 10, 2), {"Close": "123.45"})],

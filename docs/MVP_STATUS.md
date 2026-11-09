@@ -14,6 +14,17 @@ Ostatnia aktualizacja: 2026-11-09.
   i `/portfolio-ledger/results` OK. Read-only porównanie po wdrożeniu wykazało
   różnice we wszystkich 6 wspólnych tygodniach.
 
+- 2026-11-09: tygodniowy backfill ledgerowych cen/FX: daily korzysta już z
+  `tracked_symbols()` i nie odpytuje zamkniętych pozycji ledgerowych. Dodano
+  `--weekly-ledger [WEEKS]` oraz bezsieciowy `--dry-run`; bierze otwarte pozycje
+  i symbole z transakcjami w oknie, pobiera piątkowe granice i omija ceny już
+  obecne w tygodniu. XTB suffixy są mapowane na Yahoo (`.FR/.UK/.PL/.US`), a
+  `X7PS.DE` na alternatywne notowanie `X7PS.MI` po zgodnej nazwie produktu.
+  Próbka Yahoo 22/22 symboli dała cenę za 2026-11-06. Produkcyjny dry-run:
+  20 piątków, 22 aktywa, 4 pary FX, 447 brakujących slotów; bez API i zapisów.
+  Windows testy cen/ledgera 297 passed; Pi pełna regresja 1574 passed.
+  Backfill produkcyjny jeszcze nieuruchomiony; przed nim wymagana świeża kopia.
+
 - 2026-11-06: regresja live roboczego resolvera daily na Pi, izolowany
   worktree na `c62fb9f`, rzeczywista lista 14 pozycji portfela i 1 watchlisty.
   Po załadowaniu produkcyjnego `.env` do procesu testowego: 9/9 przypadków

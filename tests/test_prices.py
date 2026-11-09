@@ -9,8 +9,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from main import app
-from models import Instrument, Log, Portfolio, PriceHistory, WatchedInstrument
+from models import (
+    Instrument, Log, Portfolio, PortfolioLedgerEvent, PriceHistory, WatchedInstrument,
+)
 from prices import scheduler as price_scheduler
+from scripts.backfill_prices import (
+    ledger_weekly_symbols, missing_weekly_quotes, weekly_boundary_dates,
+)
 from prices.providers import (
     MissingPriceDataError,
     PriceProviderError,
@@ -35,6 +40,87 @@ from prices.service import (
 
 
 API_KEY = "test-key"
+
+
+def test_weekly_backfill_dates_cover_start_boundary_and_completed_weeks():
+    start, days = weekly_boundary_dates(
+        as_of=date(2026, 11, 9), end=date(2026, 11, 8), weeks=20,
+    )
+
+    assert start == date(2026, 6, 29)
+    assert len(days) == 20
+    assert days[0] == date(2026, 6, 26)
+    assert days[-1] == date(2026, 11, 6)
+    assert all(day.weekday() == 4 for day in days)
+
+
+def test_ledger_backfill_targets_open_and_recently_traded_assets_and_fx(db):
+    period_start = date(2026, 6, 29)
+    end = date(2026, 11, 8)
+    db.add(Instrument(
+        symbol="OPEN", name="Open", asset_type="ETF", currency="EUR",
+        nominal_currency="USD", economic_currency="CHF",
+    ))
+    db.add_all([
+        PortfolioLedgerEvent(
+            event_type="BUY", symbol="OPEN", broker="XTB", account_type="IKE",
+            quantity=1, unit_price=10, currency="EUR", fx_rate_to_base=4,
+            occurred_at=datetime(2025, 1, 1),
+        ),
+        PortfolioLedgerEvent(
+            event_type="BUY", symbol="SOLD", broker="XTB", account_type="STANDARD",
+            quantity=1, unit_price=10, currency="GBP", fx_rate_to_base=5,
+            occurred_at=datetime(2026, 7, 1),
+        ),
+        PortfolioLedgerEvent(
+            event_type="SELL", symbol="SOLD", broker="XTB", account_type="STANDARD",
+            quantity=1, unit_price=11, currency="GBP", fx_rate_to_base=5,
+            occurred_at=datetime(2026, 7, 2),
+        ),
+        PortfolioLedgerEvent(
+            event_type="BUY", symbol="OLD", broker="XTB", account_type="STANDARD",
+            quantity=1, unit_price=10, currency="USD", fx_rate_to_base=4,
+            occurred_at=datetime(2025, 1, 1),
+        ),
+        PortfolioLedgerEvent(
+            event_type="SELL", symbol="OLD", broker="XTB", account_type="STANDARD",
+            quantity=1, unit_price=11, currency="USD", fx_rate_to_base=4,
+            occurred_at=datetime(2025, 2, 1),
+        ),
+        PortfolioLedgerEvent(
+            event_type="DIVIDEND", symbol="DIV", broker="XTB", account_type="STANDARD",
+            gross_amount=1, tax_amount=0, currency="PLN", fx_rate_to_base=1,
+            occurred_at=datetime(2026, 7, 1),
+        ),
+    ])
+    db.flush()
+
+    assets, fx_pairs = ledger_weekly_symbols(db, period_start, end, "PLN")
+
+    assert assets == ["OPEN", "SOLD"]
+    assert fx_pairs == ["CHF/PLN", "EUR/PLN", "GBP/PLN", "USD/PLN"]
+
+
+def test_weekly_backfill_skips_symbols_with_a_quote_in_boundary_week(db):
+    db.add_all([
+        PriceHistory(
+            symbol="OPEN", price=10, currency="EUR",
+            timestamp=datetime(2026, 11, 3), fetched_at=datetime(2026, 11, 3),
+            source="test",
+        ),
+        PriceHistory(
+            symbol="EUR/PLN", price=4, currency="PLN",
+            timestamp=datetime(2026, 11, 6), fetched_at=datetime(2026, 11, 6),
+            source="test",
+        ),
+    ])
+    db.flush()
+
+    missing = missing_weekly_quotes(
+        db, ["OPEN", "SOLD", "EUR/PLN"], [date(2026, 11, 6)],
+    )
+
+    assert missing == {date(2026, 11, 6): ["SOLD"]}
 
 
 def quote(symbol: str, close: str, currency: str = "USD", **extra: object) -> dict:

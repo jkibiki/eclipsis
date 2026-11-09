@@ -89,6 +89,8 @@ EXCHANGE_CURRENCIES = {
     "MI": "EUR", "BR": "EUR", "LS": "EUR", "MC": "EUR", "HE": "EUR",
     "VI": "EUR", "IR": "EUR", "SW": "CHF", "ST": "SEK", "OL": "NOK",
     "CO": "DKK", "PR": "CZK", "AT": "EUR", "BD": "HUF",
+    # XTB account-history suffixes mapped by YFinanceProvider.
+    "FR": "EUR", "UK": "GBP", "US": "USD", "PL": "PLN",
 }
 
 
@@ -637,7 +639,15 @@ class YFinanceProvider:
             self._session = None
 
     def _ticker(self, symbol: str):
-        yahoo_symbol = symbol[:-2] + "-" + symbol[-1] if symbol.endswith((".A", ".B")) else symbol
+        ticker, separator, exchange = symbol.rpartition(".")
+        yahoo_aliases = {"X7PS.DE": "X7PS.MI"}
+        yahoo_suffix = {"FR": "PA", "UK": "L", "PL": "WA", "US": ""}.get(exchange)
+        yahoo_symbol = (
+            f"{ticker}.{yahoo_suffix}" if separator and yahoo_suffix else ticker
+        ) if separator and exchange in {"FR", "UK", "PL", "US"} else symbol
+        yahoo_symbol = yahoo_aliases.get(symbol, yahoo_symbol)
+        if yahoo_symbol.endswith((".A", ".B")):
+            yahoo_symbol = yahoo_symbol[:-2] + "-" + yahoo_symbol[-1]
         if self._ticker_factory is not None:
             return self._ticker_factory(yahoo_symbol)
         import yfinance
