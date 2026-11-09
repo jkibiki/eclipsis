@@ -21,9 +21,13 @@ Ostatnia aktualizacja: 2026-11-09.
   obecne w tygodniu. XTB suffixy są mapowane na Yahoo (`.FR/.UK/.PL/.US`), a
   `X7PS.DE` na alternatywne notowanie `X7PS.MI` po zgodnej nazwie produktu.
   Próbka Yahoo 22/22 symboli dała cenę za 2026-11-06. Produkcyjny dry-run:
-  20 piątków, 22 aktywa, 4 pary FX, 447 brakujących slotów; bez API i zapisów.
-  Windows testy cen/ledgera 297 passed; Pi pełna regresja 1574 passed.
-  Backfill produkcyjny jeszcze nieuruchomiony; przed nim wymagana świeża kopia.
+  20 piątków, 22 aktywa, 4 pary FX, początkowo 447 brakujących slotów. Po
+  backupie PostgreSQL (`pg_restore --list` OK, dump lokalny 0600; brak
+  skonfigurowanego `eclipsis-crypt`, więc bez wysyłki do chmury) wykonano
+  backfill bez Twelve Data: 464 quote rows, 1 failure. Końcowy dry-run wskazał
+  tylko `SPCX.US` / 2026-07-03; Yahoo nie ma tego XTB CFD, więc bez zgadywania
+  ceny pozostaje jawna luka. Windows testy cen/ledgera 297 passed, Pi pełna
+  regresja 1574 passed. Daily nadal wybiera otwarte ledgerowe ilości.
 
 - 2026-11-06: regresja live roboczego resolvera daily na Pi, izolowany
   worktree na `c62fb9f`, rzeczywista lista 14 pozycji portfela i 1 watchlisty.
