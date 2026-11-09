@@ -156,12 +156,13 @@ zaimportować i uzgodnić historię.
 
 `/portfolio-ledger/results` zwraca ten sam format co `/portfolio/results`:
 ostatnie 20 tygodni ISO, efekt ceny (`price_effect`), efekt FX (`fx_by_currency`,
-`fx_effect`) i sumę (`total_change`). Ilości są sumowane z BUY−SELL po symbolu
-i walucie zdarzenia; uwzględniane są tylko obecnie dodatnie salda. To zmiana
-wyceny tych bieżących ilości między tygodniowymi granicami, a nie zrealizowany
-wynik FIFO ani pełna stopa zwrotu uwzględniająca przepływy. Dywidendy, prowizje
-i opłaty FX nie są częścią tego raportu. Stary `/portfolio/results` nadal
-korzysta wyłącznie ze starego `/portfolio`.
+`fx_effect`) i sumę (`total_change`). Ilości są odtwarzane z BUY/SELL na
+początku tygodnia, a wycena jest dzielona na odcinki pomiędzy granicami tygodnia
+i rzeczywistymi transakcjami. Zmiana ilości przy BUY/SELL jest przepływem
+kapitału, nie zyskiem; raport liczy tylko zmianę ceny/FX podczas posiadania
+jednostek, w tym do momentu sprzedaży. Dywidendy i opłaty nie są częścią tego
+raportu. Nie jest to podsumowanie FIFO ani wyliczenie PIT. Stary
+`/portfolio/results` nadal korzysta wyłącznie ze starego `/portfolio`.
 
 Każdy nowy wpis wymaga `broker` (nazwa, np. XTB lub BOS) i `account_type`:
 `STANDARD` (zwykły rachunek) albo `IKE`. Broker jest normalizowany do wielkich

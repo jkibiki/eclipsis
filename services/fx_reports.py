@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from collections import defaultdict
 
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
@@ -487,9 +488,9 @@ class WeeklyResultsReport(BaseModel):
 
 
 @dataclass(frozen=True)
-class LedgerHolding:
-    symbol: str
-    quantity: Decimal
+class LedgerMark:
+    price: Decimal
+    rate_to_base: Decimal
     currency: str
 
 
@@ -499,7 +500,7 @@ def _monday_on_or_before(day: date) -> date:
 
 def _holding_mark_to_market(
     quotes: StoredQuotes,
-    holding: Portfolio | LedgerHolding,
+    holding: Portfolio,
     instrument: Instrument | None,
     at: datetime,
     missing: set[str],
@@ -533,6 +534,73 @@ def _holding_mark_to_market(
     return None
 
 
+def _ledger_boundary_mark(
+    quotes: StoredQuotes,
+    symbol: str,
+    fallback_currency: str,
+    instrument: Instrument | None,
+    at: datetime,
+    missing: set[str],
+) -> tuple[LedgerMark, date] | None:
+    economic, nominal = instrument_currencies(instrument, fallback_currency)
+    row = quotes.at(symbol, at)
+    if row is None or Decimal(row.price) < 0:
+        return None
+    quote_currency = row.currency or (
+        instrument.currency if instrument else None
+    ) or fallback_currency
+    for currency in dict.fromkeys((economic, nominal)):
+        if not currency:
+            continue
+        rate, _, missing_pairs = quotes.rate(currency, at)
+        missing.update(missing_pairs)
+        if rate is None:
+            continue
+        if quote_currency == currency:
+            quote_rate = rate
+        else:
+            quote_rate, _, missing_pairs = quotes.rate(quote_currency, at)
+            missing.update(missing_pairs)
+            if quote_rate is None:
+                continue
+        return LedgerMark(
+            price=Decimal(row.price) * quote_rate / rate,
+            rate_to_base=rate,
+            currency=currency,
+        ), _quote_day(row)
+    return None
+
+
+def _ledger_trade_mark(
+    quotes: StoredQuotes,
+    event: PortfolioLedgerEvent,
+    instrument: Instrument | None,
+    missing: set[str],
+) -> LedgerMark | None:
+    if event.unit_price is None:
+        return None
+    economic, nominal = instrument_currencies(instrument, event.currency)
+    trade_rate = Decimal(event.fx_rate_to_base or 1)
+    for currency in dict.fromkeys((economic, nominal, event.currency)):
+        if not currency:
+            continue
+        if currency == event.currency:
+            return LedgerMark(
+                price=Decimal(event.unit_price),
+                rate_to_base=trade_rate,
+                currency=currency,
+            )
+        rate, _, missing_pairs = quotes.rate(currency, event.occurred_at)
+        missing.update(missing_pairs)
+        if rate is not None:
+            return LedgerMark(
+                price=Decimal(event.unit_price) * trade_rate / rate,
+                rate_to_base=rate,
+                currency=currency,
+            )
+    return None
+
+
 def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -> WeeklyResultsReport:
     """Portfolio price/FX effects for the last ISO weeks (Monday start), newest first."""
     holdings = list(db.scalars(select(Portfolio).order_by(Portfolio.symbol)))
@@ -542,13 +610,14 @@ def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -
 def ledger_weekly_results(
     db: Session, *, weeks: int = 20, as_of: date | None = None,
 ) -> WeeklyResultsReport:
-    """Weekly price/FX change on current open ledger quantities only."""
-    events = db.scalars(
+    """Weekly price/FX performance across actual ledger trades, excluding flows."""
+    events = list(db.scalars(
         select(PortfolioLedgerEvent).where(
             PortfolioLedgerEvent.event_type.in_(("BUY", "SELL"))
         ).order_by(PortfolioLedgerEvent.occurred_at, PortfolioLedgerEvent.id)
-    )
+    ))
     quantities: dict[tuple[str, str], Decimal] = {}
+    events_by_key: dict[tuple[str, str], list[PortfolioLedgerEvent]] = defaultdict(list)
     for event in events:
         if event.quantity is None or event.currency is None:
             continue
@@ -557,17 +626,207 @@ def ledger_weekly_results(
         quantities[key] = quantities.get(key, Decimal(0)) + (
             delta if event.event_type == "BUY" else -delta
         )
-    holdings = [
-        LedgerHolding(symbol, quantity, currency)
-        for (symbol, currency), quantity in sorted(quantities.items())
-        if quantity > 0
-    ]
-    return _weekly_results(db, holdings, weeks=weeks, as_of=as_of)
+        events_by_key.setdefault(key, []).append(event)
+
+    today = as_of or date.today()
+    current_monday = _monday_on_or_before(today)
+    week_starts = [current_monday - timedelta(weeks=index) for index in range(weeks)]
+    window_start = _day_start(week_starts[-1] - timedelta(days=1))
+    window_end = _day_start(week_starts[0] + timedelta(days=6))
+    active_keys = {key for key, quantity in quantities.items() if quantity > 0}
+    relevant_keys = active_keys | {
+        key for key, items in events_by_key.items()
+        if any(window_start < event.occurred_at <= window_end for event in items)
+    }
+    symbols = {symbol for symbol, _ in relevant_keys}
+    instruments = {
+        row.symbol: row for row in db.scalars(
+            select(Instrument).where(Instrument.symbol.in_(symbols))
+        )
+    }
+    currencies = set()
+    for symbol, currency in relevant_keys:
+        currencies.add(currency)
+        currencies.update(
+            item for item in instrument_currencies(instruments.get(symbol), currency)
+            if item
+        )
+    auto_added = ensure_fx_pairs(db, currencies)
+    db.flush()
+    quotes = StoredQuotes(db)
+    missing: set[str] = set()
+    results: list[WeeklyResult] = []
+    fx_currencies: set[str] = set()
+
+    def add_segment(
+        quantity: Decimal, previous: LedgerMark, current: LedgerMark,
+    ) -> tuple[Decimal, Decimal, Decimal]:
+        total = quantity * (
+            current.price * current.rate_to_base
+            - previous.price * previous.rate_to_base
+        )
+        price = quantity * (current.price - previous.price) * previous.rate_to_base
+        return price, total - price, total
+
+    for monday in week_starts:
+        _, iso_week, _ = monday.isocalendar()
+        item = WeeklyResult(week_label=f"W{iso_week:02d}", week_start=monday)
+        start = _day_start(monday - timedelta(days=1))
+        end = _day_start(monday + timedelta(days=6))
+        price_effect = Decimal(0)
+        fx_effect = Decimal(0)
+        total_change = Decimal(0)
+        fx_by_currency: dict[str, Decimal] = {}
+        priced = 0
+        incomplete = False
+        candidates = {
+            key for key in relevant_keys
+            if sum(
+                (Decimal(event.quantity) if event.event_type == "BUY"
+                 else -Decimal(event.quantity))
+                for event in events_by_key.get(key, ())
+                if event.occurred_at <= start
+            ) > 0 or any(
+                start < event.occurred_at <= end
+                for event in events_by_key.get(key, ())
+            )
+        }
+        for key in candidates:
+            symbol, fallback_currency = key
+            instrument = instruments.get(symbol)
+            history = events_by_key.get(key, ())
+            quantity = sum(
+                (Decimal(event.quantity) if event.event_type == "BUY"
+                 else -Decimal(event.quantity))
+                for event in history if event.occurred_at <= start
+            )
+            week_events = [
+                event for event in history if start < event.occurred_at <= end
+            ]
+            previous = None
+            if quantity > 0:
+                state = _ledger_boundary_mark(
+                    quotes, symbol, fallback_currency, instrument, start, missing,
+                )
+                if state is None:
+                    item.unpriced_reasons.append(
+                        f"{symbol}: missing price or FX at week start"
+                    )
+                    incomplete = True
+                else:
+                    previous, _ = state
+            key_priced = False
+            for event in week_events:
+                mark = _ledger_trade_mark(quotes, event, instrument, missing)
+                if mark is None:
+                    item.unpriced_reasons.append(
+                        f"{symbol}: missing FX at transaction time"
+                    )
+                    previous = None
+                    incomplete = True
+                elif quantity > 0:
+                    if previous is None:
+                        item.unpriced_reasons.append(
+                            f"{symbol}: missing valuation before transaction"
+                        )
+                        incomplete = True
+                    elif previous.currency != mark.currency:
+                        item.unpriced_reasons.append(
+                            f"{symbol}: valuation currency changed"
+                        )
+                        incomplete = True
+                    else:
+                        price, fx, total = add_segment(quantity, previous, mark)
+                        price_effect += price
+                        fx_effect += fx
+                        total_change += total
+                        key_priced = True
+                        if mark.currency != "PLN":
+                            fx_by_currency[mark.currency] = (
+                                fx_by_currency.get(mark.currency, Decimal(0)) + fx
+                            )
+                            fx_currencies.add(mark.currency)
+                if event.quantity is not None:
+                    delta = Decimal(event.quantity)
+                    if event.event_type == "BUY":
+                        quantity += delta
+                    elif delta <= quantity:
+                        quantity -= delta
+                    else:
+                        item.unpriced_reasons.append(
+                            f"{symbol}: ledger sale exceeds quantity at transaction"
+                        )
+                        quantity = Decimal(0)
+                        incomplete = True
+                previous = mark
+            if quantity > 0:
+                state = _ledger_boundary_mark(
+                    quotes, symbol, fallback_currency, instrument, end, missing,
+                )
+                if state is None:
+                    item.unpriced_reasons.append(
+                        f"{symbol}: missing price or FX at week end"
+                    )
+                    incomplete = True
+                else:
+                    mark, quote_day = state
+                    if quote_day < monday:
+                        item.unpriced_reasons.append(
+                            f"{symbol}: no quote within week ending {end.date().isoformat()}"
+                        )
+                        incomplete = True
+                    elif previous is None or previous.currency != mark.currency:
+                        item.unpriced_reasons.append(
+                            f"{symbol}: missing compatible valuation at week end"
+                        )
+                        incomplete = True
+                    else:
+                        price, fx, total = add_segment(quantity, previous, mark)
+                        price_effect += price
+                        fx_effect += fx
+                        total_change += total
+                        key_priced = True
+                        if mark.currency != "PLN":
+                            fx_by_currency[mark.currency] = (
+                                fx_by_currency.get(mark.currency, Decimal(0)) + fx
+                            )
+                            fx_currencies.add(mark.currency)
+            if key_priced:
+                priced += 1
+            elif not any(reason.startswith(f"{symbol}:") for reason in item.unpriced_reasons):
+                item.unpriced_reasons.append(f"{symbol}: no priced interval this week")
+                incomplete = True
+        if priced == 0:
+            continue
+        item.price_effect = price_effect
+        item.fx_effect = fx_effect
+        item.fx_by_currency = dict(sorted(fx_by_currency.items()))
+        item.total_change = total_change
+        item.status = "partial" if incomplete else "priced"
+        if not incomplete:
+            item.unpriced_reasons = []
+        results.append(item)
+
+    notowanie = None
+    if symbols:
+        notowanie = db.scalar(
+            select(func.max(PriceHistory.fetched_at)).where(
+                PriceHistory.symbol.in_(symbols)
+            )
+        )
+    db.commit()
+    return WeeklyResultsReport(
+        notowanie=notowanie,
+        weeks=results,
+        fx_currencies=sorted(fx_currencies),
+        missing_fx_pairs=sorted(missing),
+        auto_added_fx_pairs=auto_added,
+    )
 
 
 def _weekly_results(
     db: Session,
-    holdings: list[Portfolio | LedgerHolding],
+    holdings: list[Portfolio],
     *,
     weeks: int,
     as_of: date | None,

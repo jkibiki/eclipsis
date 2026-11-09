@@ -4,11 +4,13 @@ Ostatnia aktualizacja: 2026-11-09.
 
 - 2026-11-09: lokalny endpoint `GET /portfolio-ledger/results` i Telegram
   `/results-ledger` wraz z aliasami „wyniki ledgera” i „wyniki inwestycji
-  z ledgera”. Tygodniowy raport w formacie `/results` liczy efekt ceny i FX
-  dla obecnie dodatnich ilości BUY−SELL; pomija dywidendy, prowizje, opłaty FX
-  oraz zrealizowany wynik FIFO. Windows: raporty FX i routing Telegrama —
-  420 passed; diagnostyka Pythona i `git diff --check` czyste. Nie wdrożono
-  ani nie zmieniano danych produkcyjnych.
+  z ledgera”. Tygodniowy raport w formacie `/results` segmentuje wycenę
+  na granicach tygodnia i rzeczywistych BUY/SELL, licząc efekt ceny/FX podczas
+  posiadania jednostek; kapitał transakcji jest neutralnym przepływem. Pomija
+  dywidendy i opłaty. Pierwsza wersja (tylko bieżące ilości na obu granicach)
+  była błędna przy transakcjach śródtygodniowych. Korekta lokalnie: testy
+  raportów FX i routingu Telegrama — 421 passed; diagnostyka i
+  `git diff --check` czyste. Wymaga jeszcze pełnej regresji na Pi oraz deployu.
 
 - 2026-11-06: regresja live roboczego resolvera daily na Pi, izolowany
   worktree na `c62fb9f`, rzeczywista lista 14 pozycji portfela i 1 watchlisty.

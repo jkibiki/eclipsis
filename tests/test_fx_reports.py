@@ -364,6 +364,45 @@ def test_ledger_weekly_results_uses_open_quantity_and_ignores_dividends_and_fees
     assert Decimal(api_week["total_change"]) == Decimal(150)
 
 
+def test_ledger_weekly_results_tracks_trades_during_the_week_without_counting_flows(db):
+    db.add(Instrument(
+        symbol="TEST", name="Test", asset_type="ETF", currency="USD",
+        nominal_currency="USD", economic_currency="USD",
+    ))
+    as_of = date.today()
+    current_monday = as_of - timedelta(days=as_of.weekday())
+    week_start = current_monday - timedelta(weeks=1)
+    db.add_all([
+        PortfolioLedgerEvent(
+            event_type="BUY", symbol="TEST", broker="XTB", account_type="STANDARD",
+            quantity=2, unit_price=100, currency="USD", fx_rate_to_base=4,
+            occurred_at=datetime.combine(week_start + timedelta(days=1), datetime.min.time()),
+        ),
+        PortfolioLedgerEvent(
+            event_type="SELL", symbol="TEST", broker="XTB", account_type="STANDARD",
+            quantity=1, unit_price=105, currency="USD", fx_rate_to_base=Decimal("4.5"),
+            occurred_at=datetime.combine(week_start + timedelta(days=3), datetime.min.time()),
+        ),
+    ])
+    for day, price, rate in [
+        (week_start - timedelta(days=1), "100", "4"),
+        (week_start + timedelta(days=6), "110", "5"),
+    ]:
+        stamp = datetime.combine(day, datetime.min.time())
+        quote(db, "TEST", price, "USD", stamp)
+        quote(db, "USD/PLN", rate, "PLN", stamp)
+    db.commit()
+
+    result = ledger_weekly_results(db, weeks=20, as_of=as_of)
+
+    week = next(row for row in result.weeks if row.week_start == week_start)
+    assert week.status == "priced"
+    assert week.price_effect == Decimal("62.5")
+    assert week.fx_effect == Decimal("160")
+    assert week.fx_by_currency == {"USD": Decimal("160")}
+    assert week.total_change == Decimal("222.5")
+
+
 def test_weekly_results_fx_effect_split_per_currency(db):
     holding(db)
     db.add(Instrument(
