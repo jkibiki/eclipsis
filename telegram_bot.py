@@ -42,7 +42,7 @@ from services.telegram_formatting import format_ask_messages
 from services.telegram_currency_formatting import (
     _currency_report_html_chunks,
     _format_currency_report, _format_fx_impact_report, _format_portfolio_report,
-    _format_weekly_results_report,
+    _format_portfolio_performance_report, _format_weekly_results_report,
 )
 from services.time_display import as_warsaw, format_warsaw_iso_minute, warsaw_today
 
@@ -50,7 +50,7 @@ MAX_MESSAGE_LENGTH = 3900
 CONFIRMATION_TTL = 300
 COMMANDS = (
     "/health, /status, /quota, /portfolio, /fx, /exposure, /results, "
-    "/results-ledger, /watchlist, "
+    "/results-ledger, /results-365, /results-yearly, /watchlist, "
     "/watch SYMBOL, /unwatch SYMBOL, /ask QUESTION, "
     "/daily [portfolio|watchlist|SYMBOL], /refresh_prices, /refresh_prices_yesterday"
 )
@@ -153,6 +153,9 @@ class BackendClient:
 
     def weekly_ledger_results(self) -> dict[str, Any]:
         return self._get_json("/portfolio-ledger/results")
+
+    def portfolio_performance(self) -> dict[str, Any]:
+        return self._get_json("/portfolio-ledger/performance")
 
     def watchlist(self) -> dict[str, Any]:
         return self._get_list("/watchlist", "watchlisty")
@@ -550,7 +553,8 @@ def _currency_report_intent(text: str) -> str | None:
 ALIAS_LIBRARY_PATH = Path(__file__).parent / "config" / "aliases.toml"
 READ_ONLY_ALIAS_COMMANDS = frozenset({
     "/daily", "/daily portfolio", "/daily watchlist", "/fx", "/exposure",
-    "/results", "/results-ledger", "/quota", "/portfolio", "/watchlist",
+    "/results", "/results-ledger", "/results-365", "/results-yearly",
+    "/quota", "/portfolio", "/watchlist",
 })
 
 
@@ -668,7 +672,10 @@ def handle_message(
             parts = text.split(maxsplit=1)
             report_text = parts[1] if len(parts) == 2 else ""
         report_kind = _currency_report_intent(report_text) if not report_text.startswith("/") else None
-        if command in {"/fx", "/exposure", "/results", "/results-ledger"}:
+        if command in {
+            "/fx", "/exposure", "/results", "/results-ledger",
+            "/results-365", "/results-yearly",
+        }:
             if len(text.split()) != 1:
                 telegram.send_message(chat_id, f"Użycie: {command} (bez argumentów).")
                 return
@@ -695,7 +702,12 @@ def handle_message(
                             f"Odświeżanie zakończone z brakami/błędami "
                             f"({len(failed)}). Pokazuję raport na dostępnych danych.",
                         )
-            if report_kind in {"results", "results-ledger"}:
+            if report_kind in {"results-365", "results-yearly"}:
+                payload = backend.portfolio_performance()
+                report = _format_portfolio_performance_report(
+                    payload, report_kind,
+                )
+            elif report_kind in {"results", "results-ledger"}:
                 payload = (
                     backend.weekly_ledger_results()
                     if report_kind == "results-ledger" else backend.weekly_results()

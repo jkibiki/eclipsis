@@ -22,6 +22,8 @@ ALIASES = [
     ("wyniki ledgera", "/results-ledger"),
     ("wyniki z ledgera", "/results-ledger"),
     ("wyniki inwestycji z ledgera", "/results-ledger"),
+    ("wynik za 365 dni", "/results-365"),
+    ("wyniki roczne", "/results-yearly"),
     ("podaj mi daily", "/daily"),
     ("podaj raport dzienny", "/daily"),
     ("podaj ma raport dzienny", "/daily"),
@@ -106,6 +108,8 @@ def test_aliases_route_to_read_only_handlers_without_mutation_or_llm(monkeypatch
         expected = ["results"]
     elif command == "/results-ledger":
         expected = ["ledger-results"]
+    elif command in {"/results-365", "/results-yearly"}:
+        expected = ["performance"]
     else:
         expected = [command]
     if command.startswith("/daily"):

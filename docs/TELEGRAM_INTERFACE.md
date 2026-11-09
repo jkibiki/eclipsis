@@ -15,6 +15,8 @@ Obsługiwane komendy:
 | `/portfolio` | Portfel w tabeli monospace jak `/fx`: nazwy (bez tickerów), ilość, średnia, cena; jeden czas notowania w nagłówku (CET/CEST); ✅/❌ czy cena z dziś w Europe/Warsaw; sortowanie waluta→nazwa; pusty portfel jest jawny |
 | `/results` | Wyniki tygodniowe (20 tygodni ISO od poniedziałku, najnowsze pierwsze): wąska kolumna `W`, start `dd.mm.yy`, efekt ceny (`C`), FX per waluta (bez PLN) i suma (`T`); wartości zaokrąglone do pełnych PLN bez separatorów tysięcy; nagłówek Notowanie jak w `/portfolio` |
 | `/results-ledger` | Ten sam układ tygodniowy, ale uwzględnia BUY/SELL w tygodniu i liczy wyłącznie zmianę ceny/FX podczas posiadania jednostek; przepływ kapitału przy transakcji nie jest zyskiem; bez dywidend, opłat i wyliczenia PIT |
+| `/results-365` | Wynik kwotowy i XIRR za ostatnie 365 dni; wartość portfela, wpłaty i wypłaty w PLN; wymaga pełnej historii gotówki i cen |
+| `/results-yearly` | Tabele roczne/YTD, najnowszy rok pierwszy: wartość portfela, przepływy i wynik oraz XIRR, wynik zrealizowany i podatek |
 | `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |
@@ -136,6 +138,8 @@ nadmiarowe odstępy i końcowe `.!?` nie mają znaczenia.
 | `pokaż wpływ kursu`, `poka wpływ kursu`, `walut`, `wpływ walut`, `fx` | `/fx` |
 | `pokaż mi portfel dziś`, `pokaż pozycje` | `/exposure` |
 | `wyniki ledgera`, `wyniki z ledgera`, `wyniki inwestycji z ledgera` | `/results-ledger` |
+| `wynik za 365 dni` | `/results-365` |
+| `wyniki roczne` | `/results-yearly` |
 | `pokaz uzycie`, `pokaz limity`, `ile zostało limitu` | `/quota` |
 
 Jednoznaczna reguła: frazy „portfel dziś” i „pozycje” oznaczają raport

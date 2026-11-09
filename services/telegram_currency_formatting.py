@@ -120,6 +120,108 @@ def _weekly_report_signed_number(value: Any) -> str:
     return ("+" if rounded >= 0 else "") + f"{rounded:.0f}"
 
 
+def _performance_amount(value: Any, *, currency: bool = False) -> str:
+    if value is None:
+        return "—"
+    try:
+        amount = Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    except (InvalidOperation, TypeError, ValueError):
+        return "—"
+    rendered = f"{amount:,.0f}".replace(",", " ")
+    return rendered + (" zł" if currency else "")
+
+
+def _performance_percent(value: Any) -> str:
+    if value is None:
+        return "—"
+    try:
+        percent = (Decimal(str(value)) * 100).quantize(
+            Decimal("0.1"), rounding=ROUND_HALF_UP,
+        )
+    except (InvalidOperation, TypeError, ValueError):
+        return "—"
+    return f"{percent:.1f}".replace(".", ",") + "%"
+
+
+def _aligned_table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
+    widths = tuple(
+        max(len(header), *(len(row[index]) for row in rows))
+        for index, header in enumerate(headers)
+    )
+    lines = [
+        " ".join(
+            f"{value:<{width}}" if index == 0 else f"{value:>{width}}"
+            for index, (value, width) in enumerate(zip(headers, widths))
+        ),
+        " ".join("-" * width for width in widths),
+    ]
+    lines.extend(
+        " ".join(
+            f"{value:<{width}}" if index == 0 else f"{value:>{width}}"
+            for index, (value, width) in enumerate(zip(row, widths))
+        )
+        for row in rows
+    )
+    return "\n".join(lines)
+
+
+def _format_portfolio_performance_report(payload: dict[str, Any], kind: str) -> str:
+    base = _clean_text(payload.get("base_currency") or "PLN", 3)
+    if kind == "results-365":
+        period = payload.get("rolling_365_days") or {}
+        lines = [
+            f"Wynik · 365 dni · {base}",
+            f"Okres: {_clean_text(period.get('start') or '—', 10)} – "
+            f"{_clean_text(period.get('end') or '—', 10)}",
+            f"Portfel: {_performance_amount(period.get('value_start'), currency=True)} → "
+            f"{_performance_amount(period.get('value_end'), currency=True)}",
+            f"Wpłaty: {_performance_amount(period.get('deposits'), currency=True)}",
+            f"Wypłaty: {_performance_amount(period.get('withdrawals'), currency=True)}",
+            f"Wynik: {_performance_amount(period.get('net_result'), currency=True)}",
+            f"XIRR: {_performance_percent(period.get('xirr'))}",
+        ]
+        if not period.get("complete", False):
+            lines.append("⚠ Brak pełnej wyceny cen lub FX; wynik i XIRR mogą być niepełne.")
+        return "\n".join(lines)
+
+    annual = payload.get("annual") or []
+    if not annual:
+        return f"Wyniki roczne · {base}\nBrak danych."
+    value_rows = [
+        (
+            _clean_text(row.get("label") or "?", 12),
+            f"{_performance_amount(row.get('value_start'))}→"
+            f"{_performance_amount(row.get('value_end'))}",
+            _performance_amount(row.get("deposits")),
+            _performance_amount(row.get("withdrawals")),
+            _performance_amount(row.get("net_result")),
+        )
+        for row in annual
+    ]
+    tax_rows = [
+        (
+            _clean_text(row.get("label") or "?", 12),
+            _performance_percent(row.get("xirr")),
+            _performance_amount(row.get("realized_income")),
+            _performance_amount(row.get("tax_due")),
+            f"{_performance_amount(row.get('tax_paid'))}/"
+            f"{_performance_amount(row.get('tax_remaining'))}",
+        )
+        for row in annual
+    ]
+    lines = [
+        f"Wyniki roczne · {base}",
+        "Wartość i wynik",
+        _aligned_table(("Rok", "Portfel", "Wpł.", "Wypł.", "Wynik"), value_rows),
+        "",
+        "XIRR i podatki",
+        _aligned_table(("Rok", "XIRR", "Dochód", "Pod.19%", "Zapł./poz."), tax_rows),
+    ]
+    if any(not row.get("complete", False) for row in annual):
+        lines.append("⚠ Brak pełnej wyceny cen lub FX; wynik i XIRR mogą być niepełne.")
+    return "\n".join(lines)
+
+
 def _fx_values(item: dict[str, Any]) -> tuple[str, ...]:
     return tuple(_report_signed_number(item.get(field)) for field in _FX_VALUE_FIELDS)
 

@@ -99,6 +99,26 @@ class ReportBackend:
     def weekly_ledger_results(self):
         return self._report("ledger-results")
 
+    def portfolio_performance(self):
+        self.calls.append("performance")
+        if self.error:
+            raise self.error
+        return deepcopy(self.payload or {
+            "base_currency": "PLN",
+            "rolling_365_days": {
+                "start": "2025-11-09", "end": "2026-11-09",
+                "value_start": "1000", "value_end": "1200",
+                "deposits": "100", "withdrawals": "0",
+                "net_result": "100", "xirr": "0.08", "complete": True,
+            },
+            "annual": [{
+                "label": "2026 YTD", "value_start": "1000", "value_end": "1200",
+                "deposits": "100", "withdrawals": "0", "net_result": "100",
+                "xirr": "0.08", "realized_income": "50", "tax_due": "9.5",
+                "tax_paid": "0", "tax_remaining": "9.5", "complete": True,
+            }],
+        })
+
 
 @pytest.mark.parametrize("text,kind", [
     ("podaj mi wpływ fx", "fx"),
@@ -123,6 +143,8 @@ class ReportBackend:
     ("/results@eclipsis", "results"),
     ("/results-ledger", "ledger-results"),
     ("/results-ledger@eclipsis", "ledger-results"),
+    ("/results-365", "performance-365"),
+    ("/results-yearly", "performance-yearly"),
     ("/ask podaj mi wplyw fx", "fx"),
     ("/ask daj mi raport ekspozycji na waluty", "exposure"),
     ("/ask podaj wyniki", "results"),
@@ -146,6 +168,8 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
         "exposure": ["exposure"],
         "results": ["results"],
         "ledger-results": ["ledger-results"],
+        "performance-365": ["performance"],
+        "performance-yearly": ["performance"],
     }[kind]
     assert backend.calls == expected_calls
     assert telegram.messages
@@ -181,6 +205,17 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
         assert "+2" in answer and "+3" in answer
         assert "-10" in answer and "-20" in answer
         assert "UTC" not in answer
+    elif kind == "performance-365":
+        assert "Wynik · 365 dni" in answer
+        assert "Wpłaty:" in answer and "XIRR:" in answer
+        assert "1 000 zł → 1 200 zł" in answer
+        assert "8,0%" in answer
+    elif kind == "performance-yearly":
+        assert "Wartość i wynik" in answer
+        assert "XIRR i podatki" in answer
+        assert "Portfel" in answer and "Pod.19%" in answer
+        assert "2026 YTD" in answer
+        assert "9" in answer
     assert "12:00 UTC" not in answer
     assert all(markup is None for markup in telegram.markups)
     assert telegram.parse_modes[-1] == "HTML"
@@ -628,9 +663,14 @@ def test_fx_refresh_failure_still_renders_stored_report():
     ("currency_exposure", "/portfolio/currency-exposure", "exposure"),
     ("weekly_results", "/portfolio/results", "results"),
     ("weekly_ledger_results", "/portfolio-ledger/results", "ledger-results"),
+    ("portfolio_performance", "/portfolio-ledger/performance", "performance"),
 ])
 def test_backend_report_methods_use_existing_get_client(method, path, kind):
-    payload = results_report() if kind in {"results", "ledger-results"} else report(kind)
+    payload = (
+        results_report() if kind in {"results", "ledger-results"}
+        else {"rolling_365_days": {}, "annual": []} if kind == "performance"
+        else report(kind)
+    )
 
     def respond(request):
         assert request.method == "GET"
@@ -656,3 +696,5 @@ def test_report_commands_are_discoverable():
     assert "/exposure" in telegram.messages[0][1]
     assert "/results" in telegram.messages[0][1]
     assert "/results-ledger" in telegram.messages[0][1]
+    assert "/results-365" in telegram.messages[0][1]
+    assert "/results-yearly" in telegram.messages[0][1]
