@@ -8,9 +8,11 @@ Ostatnia aktualizacja: 2026-11-09.
   na granicach tygodnia i rzeczywistych BUY/SELL, licząc efekt ceny/FX podczas
   posiadania jednostek; kapitał transakcji jest neutralnym przepływem. Pomija
   dywidendy i opłaty. Pierwsza wersja (tylko bieżące ilości na obu granicach)
-  była błędna przy transakcjach śródtygodniowych. Korekta lokalnie: testy
-  raportów FX i routingu Telegrama — 421 passed; diagnostyka i
-  `git diff --check` czyste. Wymaga jeszcze pełnej regresji na Pi oraz deployu.
+  była błędna przy transakcjach śródtygodniowych. Korekta: Pi — testy FX/ledger
+  80 passed, pełna regresja 1566 passed; CI full Python 3.11/3.12 i deploy
+  `742bc04` zakończone sukcesem. Pi: Telegram active, `/health`, `/db-check`
+  i `/portfolio-ledger/results` OK. Read-only porównanie po wdrożeniu wykazało
+  różnice we wszystkich 6 wspólnych tygodniach.
 
 - 2026-11-06: regresja live roboczego resolvera daily na Pi, izolowany
   worktree na `c62fb9f`, rzeczywista lista 14 pozycji portfela i 1 watchlisty.
