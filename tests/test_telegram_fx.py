@@ -215,7 +215,7 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
         assert "8,0%" in answer
     elif kind == "performance-yearly":
         assert "ALL" in answer
-        assert "Portfel" in answer and "Koszty" in answer and "Pod.19%" in answer
+        assert "Portf" in answer and "Koszty łącznie" in answer and "PIT19" in answer
         assert "2026 YTD" not in answer
         assert "Zapł./poz." not in answer
         assert "Wartość i wynik" not in answer
@@ -252,14 +252,14 @@ def test_yearly_performance_report_is_one_table_with_all_totals():
         "base_currency": "PLN",
         "annual": [
             {
-                "label": "2026 YTD", "value_end": "1200", "deposits": "100050",
+                "label": "2026 YTD", "value_end": "120000", "deposits": "100050",
                 "withdrawals": "20020", "net_result": "7", "fees": "12", "xirr": "0.1",
-                "realized_income": "3", "tax_due": "1", "complete": True,
+                "realized_income": "3000", "tax_due": "1000", "complete": True,
             },
             {
-                "label": "2025", "value_end": "1100", "deposits": "50000",
+                "label": "2025", "value_end": "110000", "deposits": "50000",
                 "withdrawals": "10000", "net_result": "8", "fees": "6", "xirr": "0.2",
-                "realized_income": "4", "tax_due": "2", "complete": True,
+                "realized_income": "4000", "tax_due": "2000", "complete": True,
             },
         ],
         "overall": {"xirr": "0.15", "fees": "18"},
@@ -269,12 +269,12 @@ def test_yearly_performance_report_is_one_table_with_all_totals():
     lines = answer.splitlines()
 
     assert lines[1].split() == [
-        "Rok", "Portfel", "Wpł.", "Wypł.", "Wynik", "XIRR", "Dochód", "Pod.19%",
+        "Rok", "Portf", "Wpł", "Wypł", "Wynik", "XIRR", "Doch.", "PIT19",
     ]
-    assert lines[3].split() == ["ALL", "1", "200", "150k", "30k", "15", "15,0%", "7", "3"]
+    assert lines[3].split() == ["ALL", "120k", "150k", "30k", "15", "15,0%", "7k", "3k"]
     assert set(lines[4].replace(" ", "")) == {"-"}
-    assert lines[5].split() == ["2026", "1", "200", "100k", "20k", "7", "10,0%", "3", "1"]
-    assert lines[6].split() == ["2025", "1", "100", "50k", "10k", "8", "20,0%", "4", "2"]
+    assert lines[5].split() == ["2026", "120k", "100k", "20k", "7", "10,0%", "3k", "1k"]
+    assert lines[6].split() == ["2025", "110k", "50k", "10k", "8", "20,0%", "4k", "2k"]
     assert lines[7] == "Koszty łącznie: 18 PLN"
     assert "Zapł./poz." not in answer
 
