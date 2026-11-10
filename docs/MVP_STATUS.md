@@ -2,6 +2,16 @@
 
 Ostatnia aktualizacja: 2026-11-10.
 
+- 2026-11-10: uruchomiono backup PostgreSQL do `eclipsis-onedrive:EclipsisBackup`
+  bez warstwy `rclone crypt`. Naprawiono weryfikację uploadu i domyślny remote;
+  wdrożone na Pi (`58d0ea7`). Ręczny zrzut
+  `eclipsis-backup-2026-11-10_163719.sql.gz` oraz wcześniej oczekujący backup
+  z 2026-11-09 znajdują się w OneDrive; lokalne pliki backupu po weryfikacji
+  usunięto z bufora. `RCLONE_REMOTE` ustawiono jawnie, `.env` ma tryb 0600.
+  Zainstalowano jeden cron `03:00 UTC`; tygodniowa/miesięczna retencja korzysta
+  z tych samych zrzutów. Błędy trafiają do systemowego `logger`; brak lokalnego
+  mailera. Testy backupu na Pi: 15 passed; `/health` i `/db-check` HTTP 200,
+  bot aktywny. Miesięcznej próby odtworzenia jeszcze nie wykonano.
 - 2026-11-10: migracja ścieżek runtime Telegram/daily/refresh na ledger.
   `/portfolio`, FX, exposure, weekly-ledger i performance bazują na
   `portfolio_ledger_events`; `/results` usunięto z Telegrama, „wyniki” kierują
