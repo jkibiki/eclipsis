@@ -2,6 +2,13 @@
 
 Ostatnia aktualizacja: 2026-11-10.
 
+- 2026-11-10: lokalnie dodano rejestrację menu Telegram przez `setMyCommands`;
+  komendy z myślnikami mają aliasy z podkreślnikami, dotychczasowe aliasy
+  pozostają obsługiwane, a `/start` wyświetla komendy w osobnych wierszach.
+  Testy Telegrama: 398 passed. Workflow regresja: 469 passed, 1 failed;
+  test używa na Windows niedozwolonej nazwy pliku z newline. Zmiana
+  lokalna; wdrożenie wymaga commit/push i restartu usługi.
+
 - 2026-11-10: odtworzono i zapisano 42 dywidendy MBANK STANDARD dla 12
   instrumentów na podstawie historii transakcji, ilości na dzień prawa i
   harmonogramów wypłat emitentów. Suma brutto: 12825,77 PLN; podatek 19%:

@@ -6,6 +6,13 @@
 
 Bot działa jako osobny proces z długim pollingiem Telegram Bot API. Nie używa webhooków; odczytuje dane i zmienia watchlistę oraz portfel wyłącznie przez HTTP backendu Eclipsis. `/ask` korzysta z wymiennych usług web search i lokalnego LLM.
 
+Przy starcie pollera bot rejestruje menu komend przez `setMyCommands`; błąd
+konfiguracji menu nie zatrzymuje pollingu. Telegram pokazuje nazwy komend po
+wpisaniu `/`, a `/start` wypisuje je po jednej wierszowej pozycji. Nazwy menu
+używają wyłącznie liter, cyfr i podkreślników. Dla raportów dostępne są
+`/results_ledger`, `/results_365` i `/results_yearly`; dotychczasowe warianty
+z myślnikami nadal działają jako aliasy wpisywane ręcznie.
+
 Obsługiwane komendy:
 
 | Komenda | Działanie |
@@ -14,9 +21,9 @@ Obsługiwane komendy:
 | `/health` | Sprawdzenie endpointu backendu `/health` |
 | `/portfolio` | Portfel w tabeli monospace jak `/fx`: nazwy (bez tickerów), ilość, średnia, cena; jeden czas notowania w nagłówku (CET/CEST); ✅/❌ czy cena z dziś w Europe/Warsaw; sortowanie waluta→nazwa; pusty portfel jest jawny |
 | `/results` | Wyniki tygodniowe (20 tygodni ISO od poniedziałku, najnowsze pierwsze): wąska kolumna `W`, start `dd.mm.yy`, efekt ceny (`C`), FX per waluta (bez PLN) i suma (`T`); wartości zaokrąglone do pełnych PLN bez separatorów tysięcy; nagłówek Notowanie jak w `/portfolio` |
-| `/results-ledger` | Ten sam układ tygodniowy, ale uwzględnia BUY/SELL w tygodniu i liczy wyłącznie zmianę ceny/FX podczas posiadania jednostek; przepływ kapitału przy transakcji nie jest zyskiem; bez dywidend, opłat i wyliczenia PIT |
-| `/results-365` | Wynik kwotowy i XIRR za ostatnie 365 dni; wartość otwartych pozycji oraz BUY/SELL w PLN; nie wymaga osobnego rejestru wpłat ani gotówki |
-| `/results-yearly` | Tabele roczne/YTD, najnowszy rok pierwszy: wartość otwartych pozycji, BUY/SELL i wynik oraz XIRR, wynik zrealizowany i podatek |
+| `/results_ledger` (`/results-ledger`) | Ten sam układ tygodniowy, ale uwzględnia BUY/SELL w tygodniu i liczy wyłącznie zmianę ceny/FX podczas posiadania jednostek; przepływ kapitału przy transakcji nie jest zyskiem; bez dywidend, opłat i wyliczenia PIT |
+| `/results_365` (`/results-365`) | Wynik kwotowy i XIRR za ostatnie 365 dni; wartość otwartych pozycji oraz BUY/SELL w PLN; nie wymaga osobnego rejestru wpłat ani gotówki |
+| `/results_yearly` (`/results-yearly`) | Tabela roczna/YTD i `ALL`, najnowszy rok pierwszy: wartość końcowa portfela, BUY/SELL, wynik, XIRR, koszty, wynik zrealizowany i podatek |
 | `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |

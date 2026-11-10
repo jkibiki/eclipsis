@@ -48,11 +48,35 @@ from services.time_display import as_warsaw, format_warsaw_iso_minute, warsaw_to
 
 MAX_MESSAGE_LENGTH = 3900
 CONFIRMATION_TTL = 300
-COMMANDS = (
-    "/health, /status, /quota, /portfolio, /fx, /exposure, /results, "
-    "/results-ledger, /results-365, /results-yearly, /watchlist, "
-    "/watch SYMBOL, /unwatch SYMBOL, /ask QUESTION, "
-    "/daily [portfolio|watchlist|SYMBOL], /refresh_prices, /refresh_prices_yesterday"
+BOT_COMMANDS = (
+    ("start", "Powitanie i lista komend"),
+    ("health", "Sprawdź połączenie z API"),
+    ("status", "Status bota"),
+    ("quota", "Limity i wykorzystanie"),
+    ("portfolio", "Pokaż portfel"),
+    ("fx", "Wpływ kursów walut"),
+    ("exposure", "Ekspozycja walutowa"),
+    ("results", "Wyniki tygodniowe"),
+    ("results_ledger", "Wyniki tygodniowe z ledgera"),
+    ("results_365", "Wyniki z ostatnich 365 dni"),
+    ("results_yearly", "Wyniki roczne"),
+    ("watchlist", "Pokaż watchlistę"),
+    ("watch", "Dodaj symbol do watchlisty"),
+    ("unwatch", "Usuń symbol z watchlisty"),
+    ("ask", "Zadaj pytanie"),
+    ("daily", "Uruchom briefing"),
+    ("refresh_prices", "Odśwież ceny"),
+    ("refresh_prices_yesterday", "Pobierz ceny z poprzedniego dnia"),
+)
+COMMAND_ALIASES = {
+    "/results_ledger": "/results-ledger",
+    "/results_365": "/results-365",
+    "/results_yearly": "/results-yearly",
+}
+COMMANDS = "\n".join(f"/{command}" for command, _ in BOT_COMMANDS)
+START_ARGUMENTS = (
+    "Argumenty: /watch SYMBOL, /unwatch SYMBOL, /ask QUESTION, "
+    "/daily [portfolio|watchlist|SYMBOL]."
 )
 FORMAT_PROMPT = (
     "Podsumuj materiał dla inwestora po polsku, krótko i czytelnie. "
@@ -316,6 +340,14 @@ class TelegramClient:
         ):
             raise TelegramApiError("Telegram API returned invalid updates")
         return result
+
+    def set_commands(self) -> None:
+        self._call("setMyCommands", {
+            "commands": [
+                {"command": command, "description": description}
+                for command, description in BOT_COMMANDS
+            ],
+        })
 
     def send_message(
         self, chat_id: int, text: str, reply_markup: dict[str, Any] | None = None,
@@ -653,7 +685,8 @@ def handle_message(
             report_kind = _currency_report_intent(text)
             if report_kind is not None:
                 log_routing_event(text, "currency_report", "decided", command=f"/{report_kind}")
-    command = text.strip().split(maxsplit=1)[0].split("@", maxsplit=1)[0].lower()
+    requested_command = text.strip().split(maxsplit=1)[0].split("@", maxsplit=1)[0].lower()
+    command = COMMAND_ALIASES.get(requested_command, requested_command)
     logger.info("Telegram command", extra={
         "action": "command", "context": {"command": command, "update_id": message.get("message_id")},
     })
@@ -677,7 +710,9 @@ def handle_message(
             "/results-365", "/results-yearly",
         }:
             if len(text.split()) != 1:
-                telegram.send_message(chat_id, f"Użycie: {command} (bez argumentów).")
+                telegram.send_message(
+                    chat_id, f"Użycie: {requested_command} (bez argumentów).",
+                )
                 return
             report_kind = "results-ledger" if command == "/results-ledger" else command[1:]
         if report_kind:
@@ -724,8 +759,8 @@ def handle_message(
             return
         if command == "/start":
             answer = (
-                f"Eclipsis jest gotowy. Komendy: {COMMANDS}. "
-                "Raporty bez slash: „podaj mi daily”, „pokaż wpływ kursu”, „pokaż limity”. "
+                f"Eclipsis jest gotowy. Komendy:\n{COMMANDS}\n\n{START_ARGUMENTS}\n"
+                "Raporty bez slash: „podaj mi daily”, „pokaż wpływ kursu”, „pokaż limity”.\n"
                 "Możesz też napisać „dodaj PKO do watcha”; zapis wymaga potwierdzenia."
             )
         elif command == "/health":
@@ -1397,6 +1432,12 @@ def run_polling(
     health_interval = _health_interval() if health_interval is None else health_interval
     last_health: float | None = None
     offset = None
+    try:
+        telegram.set_commands()
+    except TelegramApiError:
+        logger.warning("Unable to configure Telegram command menu; polling continues")
+    else:
+        logger.info("Telegram command menu configured")
     logger.info("Starting Telegram long polling")
     while True:
         if health_interval and (

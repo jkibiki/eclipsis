@@ -14,7 +14,8 @@ from services.error_handling import RetryPolicy
 from services.llm.base import ServiceError, ServiceTimeoutError
 from services.telegram_actions import IntentParser, prepare_plan
 from telegram_bot import (
-    BackendClient, BackendError, Confirmations, Settings, TelegramApiError, TelegramClient,
+    BOT_COMMANDS, BackendClient, BackendError, Confirmations, Settings, TelegramApiError,
+    TelegramClient,
     _ask_question, _format_list, _format_price, handle_callback, handle_message, main,
     run_polling,
 )
@@ -113,6 +114,8 @@ class FakeTelegram:
         self.markups = []
         self.callbacks = []
         self.parse_modes = []
+        self.command_menu = None
+        self.command_menu_error = None
 
     def send_message(self, chat_id, text, reply_markup=None, *, parse_mode=None):
         self.messages.append((chat_id, text))
@@ -121,6 +124,11 @@ class FakeTelegram:
 
     def answer_callback(self, callback_id, text):
         self.callbacks.append((callback_id, text))
+
+    def set_commands(self):
+        if self.command_menu_error:
+            raise self.command_menu_error
+        self.command_menu = BOT_COMMANDS
 
 
 def telegram_message(text="/start", user_id=42, chat_type="private"):
@@ -692,7 +700,11 @@ def test_commands_cover_start_health_portfolio_and_watchlist():
         handle_message(telegram_message(command), 42, backend, telegram)
 
     assert len(telegram.messages) == 4
-    assert telegram.messages[0][1].startswith("Eclipsis jest gotowy.")
+    answer = telegram.messages[0][1]
+    assert answer.startswith("Eclipsis jest gotowy. Komendy:\n")
+    command_lines = answer.split("Komendy:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    assert command_lines[0] == "/start"
+    assert all(line.startswith("/") and "-" not in line for line in command_lines)
     assert telegram.messages[1][1] == "Backend działa."
     portfolio = telegram.messages[2][1]
     assert portfolio.startswith("<pre>") and portfolio.endswith("</pre>")
@@ -1269,9 +1281,14 @@ def test_telegram_client_sends_inline_keyboard_and_acknowledges_callbacks(monkey
     markup = {"inline_keyboard": [[{"text": "Anuluj", "callback_data": "cancel:123"}]]}
     telegram.send_message(100, "Propozycja", markup)
     telegram.answer_callback("callback-id", "Anulowano.")
+    telegram.set_commands()
     assert calls == [
         ("sendMessage", {"chat_id": 100, "text": "Propozycja", "reply_markup": markup}),
         ("answerCallbackQuery", {"callback_query_id": "callback-id", "text": "Anulowano."}),
+        ("setMyCommands", {"commands": [
+            {"command": command, "description": description}
+            for command, description in BOT_COMMANDS
+        ]}),
     ]
     telegram.client.close()
 
@@ -1297,8 +1314,20 @@ def test_polling_dispatches_callbacks_and_messages(monkeypatch):
     monkeypatch.setattr("telegram_bot.BackendClient", lambda url: backend)
     with pytest.raises(KeyboardInterrupt):
         run_polling(Settings("test-token", 42, "http://backend"))
+    assert telegram.command_menu == BOT_COMMANDS
     assert backend.calls == ["watchlist", "watchlist", ("watch", "AAPL")]
     assert offsets == [None, 2, 3]
+
+
+def test_polling_continues_when_command_menu_configuration_fails(monkeypatch):
+    telegram = FakeTelegram()
+    telegram.command_menu_error = TelegramApiError("Telegram API is unavailable")
+    telegram.get_updates = lambda offset: (_ for _ in ()).throw(KeyboardInterrupt())
+    monkeypatch.setattr("telegram_bot.TelegramClient", lambda token: telegram)
+    monkeypatch.setattr("telegram_bot.BackendClient", lambda url: FakeBackend())
+
+    with pytest.raises(KeyboardInterrupt):
+        run_polling(Settings("test-token", 42, "http://backend"))
 
 
 def test_polling_explicitly_requests_callback_updates(monkeypatch):

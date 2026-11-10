@@ -145,8 +145,11 @@ class ReportBackend:
     ("/results@eclipsis", "results"),
     ("/results-ledger", "ledger-results"),
     ("/results-ledger@eclipsis", "ledger-results"),
+    ("/results_ledger", "ledger-results"),
     ("/results-365", "performance-365"),
+    ("/results_365", "performance-365"),
     ("/results-yearly", "performance-yearly"),
+    ("/results_yearly", "performance-yearly"),
     ("/ask podaj mi wplyw fx", "fx"),
     ("/ask daj mi raport ekspozycji na waluty", "exposure"),
     ("/ask podaj wyniki", "results"),
@@ -730,6 +733,9 @@ def test_report_commands_are_discoverable():
     assert "/fx" in telegram.messages[0][1]
     assert "/exposure" in telegram.messages[0][1]
     assert "/results" in telegram.messages[0][1]
-    assert "/results-ledger" in telegram.messages[0][1]
-    assert "/results-365" in telegram.messages[0][1]
-    assert "/results-yearly" in telegram.messages[0][1]
+    assert "/results_ledger" in telegram.messages[0][1]
+    assert "/results_365" in telegram.messages[0][1]
+    assert "/results_yearly" in telegram.messages[0][1]
+    assert "/results-ledger" not in telegram.messages[0][1]
+    assert "/results-365" not in telegram.messages[0][1]
+    assert "/results-yearly" not in telegram.messages[0][1]
