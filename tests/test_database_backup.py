@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy.engine import URL
 
 from scripts import backup_database, restore_database
-from scripts.database_backup_common import postgres_environment
+from scripts.database_backup_common import backup_remote, postgres_environment
 
 
 def filename(timestamp: datetime) -> str:
@@ -57,16 +57,22 @@ def test_postgres_url_must_be_postgresql():
         postgres_environment("sqlite:///not-a-postgres-database")
 
 
+def test_backup_remote_defaults_to_plain_onedrive(monkeypatch):
+    monkeypatch.delenv("RCLONE_REMOTE", raising=False)
+
+    assert backup_remote() == "eclipsis-onedrive:EclipsisBackup"
+
+
 def test_upload_verifies_remote_copy(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(backup_database, "run_rclone", lambda *args: calls.append(args))
     dump = tmp_path / "eclipsis-backup-2025-01-01_030000.sql.gz"
 
-    backup_database.upload_and_verify(dump, "eclipsis-crypt:eclipsis")
+    backup_database.upload_and_verify(dump, "eclipsis-onedrive:EclipsisBackup")
 
     assert calls == [
-        ("copyto", str(dump), f"eclipsis-crypt:eclipsis/{dump.name}"),
-        ("check", "--one-way", str(dump), "eclipsis-crypt:eclipsis"),
+        ("copyto", str(dump), f"eclipsis-onedrive:EclipsisBackup/{dump.name}"),
+        ("check", "--one-way", str(dump), "eclipsis-onedrive:EclipsisBackup"),
     ]
 
 
@@ -224,7 +230,7 @@ def test_latest_backup_ignores_unrelated_remote_files(monkeypatch):
         ),
     )
 
-    assert restore_database.latest_backup("eclipsis-crypt:eclipsis") == (
+    assert restore_database.latest_backup("eclipsis-onedrive:EclipsisBackup") == (
         "eclipsis-backup-2025-04-02_030000.sql.gz"
     )
 
@@ -246,7 +252,7 @@ def test_prune_deletes_only_expired_matching_backups(monkeypatch):
         else calls.append(args),
     )
 
-    backup_database.prune_remote("eclipsis-crypt:eclipsis", 2, 1, 1)
+    backup_database.prune_remote("eclipsis-onedrive:EclipsisBackup", 2, 1, 1)
 
     deleted = {call[1].rsplit("/", 1)[-1] for call in calls if call[0] == "deletefile"}
     expected = set(backups) - backup_database.retained_backups(backups, 2, 1, 1)
@@ -273,13 +279,13 @@ def test_restore_downloads_and_runs_pg_restore(monkeypatch):
     elapsed = restore_database.restore(
         name,
         "postgresql+psycopg://backup-user@localhost/eclipsis_test",
-        "eclipsis-crypt:eclipsis",
+        "eclipsis-onedrive:EclipsisBackup",
     )
 
     assert elapsed >= 0
     assert calls[0] == (
         "rclone",
-        ("copyto", f"eclipsis-crypt:eclipsis/{name}", calls[0][1][2]),
+        ("copyto", f"eclipsis-onedrive:EclipsisBackup/{name}", calls[0][1][2]),
     )
     command = calls[1][1]
     assert command[0] == "pg_restore"
@@ -298,5 +304,5 @@ def test_restore_rejects_untrusted_filename_before_download(monkeypatch):
         restore_database.restore(
             "../unexpected.dump",
             "postgresql+psycopg://backup-user@localhost/eclipsis_test",
-            "eclipsis-crypt:eclipsis",
+            "eclipsis-onedrive:EclipsisBackup",
         )

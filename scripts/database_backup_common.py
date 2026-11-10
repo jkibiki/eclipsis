@@ -44,7 +44,7 @@ def postgres_environment(database_url: str) -> tuple[list[str], dict[str, str]]:
 
 
 def backup_remote() -> str:
-    remote = os.getenv("RCLONE_REMOTE", "eclipsis-crypt:eclipsis").strip()
+    remote = os.getenv("RCLONE_REMOTE", "eclipsis-onedrive:EclipsisBackup").strip()
     if not remote or ":" not in remote:
         raise ValueError("RCLONE_REMOTE must name an rclone remote and directory")
     return remote.rstrip("/")
