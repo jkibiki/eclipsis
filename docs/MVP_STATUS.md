@@ -12,6 +12,10 @@ Ostatnia aktualizacja: 2026-11-10.
   Pełny run Windows wcześniej miał 11 środowiskowych faili w testach CI/deploy/preview
   (newline w ścieżce i POSIX shell fixtures); zmienione moduły są zielone. Nie commitowano
   ani nie wdrażano; legacy backend routes/model pozostają dla kompatybilności.
+- 2026-11-10: menu Telegram zawężono do `/quota`, `/portfolio`, `/fx`,
+  `/exposure`, `/results_ledger`, `/results_365`, `/results_yearly`, `/daily`
+  i `/refresh_prices`. Pozostałe komendy nadal są obsługiwane po wpisaniu
+  ręcznie. Testy menu/startup: 3 passed. Lokalnie, bez deployu.
 
 - 2026-11-10: odtworzono i zapisano 42 dywidendy MBANK STANDARD dla 12
   instrumentów na podstawie historii transakcji, ilości na dzień prawa i

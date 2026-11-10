@@ -49,9 +49,6 @@ from services.time_display import as_warsaw, format_warsaw_iso_minute, warsaw_to
 MAX_MESSAGE_LENGTH = 3900
 CONFIRMATION_TTL = 300
 BOT_COMMANDS = (
-    ("start", "Powitanie i lista komend"),
-    ("health", "Sprawdź połączenie z API"),
-    ("status", "Status bota"),
     ("quota", "Limity i wykorzystanie"),
     ("portfolio", "Pokaż portfel"),
     ("fx", "Wpływ kursów walut"),
@@ -59,13 +56,8 @@ BOT_COMMANDS = (
     ("results_ledger", "Wyniki tygodniowe z ledgera"),
     ("results_365", "Wyniki z ostatnich 365 dni"),
     ("results_yearly", "Wyniki roczne"),
-    ("watchlist", "Pokaż watchlistę"),
-    ("watch", "Dodaj symbol do watchlisty"),
-    ("unwatch", "Usuń symbol z watchlisty"),
-    ("ask", "Zadaj pytanie"),
     ("daily", "Uruchom briefing"),
     ("refresh_prices", "Odśwież ceny"),
-    ("refresh_prices_yesterday", "Pobierz ceny z poprzedniego dnia"),
 )
 COMMAND_ALIASES = {
     "/results_ledger": "/results-ledger",
@@ -74,8 +66,8 @@ COMMAND_ALIASES = {
 }
 COMMANDS = "\n".join(f"/{command}" for command, _ in BOT_COMMANDS)
 START_ARGUMENTS = (
-    "Argumenty: /watch SYMBOL, /unwatch SYMBOL, /ask QUESTION, "
-    "/daily [portfolio|watchlist|SYMBOL]."
+    "Argumenty dla /daily: portfolio, watchlist lub SYMBOL. "
+    "Pozostałe endpointy nadal działają po wpisaniu komendy ręcznie."
 )
 FORMAT_PROMPT = (
     "Podsumuj materiał dla inwestora po polsku, krótko i czytelnie. "

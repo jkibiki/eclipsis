@@ -712,7 +712,10 @@ def test_commands_cover_start_health_portfolio_and_watchlist():
     answer = telegram.messages[0][1]
     assert answer.startswith("Eclipsis jest gotowy. Komendy:\n")
     command_lines = answer.split("Komendy:\n", 1)[1].split("\n\n", 1)[0].splitlines()
-    assert command_lines[0] == "/start"
+    assert command_lines == [
+        "/quota", "/portfolio", "/fx", "/exposure", "/results_ledger",
+        "/results_365", "/results_yearly", "/daily", "/refresh_prices",
+    ]
     assert all(line.startswith("/") and "-" not in line for line in command_lines)
     assert telegram.messages[1][1] == "Backend działa."
     portfolio = telegram.messages[2][1]

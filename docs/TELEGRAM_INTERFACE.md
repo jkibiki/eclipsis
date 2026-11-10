@@ -22,11 +22,16 @@ używają wyłącznie liter, cyfr i podkreślników. Dla raportów dostępne są
 `/results_ledger`, `/results_365` i `/results_yearly`; dotychczasowe warianty
 z myślnikami nadal działają jako aliasy wpisywane ręcznie.
 
+W menu widoczne są tylko `/quota`, `/portfolio`, `/fx`, `/exposure`,
+`/results_ledger`, `/results_365`, `/results_yearly`, `/daily` i
+`/refresh_prices`. Pozostałe obsługiwane komendy/endpointy nie są usunięte;
+można je nadal wpisać ręcznie.
+
 Obsługiwane komendy:
 
 | Komenda | Działanie |
 |---|---|
-| `/start` | Powitanie i lista komend |
+| `/start` | Powitanie i lista komend widocznych w menu |
 | `/health` | Sprawdzenie endpointu backendu `/health` |
 | `/portfolio` | Aktywne pozycje z ledgeru: broker/rachunek, ilość, koszt bazowy FIFO w PLN i ostatnia cena; puste portfolio jest jawne |
 | `/results_ledger` (`/results-ledger`) | Jedyny raport tygodniowy w Telegramie; uwzględnia BUY/SELL i liczy zmianę ceny/FX podczas posiadania jednostek; przepływ kapitału przy transakcji nie jest zyskiem; nie obejmuje dywidend, opłat ani PIT |
