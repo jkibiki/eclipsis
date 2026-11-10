@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from collections import defaultdict
 
 from pydantic import BaseModel, Field
@@ -487,6 +487,12 @@ class WeeklyResult(BaseModel):
     unpriced_reasons: list[str] = Field(default_factory=list)
 
 
+class ActivePortfolioTotal(BaseModel):
+    result: Decimal | None = None
+    complete: bool = True
+    missing_prices_or_fx: list[str] = Field(default_factory=list)
+
+
 class WeeklyResultsReport(BaseModel):
     base_currency: str = "PLN"
     notowanie: datetime | None = None
@@ -494,6 +500,7 @@ class WeeklyResultsReport(BaseModel):
     fx_currencies: list[str] = Field(default_factory=list)
     missing_fx_pairs: list[str] = Field(default_factory=list)
     auto_added_fx_pairs: list[str] = Field(default_factory=list)
+    active_portfolio_total: ActivePortfolioTotal | None = None
 
 
 @dataclass(frozen=True)
@@ -823,6 +830,27 @@ def ledger_weekly_results(
                 PriceHistory.symbol.in_(symbols)
             )
         )
+    active_exposure = currency_exposure(db)
+    missing_active = set(active_exposure.missing_fx_pairs)
+    missing_active.update(
+        item["symbol"] for item in active_exposure.unpriced_reasons
+    )
+    active_complete = (
+        not missing_active
+        and all(
+            position.status == "priced" and position.value_start is not None
+            for position in active_exposure.positions
+        )
+    )
+    active_portfolio_total = ActivePortfolioTotal(
+        result=(
+            active_exposure.total.total_change.quantize(Decimal("0.01"), ROUND_HALF_UP)
+            if active_complete else None
+        ),
+        complete=active_complete,
+        missing_prices_or_fx=sorted(missing_active),
+    )
+
     db.commit()
     return WeeklyResultsReport(
         notowanie=notowanie,
@@ -830,6 +858,7 @@ def ledger_weekly_results(
         fx_currencies=sorted(fx_currencies),
         missing_fx_pairs=sorted(missing),
         auto_added_fx_pairs=auto_added,
+        active_portfolio_total=active_portfolio_total,
     )
 
 

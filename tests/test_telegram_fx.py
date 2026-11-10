@@ -8,7 +8,10 @@ from telegram_bot import (
     BackendClient, BackendError, Confirmations, _currency_report_intent,
     _format_currency_report, handle_message,
 )
-from services.telegram_currency_formatting import _format_portfolio_performance_report
+from services.telegram_currency_formatting import (
+    _format_portfolio_performance_report, _format_weekly_results_report,
+    _performance_compact_amount,
+)
 from test_telegram_bot import FakeTelegram, telegram_message
 
 
@@ -215,12 +218,11 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
         assert "8,0%" in answer
     elif kind == "performance-yearly":
         assert "ALL" in answer
-        assert "Portf" in answer and "Koszty łącznie" in answer and "PIT19" in answer
+        assert "Portf" in answer and "Koszty łącznie" in answer and "PIT" in answer
         assert "2026 YTD" not in answer
         assert "Zapł./poz." not in answer
         assert "Wartość i wynik" not in answer
         assert "XIRR i podatki" not in answer
-        assert "9" in answer
     assert "12:00 UTC" not in answer
     assert all(markup is None for markup in telegram.markups)
     assert telegram.parse_modes[-1] == "HTML"
@@ -247,6 +249,21 @@ def test_365_performance_report_uses_two_column_table():
     assert all(len(line.split(maxsplit=1)) == 2 for line in lines[3:9])
 
 
+@pytest.mark.parametrize(("active_total", "expected"), [
+    ({"result": "500.00", "complete": True, "missing_prices_or_fx": []}, "+500,00 PLN"),
+    ({"result": None, "complete": False, "missing_prices_or_fx": ["LONG"]}, "LONG"),
+])
+def test_weekly_ledger_report_shows_all_time_active_portfolio_result(active_total, expected):
+    answer = _format_weekly_results_report({
+        "base_currency": "PLN", "weeks": [],
+        "active_portfolio_total": active_total,
+    })
+
+    assert f"Portfel aktywny · wynik od nabycia (FIFO):" in answer
+    assert expected in answer
+    assert "Brak tygodni w raporcie." in answer
+
+
 def test_yearly_performance_report_is_one_table_with_all_totals():
     payload = {
         "base_currency": "PLN",
@@ -269,14 +286,21 @@ def test_yearly_performance_report_is_one_table_with_all_totals():
     lines = answer.splitlines()
 
     assert lines[1].split() == [
-        "Rok", "Portf", "Wpł", "Wypł", "Wynik", "XIRR", "Doch.", "PIT19",
+        "Rok", "Portf", "Wpł", "Wypł", "Wynik", "XIRR", "Doch", "PIT",
     ]
-    assert lines[3].split() == ["ALL", "120k", "150k", "30k", "15", "15,0%", "7k", "3k"]
+    assert lines[3].split() == ["ALL", "120k", "150k", "30k", "0", "15,0%", "7k", "3k"]
     assert set(lines[4].replace(" ", "")) == {"-"}
-    assert lines[5].split() == ["2026", "120k", "100k", "20k", "7", "10,0%", "3k", "1k"]
-    assert lines[6].split() == ["2025", "110k", "50k", "10k", "8", "20,0%", "4k", "2k"]
+    assert lines[5].split() == ["2026", "120k", "100k", "20k", "0", "10,0%", "3k", "1k"]
+    assert lines[6].split() == ["2025", "110k", "50k", "10k", "0", "20,0%", "4k", "2k"]
     assert lines[7] == "Koszty łącznie: 18 PLN"
     assert "Zapł./poz." not in answer
+
+
+def test_yearly_compact_amount_distinguishes_zero_from_rounding_to_zero():
+    assert _performance_compact_amount(None) == "—"
+    assert _performance_compact_amount("0") == "—"
+    assert _performance_compact_amount("499") == "0"
+    assert _performance_compact_amount("500") == "1k"
 
 
 @pytest.mark.parametrize("text", [

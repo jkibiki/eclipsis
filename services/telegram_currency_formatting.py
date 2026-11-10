@@ -135,12 +135,16 @@ def _performance_compact_amount(value: Any) -> str:
     if value is None:
         return "—"
     try:
-        amount = Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        amount = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
         return "—"
-    if abs(amount) < Decimal("1000"):
-        return _performance_amount(amount)
-    thousands = (amount / Decimal("1000")).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    if amount == 0:
+        return "—"
+    thousands = (amount / Decimal("1000")).quantize(
+        Decimal("1"), rounding=ROUND_HALF_UP,
+    )
+    if thousands == 0:
+        return "0"
     return f"{thousands:,.0f}".replace(",", " ") + "k"
 
 
@@ -210,7 +214,7 @@ def _format_portfolio_performance_report(payload: dict[str, Any], kind: str) -> 
     if not annual:
         return f"Wyniki roczne · {base}\nBrak danych."
     headers = (
-        "Rok", "Portf", "Wpł", "Wypł", "Wynik", "XIRR", "Doch.", "PIT19",
+        "Rok", "Portf", "Wpł", "Wypł", "Wynik", "XIRR", "Doch", "PIT",
     )
     value_rows = [
         (
@@ -218,7 +222,7 @@ def _format_portfolio_performance_report(payload: dict[str, Any], kind: str) -> 
             _performance_compact_amount(row.get("value_end")),
             _performance_compact_amount(row.get("deposits")),
             _performance_compact_amount(row.get("withdrawals")),
-            _performance_amount(row.get("net_result")),
+            _performance_compact_amount(row.get("net_result")),
             _performance_percent(row.get("xirr")),
             _performance_compact_amount(row.get("realized_income")),
             _performance_compact_amount(row.get("tax_due")),
@@ -237,7 +241,7 @@ def _format_portfolio_performance_report(payload: dict[str, Any], kind: str) -> 
         _performance_compact_amount(annual[0].get("value_end")),
         _performance_compact_amount(total("deposits")),
         _performance_compact_amount(total("withdrawals")),
-        _performance_amount(total("net_result")),
+        _performance_compact_amount(total("net_result")),
         _performance_percent((payload.get("overall") or {}).get("xirr")),
         _performance_compact_amount(total("realized_income")),
         _performance_compact_amount(total("tax_due")),
@@ -616,16 +620,54 @@ def _weekly_start_text(start: Any) -> str:
     return start_text
 
 
+def _active_portfolio_result_lines(payload: dict[str, Any], base: str) -> list[str]:
+    total = payload.get("active_portfolio_total")
+    if not isinstance(total, dict):
+        return []
+    if total.get("complete", False):
+        return [
+            "Portfel aktywny · wynik od nabycia (FIFO): "
+            f"{_report_signed_number(total.get('result'))} {base}"
+        ]
+    lines = ["Portfel aktywny · wynik od nabycia (FIFO): brak pełnej wyceny"]
+    missing = total.get("missing_prices_or_fx") or []
+    if missing:
+        lines.append(
+            "⚠ Braki aktywnego portfela: "
+            + ", ".join(_clean_text(symbol, 20) for symbol in missing)
+        )
+    return lines
+
+
+def _active_portfolio_result_lines(payload: dict[str, Any], base: str) -> list[str]:
+    total = payload.get("active_portfolio_total")
+    if not isinstance(total, dict):
+        return []
+    if total.get("complete", False):
+        return [
+            "Portfel aktywny · wynik od nabycia (FIFO): "
+            f"{_report_signed_number(total.get('result'))} {base}"
+        ]
+    lines = ["Portfel aktywny · wynik od nabycia (FIFO): brak pełnej wyceny"]
+    missing = total.get("missing_prices_or_fx") or []
+    if missing:
+        lines.append(
+            "⚠ Braki aktywnego portfela: "
+            + ", ".join(_clean_text(symbol, 20) for symbol in missing)
+        )
+    return lines
+
+
 def _format_weekly_results_report(payload: dict[str, Any]) -> str:
     base = _clean_text(payload.get("base_currency") or "PLN", 3)
     notowanie = _format_notowanie(payload.get("notowanie"))
     weeks = payload.get("weeks") or []
+    portfolio_lines = _active_portfolio_result_lines(payload, base)
+    heading = [f"Wyniki · {base}", "", f"Notowanie: {notowanie}"]
+    if portfolio_lines:
+        heading.extend(["", *portfolio_lines])
     if not weeks:
-        return (
-            f"Wyniki · {base}\n\n"
-            f"Notowanie: {notowanie}\n\n"
-            "Brak tygodni w raporcie."
-        )
+        return "\n".join([*heading, "", "Brak tygodni w raporcie."])
 
     priced_weeks = [
         week for week in weeks if week.get("status") in {"priced", "partial"}
@@ -644,11 +686,7 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
         total = _weekly_report_signed_number(week.get("total_change"))
         rows.append((label, start_text, price, *fx_values, total))
     if not rows:
-        return (
-            f"Wyniki · {base}\n\n"
-            f"Notowanie: {notowanie}\n\n"
-            "Brak tygodni z danymi."
-        )
+        return "\n".join([*heading, "", "Brak tygodni z danymi."])
 
     # Fit many FX columns on one Telegram monospace line: no padding floors.
     value_headers = ("C", *fx_headers, "T")
@@ -663,9 +701,7 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
     header = _fx_table_row("W", ("Start", *value_headers), widths)
     separator = _fx_table_row("-" * widths[0], tuple("-" * width for width in widths[1:]), widths)
     lines = [
-        f"Wyniki · {base}",
-        "",
-        f"Notowanie: {notowanie}",
+        *heading,
         "",
         header,
         separator,
