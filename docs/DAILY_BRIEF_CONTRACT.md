@@ -18,6 +18,23 @@ deduplikowane. Tylko `gemini-3.1-flash-lite`, jedno wywolanie na
 instrument, bez retry/fallbacku i schedulera. Nie wysylamy ilosci, cen zakupu,
 wartosci ani wag. Do poprzedniego kontekstu trafia ograniczone DTO, nie caly raport.
 
+## Aktualne raporty ręczne
+
+`/daily` analizuje bieżący dzień w Europe/Warsaw od lokalnej północy do `as_of`;
+prompt ma wyjaśnić także dzisiejszą sesję, a przy zamkniętym rynku wskazać datę
+najnowszej dostępnej sesji. `/weekly` obejmuje bieżący tydzień ISO od poniedziałku
+do `as_of` i osobno sprawdza następny tydzień pod kątem publikacji wyników,
+earnings calls, makro, dywidend i wydarzeń indeksowych. Daty/godziny i status
+potwierdzenia muszą wynikać ze źródeł; brak potwierdzenia nie oznacza braku
+wydarzeń.
+
+Obie komendy są ręczne, autoryzowane i wysyłają osobną notatkę na instrument.
+Nie ma schedulera, retry ani dodatkowego wywołania tłumaczącego. ETF z ISIN
+z prefiksem `PL` dostaje prompt po polsku; pozostałe ETF-y prompt po angielsku
+i końcową syntezę po polsku. Instrumenty inne niż ETF nadal używają promptu
+polskiego. Bieżące szablony są w `config/prompts.toml`; `prompts_old.toml`
+zachowuje poprzednią treść daily i zawiera też warianty English/weekly.
+
 Na zadanie operatora dostepne sa w prywatnym Telegramie:
 
 - `/daily` — wszystkie instrumenty portfolio i watchlisty;

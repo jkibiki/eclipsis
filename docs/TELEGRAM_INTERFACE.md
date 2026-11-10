@@ -42,6 +42,7 @@ Obsługiwane komendy:
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |
 | `/ask PYTANIE` | Web search → lokalne formatowanie, bez zmian portfela; błędy są natychmiast zgłaszane ([ERROR_HANDLING.md](ERROR_HANDLING.md)) |
 | `/daily [portfolio\|watchlist\|SYMBOL]` | Reczny briefing obu list, wybranej listy lub jednego symbolu z tych list: osobna wiadomosc na instrument, ostrzezenie przy braku Search, na koniec raport `/quota`; bez harmonogramu i automatycznego retry |
+| `/weekly [portfolio\|watchlist\|SYMBOL]` | Ręczny raport per instrument za bieżący tydzień do chwili uruchomienia oraz wydarzenia nadchodzącego tygodnia; bez harmonogramu i automatycznego retry |
 | `/status` | Liczba błędów w ostatniej godzinie, ostatnie błędy i wynik health checku |
 | `/quota` | Polski raport Status limitów: Search, Gemini, tabela wywołań według celu i konfiguracja; bez monitoringu oraz importów billingowych |
 | `/fx` | Najpierw odświeża ceny, potem wpływ FX w zwartej tabeli monospace: nazwa instrumentu, zmiana (`Δ`), efekt ceny (`C`) i waluty (`FX`); okres = dwa ostatnie dni notowania; PLN na końcu |
@@ -81,10 +82,25 @@ Raport `/quota` ma nagłówek `📊 Status limitów` i polskie sekcje z ikonami:
   Brak danych rejestru oznaczamy jako niedostępne, nie zero. Historycznie
   nieznany status wysłania API jest zgłaszany w dodatkowej sekcji Uwagi.
 
-Reczny briefing uruchamia sie komenda `/daily` w prywatnej rozmowie uprawnionego
-uzytkownika. Bez argumentu obejmuje portfolio i watchliste; `/daily portfolio`
-i `/daily watchlist` ograniczaja zakres do jednej listy, a `/daily SYMBOL`
-wybiera dokladnie jeden symbol z tych list (wielkosc liter nie ma znaczenia).
+Ręczne raporty uruchamiają się komendami `/daily` i `/weekly` w prywatnej
+rozmowie uprawnionego użytkownika. Bez argumentu obejmują portfolio i
+watchlistę; argument `portfolio`, `watchlist` lub `SYMBOL` ogranicza zakres.
+`/daily` obejmuje dzisiejszy dzień w Europe/Warsaw od północy do `as_of`,
+z uwzględnieniem ostatniej dostępnej sesji i informacji do chwili uruchomienia.
+`/weekly` obejmuje bieżący tydzień ISO od poniedziałku do `as_of` oraz szuka
+potwierdzonych i niepewnych wydarzeń kolejnego tygodnia, w tym wyników i
+earnings calls. Przeznaczony jest do ręcznego uruchomienia w niedzielę;
+automatycznego schedulera nie ma.
+
+Dla ETF język researchu wybiera ISIN: prefiks `PL` oznacza prompt po polsku;
+pozostałe lub brakujące ISIN oznaczają research po angielsku i końcową syntezę
+po polsku. Dla instrumentów innych niż ETF pozostaje prompt polski. W każdym
+trybie jest jedno wywołanie Search na instrument, bez retry, fallbacku ani
+drugiego tłumaczenia LLM.
+
+Zakres wybiera się w komendzie, a nazwy i symbole
+nie rozróżniają wielkości liter. `/daily SYMBOL` lub `/weekly SYMBOL`
+wybiera dokładnie jeden symbol z tych list.
 Nie ma limitu jednej pozycji na liste. Wspolne symbole sa deduplikowane.
 Pusty wybrany zakres, nieznany symbol lub brak metadanych katalogu daje jawny
 blad przed research. Symbol tylko w katalogu trzeba najpierw dodac do portfolio

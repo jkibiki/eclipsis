@@ -57,6 +57,7 @@ BOT_COMMANDS = (
     ("results_365", "Wyniki z ostatnich 365 dni"),
     ("results_yearly", "Wyniki roczne"),
     ("daily", "Uruchom briefing"),
+    ("weekly", "Raport tygodniowy"),
     ("refresh_prices", "Odśwież ceny"),
 )
 COMMAND_ALIASES = {
@@ -66,7 +67,7 @@ COMMAND_ALIASES = {
 }
 COMMANDS = "\n".join(f"/{command}" for command, _ in BOT_COMMANDS)
 START_ARGUMENTS = (
-    "Argumenty dla /daily: portfolio, watchlist lub SYMBOL. "
+    "Argumenty dla /daily i /weekly: portfolio, watchlist lub SYMBOL. "
     "Pozostałe endpointy nadal działają po wpisaniu komendy ręcznie."
 )
 FORMAT_PROMPT = (
@@ -916,6 +917,32 @@ def handle_message(
             finally:
                 _send_quota_report(telegram, chat_id, quota_reader)
             return
+        elif command == "/weekly":
+            try:
+                parts = text.split()
+                if len(parts) > 2:
+                    telegram.send_message(chat_id, "Uzycie: /weekly [portfolio|watchlist|SYMBOL].")
+                    return
+                telegram.send_message(
+                    chat_id,
+                    "Przygotowuje raport tygodniowy. Kazdy instrument otrzyma osobna wiadomosc.",
+                )
+                try:
+                    _run_weekly_briefing(
+                        lambda reply: telegram.send_message(chat_id, reply, parse_mode="HTML"),
+                        selection=parts[1] if len(parts) == 2 else None,
+                    )
+                except TelegramApiError:
+                    raise
+                except Exception as exc:
+                    _report_error(
+                        exc, "WeeklyBriefing", "/weekly", allowed_user_id,
+                        lambda reply: telegram.send_message(chat_id, reply[:MAX_MESSAGE_LENGTH]),
+                        None, monitor, "weekly_briefing",
+                    )
+            finally:
+                _send_quota_report(telegram, chat_id, quota_reader)
+            return
         elif command == "/ask":
             parts = text.split(maxsplit=1)
             if len(parts) != 2 or len(parts[1]) > 4000:
@@ -1200,6 +1227,14 @@ def _search_instrument(
 
 
 def _run_daily_briefing(send_message, *, selection=None):
+    _run_manual_briefing(send_message, selection=selection, cadence="daily")
+
+
+def _run_weekly_briefing(send_message, *, selection=None):
+    _run_manual_briefing(send_message, selection=selection, cadence="weekly")
+
+
+def _run_manual_briefing(send_message, *, selection=None, cadence="daily"):
     from briefing.manual_research import MODEL
     from briefing.manual_run import deliver_manual_digest, run_manual_briefing
     from models import Briefing, BriefingInstrument, SessionLocal, engine
@@ -1209,8 +1244,8 @@ def _run_daily_briefing(send_message, *, selection=None):
         adapter = GeminiAPIWebSearchEngine(models=[MODEL], timeout=90)
         if adapter.search_router is not None or not adapter.google_search:
             raise ServiceError(
-                "Daily briefing requires Google Search opt-in and disabled strict router",
-                "configuration", component="DailyBriefing",
+                "Manual briefing requires Google Search opt-in and disabled strict router",
+                "configuration", component=f"{cadence.title()}Briefing",
                 cause="Sprawdz GEMINI_API_GOOGLE_SEARCH i GEMINI_SEARCH_ROUTER_ENABLED",
             )
         return adapter
@@ -1218,9 +1253,10 @@ def _run_daily_briefing(send_message, *, selection=None):
     Briefing.__table__.create(engine, checkfirst=True)
     BriefingInstrument.__table__.create(engine, checkfirst=True)
     result = run_manual_briefing(
-        SessionLocal, create_engine, as_of=datetime.now(timezone.utc), selection=selection,
+        SessionLocal, create_engine, as_of=datetime.now(timezone.utc),
+        selection=selection, cadence=cadence,
     )
-    deliver_manual_digest(SessionLocal, result["daily_digest_id"], send_message)
+    deliver_manual_digest(SessionLocal, result["digest_id"], send_message)
 
 
 def _component(service: Any, default: str) -> str:
@@ -1302,6 +1338,7 @@ def _quota_status(reader) -> str:
     lines.extend(["", "🌐 Wywołania według celu · ostatnie 30 dni"])
     if by_purpose:
         labels = {"ask": "Pytania", "daily_briefing": "Briefingi",
+              "weekly_briefing": "Briefingi",
                   "instrument_lookup": "Mapowanie", "legacy": "Historyczne"}
         width = max(12, *(len(labels.get(row["purpose"], row["purpose"])) for row in by_purpose))
         lines.append(f"{'Cel':<{width}} {'API':>4} {'Search':>7} {'Szacowane':>10}")

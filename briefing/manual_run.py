@@ -8,10 +8,12 @@ from html import escape
 from sqlalchemy import select
 
 from briefing.formatting import format_briefing
-from briefing.manual_research import MODEL, PROMPT_VERSION, ManualInstrumentResearch
+from briefing.manual_research import (
+    MODEL, PROMPT_VERSION, WEEKLY_PROMPT_VERSION, ManualInstrumentResearch,
+)
 from briefing.pipeline import BriefingPipeline
 from briefing.repository import BriefingRepository, utc_naive
-from briefing.storage_schemas import BriefingPayload, IncludedInstrument
+from briefing.storage_schemas import BriefingPayload, BriefingScope, IncludedInstrument
 from models import Briefing, GeminiUsageEvent, Instrument, PortfolioLedgerEvent, WatchedInstrument
 from schemas import SYMBOL_PATTERN
 from services.llm.usage_ledger import GeminiUsageLedger
@@ -56,8 +58,10 @@ def inspect_targets(session, *, selection=None):
 
 
 def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations=None,
-                        answer_sink=None, selection=None):
+                        answer_sink=None, selection=None, cadence="daily"):
     utc_naive(as_of)
+    if cadence not in {"daily", "weekly"}:
+        raise ValueError("cadence must be daily or weekly")
     registrations = registrations or {}
     run_id = "manual-" + uuid.uuid4().hex
     with session_factory() as session:
@@ -96,7 +100,9 @@ def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations
         instruments = {row.id: row for row in session.scalars(select(Instrument).where(
             Instrument.id.in_([target["instrument_id"] for target in targets]),
         ))}
-        research = ManualInstrumentResearch(engine, instruments, answer_sink=answer_sink)
+        research = ManualInstrumentResearch(
+            engine, instruments, answer_sink=answer_sink, cadence=cadence,
+        )
         repository = BriefingRepository(session)
         pipeline = BriefingPipeline(repository)
         token = request_id.set(run_id)
@@ -125,13 +131,26 @@ def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations
         )
         if set(digest.payload["source_briefing_ids"]) != {note.id for note in notes}:
             raise ValueError("Manual digest must contain exactly this run's notes")
-        digest.title = f"Reczny briefing testowy: {selection.strip() if selection is not None else 'portfolio i watchlista'}"
+        digest_scope = selection.strip() if selection is not None else "portfolio i watchlista"
+        if cadence == "weekly":
+            previous = repository.latest_previous(
+                "weekly_digest", BriefingScope(scope_type=scope_type),
+                before=as_of + timedelta(microseconds=1),
+            )
+            digest.report_type = "weekly_digest"
+            digest.previous_briefing_id = previous.id if previous else None
+            digest.title = f"Reczny raport tygodniowy: {digest_scope}"
+            digest.prompt_template_version = "manual-weekly-digest-v1-per-instrument"
+            digest_heading = "# Reczny raport tygodniowy"
+        else:
+            digest.title = f"Reczny briefing testowy: {digest_scope}"
+            digest.prompt_template_version = "manual-digest-v2-per-instrument"
+            digest_heading = "# Reczny briefing TESTOWY"
         digest.model_name = MODEL
-        digest.prompt_template_version = "manual-digest-v2-per-instrument"
         digest.payload = {**digest.payload, "source_briefing_ids": [note.id for note in notes]}
         digest.rendered_markdown = "\n\n".join([
             "\n".join([
-                "# Reczny briefing TESTOWY",
+                digest_heading,
                 f"Dane do: {format_warsaw_iso_minute(as_of)}",
             ]),
             "Bez wag portfela, pelnego skladu ETF i niezaleznej weryfikacji faktow.",
@@ -158,7 +177,9 @@ def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations
         )} for event in events]
     return {
         "run_id": run_id, "as_of": as_of.isoformat(), "targets": targets,
-        "note_ids": note_ids, "daily_digest_id": digest_id, "status": "partial",
+        "note_ids": note_ids, "digest_id": digest_id,
+        "daily_digest_id": digest_id if cadence == "daily" else None,
+        "cadence": cadence, "status": "partial",
         "usage": usage, "budget_before": budget_before, "budget_after": store.snapshot(),
         "preview": preview,
     }
@@ -169,17 +190,26 @@ def deliver_manual_digest(session_factory, digest_id, send_message):
 
     with session_factory() as session:
         digest = session.get(Briefing, digest_id)
-        if (digest is None or digest.report_type != "daily_digest"
-                or digest.prompt_template_version != "manual-digest-v2-per-instrument"
-                or digest.status == "failed"):
-            raise ValueError("Not a manual daily digest")
+        if digest is None or digest.status == "failed":
+            raise ValueError("Not a successful manual digest")
+        expected_digest_versions = {
+            "daily_digest": (
+                "manual-digest-v2-per-instrument", PROMPT_VERSION,
+            ),
+            "weekly_digest": (
+                "manual-weekly-digest-v1-per-instrument", WEEKLY_PROMPT_VERSION,
+            ),
+        }
+        expected_versions = expected_digest_versions.get(digest.report_type)
+        if expected_versions is None or digest.prompt_template_version != expected_versions[0]:
+            raise ValueError("Not a supported manual digest")
         if digest.delivery_status is not None:
             raise ValueError("Delivery already attempted; inspect before any explicit resend")
         source_ids = BriefingPayload.model_validate(digest.payload).source_briefing_ids
         notes = [session.get(Briefing, note_id) for note_id in source_ids]
         if not notes or any(
             note is None or note.report_type != "instrument_note" or note.status == "failed"
-            or note.prompt_template_version != PROMPT_VERSION
+            or note.prompt_template_version != expected_versions[1]
             or note.as_of + timedelta(microseconds=1) != digest.as_of
             for note in notes
         ):

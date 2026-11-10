@@ -393,6 +393,67 @@ def test_daily_command_runs_once_and_sends_each_instrument_separately(monkeypatc
     assert backend.calls == []
 
 
+def test_weekly_command_runs_once_and_sends_each_instrument_separately(monkeypatch):
+    calls = []
+
+    def weekly(send, *, selection):
+        assert selection is None
+        calls.append("weekly")
+        send("<b>AAA</b> weekly")
+        send("<b>BBB</b> weekly")
+
+    monkeypatch.setattr("telegram_bot._run_weekly_briefing", weekly)
+    monkeypatch.setattr("telegram_bot._quota_status", lambda reader: calls.append("quota") or "QUOTA")
+    telegram, backend = FakeTelegram(), FakeBackend()
+
+    handle_message(telegram_message("/weekly@eclipsis"), 42, backend, telegram, quota_reader=object())
+
+    assert calls == ["weekly", "quota"]
+    assert telegram.messages == [
+        (100, "Przygotowuje raport tygodniowy. Kazdy instrument otrzyma osobna wiadomosc."),
+        (100, "<b>AAA</b> weekly"),
+        (100, "<b>BBB</b> weekly"),
+        (100, "QUOTA"),
+    ]
+    assert telegram.parse_modes == [None, "HTML", "HTML", "HTML"]
+    assert backend.calls == []
+
+
+def test_weekly_checks_access_before_running(monkeypatch):
+    monkeypatch.setattr(
+        "telegram_bot._run_weekly_briefing",
+        lambda *args, **kwargs: pytest.fail("Unauthorized weekly must not start"),
+    )
+    telegram, backend = FakeTelegram(), FakeBackend()
+
+    handle_message(telegram_message("/weekly", user_id=7), 42, backend, telegram)
+
+    assert telegram.messages == [(100, "Brak autoryzacji.")]
+    assert backend.calls == []
+
+
+def test_weekly_failure_is_reported_without_retry(monkeypatch):
+    calls = []
+
+    def fail(send, *, selection):
+        calls.append("weekly")
+        raise ServiceError("fixture budget failure", "search_budget")
+
+    monkeypatch.setattr("telegram_bot._run_weekly_briefing", fail)
+    monkeypatch.setattr("telegram_bot._quota_status", lambda reader: "QUOTA")
+    telegram = FakeTelegram()
+
+    handle_message(
+        telegram_message("/weekly"), 42, FakeBackend(), telegram,
+        retry=RetryPolicy(max_attempts=3, backoff_seconds=0), quota_reader=object(),
+    )
+
+    assert calls == ["weekly"]
+    assert len(telegram.messages) == 3
+    assert "WeeklyBriefing" in telegram.messages[-2][1]
+    assert telegram.messages[-1][1] == "QUOTA"
+
+
 @pytest.mark.parametrize("text,user_id,chat_type", [
     ("/daily", 7, "private"), ("/daily", 42, "group"),
     ("/daily portfolio", 7, "private"), ("/daily AAA", 42, "group"),
@@ -449,8 +510,9 @@ def test_daily_is_listed_in_start_help():
     telegram = FakeTelegram()
     handle_message(telegram_message("/start"), 42, FakeBackend(), telegram)
     assert "/daily" in telegram.messages[0][1]
+    assert "/weekly" in telegram.messages[0][1]
     assert (
-        "Argumenty dla /daily: portfolio, watchlist lub SYMBOL."
+        "Argumenty dla /daily i /weekly: portfolio, watchlist lub SYMBOL."
         in telegram.messages[0][1]
     )
 
@@ -718,7 +780,7 @@ def test_commands_cover_start_health_portfolio_and_watchlist():
     command_lines = answer.split("Komendy:\n", 1)[1].split("\n\n", 1)[0].splitlines()
     assert command_lines == [
         "/quota", "/portfolio", "/fx", "/exposure", "/results_ledger",
-        "/results_365", "/results_yearly", "/daily", "/refresh_prices",
+        "/results_365", "/results_yearly", "/daily", "/weekly", "/refresh_prices",
     ]
     assert all(line.startswith("/") and "-" not in line for line in command_lines)
     assert telegram.messages[1][1] == "Backend działa."

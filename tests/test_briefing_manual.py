@@ -7,7 +7,9 @@ from types import SimpleNamespace
 import pytest
 import httpx
 
-from briefing.manual_research import MODEL, ManualInstrumentResearch, research_window
+from briefing.manual_research import (
+    MODEL, ManualInstrumentResearch, research_window, weekly_research_window,
+)
 from briefing.manual_run import deliver_manual_digest, inspect_targets, run_manual_briefing
 from briefing.pipeline import BriefingPipeline
 from briefing.repository import BriefingRepository
@@ -60,14 +62,63 @@ class Engine:
         return self.answer
 
 
-def generate(engine, name="Test issuer", symbol="AAA"):
+def generate(engine, name="Test issuer", symbol="AAA", asset_type="STOCK", isin=None,
+             cadence="daily"):
     research = ManualInstrumentResearch(engine, {
-        1: SimpleNamespace(id=1, symbol=symbol, name=name, asset_type="STOCK", currency="PLN"),
-    })
+        1: SimpleNamespace(
+            id=1, symbol=symbol, name=name, asset_type=asset_type,
+            currency="PLN", isin=isin,
+        ),
+    }, cadence=cadence)
     return research.generate(InstrumentGenerationInput(
         instrument_id=1, as_of=AS_OF,
         inclusions=(IncludedInstrument(instrument_id=1, included_reason="portfolio"),),
     ))
+
+
+@pytest.mark.parametrize("isin,language,prompt_marker", [
+    ("PL0000000001", "Polish", "Przygotuj po polsku"),
+    ("IE0000000001", "English", "Research the instrument"),
+    (None, "English", "Research the instrument"),
+])
+def test_daily_etf_prompt_language_uses_polish_isin(isin, language, prompt_marker):
+    engine = Engine(content())
+    generate(engine, asset_type="ETF", isin=isin)
+    prompt = engine.questions[0]
+    context = json.loads(prompt.rsplit("\n", 1)[1])["context"]
+
+    assert prompt.startswith(prompt_marker)
+    assert context["research_language"] == language
+    assert context["period_start"] == "2026-10-17T00:00:00+02:00"
+    assert context["period_end"] == "2026-10-17T17:00:00+02:00"
+    assert context["as_of"] == context["period_end"]
+
+
+def test_weekly_prompt_uses_english_research_and_polish_output():
+    engine = Engine(content())
+    research = ManualInstrumentResearch(engine, {
+        1: SimpleNamespace(
+            id=1, symbol="VWCE.DE", name="Vanguard", asset_type="ETF",
+            currency="EUR", isin="IE0000000001",
+        ),
+    }, cadence="weekly")
+    as_of = datetime(2026, 10, 18, 12, tzinfo=timezone.utc)
+    result = research.generate(InstrumentGenerationInput(
+        instrument_id=1, as_of=as_of,
+        inclusions=(IncludedInstrument(instrument_id=1, included_reason="portfolio"),),
+    ))
+    prompt = engine.questions[0]
+    context = json.loads(prompt.rsplit("\n", 1)[1])["context"]
+
+    assert prompt.startswith("Research the instrument")
+    assert "final report must be fluent Polish" in prompt
+    assert context["period_start"].startswith("2026-10-12T00:00:00")
+    assert context["period_end"] == "2026-10-18T14:00:00+02:00"
+    assert context["next_week_start"].startswith("2026-10-19T00:00:00")
+    assert context["next_week_end"].startswith("2026-10-26T00:00:00")
+    assert result.title == "Raport tygodniowy Vanguard VWCE.DE"
+    assert result.prompt_template_version == "manual-instrument-v1-weekly"
+    assert engine.purposes == ["weekly_briefing"]
 
 
 @pytest.mark.parametrize("name,label", [
@@ -252,9 +303,12 @@ def test_daily_prompt_defaults_to_new_version_and_can_restore_old(monkeypatch, t
         tomllib.loads((PROJECT_ROOT / "config" / filename).read_text(encoding="utf-8"))["prompts"]
         for filename in ("prompts.toml", "prompts_old.toml")
     ]
-    assert configurations[0].keys() == configurations[1].keys() == {
-        "gemini_request", "daily_research",
+    shared_prompts = {
+        "gemini_request", "daily_research", "daily_research_en",
+        "weekly_research", "weekly_research_en",
     }
+    assert set(configurations[1]) == shared_prompts
+    assert set(configurations[0]) == shared_prompts | {"daily_research_legacy"}
     assert configurations[0]["gemini_request"] == configurations[1]["gemini_request"]
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("ECLIPSIS_PROMPTS_FILE", raising=False)
@@ -275,7 +329,7 @@ def test_daily_prompt_defaults_to_new_version_and_can_restore_old(monkeypatch, t
         ) == configuration["gemini_request"].replace(
             "$current_date", "2026-10-26",
         ).replace("$question", "Question")
-    assert "CO WYDARZYŁO SIĘ TEGO DNIA" in engine.questions[0]
+    assert "CO WYDARZYŁO SIĘ DZIŚ" in engine.questions[0]
     assert "SYMBOL | DATA | NAJWAŻNIEJSZY WNIOSEK" in engine.questions[0]
     assert engine.questions[0] != engine.questions[1]
 
@@ -373,12 +427,25 @@ def test_manual_research_forbids_fallback_and_disabled_search():
 
 
 @pytest.mark.parametrize("date,expected_hours", [
-    (datetime(2026, 3, 29, 12, tzinfo=timezone.utc), 47),
-    (datetime(2026, 10, 25, 12, tzinfo=timezone.utc), 49),
+    (datetime(2026, 3, 29, 12, tzinfo=timezone.utc), 13),
+    (datetime(2026, 10, 25, 12, tzinfo=timezone.utc), 14),
 ])
-def test_manual_calendar_windows_respect_warsaw_dst(date, expected_hours):
+def test_daily_window_starts_today_and_ends_at_as_of_in_warsaw(date, expected_hours):
     start, end = research_window(date)
     assert (end.astimezone(timezone.utc) - start.astimezone(timezone.utc)).total_seconds() == expected_hours * 3600
+    assert start.date() == end.date()
+    assert end.astimezone(timezone.utc) == date
+
+
+def test_weekly_window_covers_current_iso_week_and_the_next_week():
+    as_of = datetime(2026, 3, 29, 12, tzinfo=timezone.utc)
+    start, end, next_start, next_end = weekly_research_window(as_of)
+
+    assert (start.year, start.month, start.day) == (2026, 3, 23)
+    assert (end.year, end.month, end.day) == (2026, 3, 29)
+    assert (next_start.year, next_start.month, next_start.day) == (2026, 3, 30)
+    assert (next_end.year, next_end.month, next_end.day) == (2026, 4, 6)
+    assert (next_end.astimezone(timezone.utc) - next_start.astimezone(timezone.utc)).total_seconds() == 7 * 24 * 3600
 
 
 def seed_targets(db, same_symbol=False):
@@ -423,6 +490,36 @@ def test_manual_run_records_two_notes_and_digest_without_portfolio_mutation(db, 
     with pytest.raises(ValueError, match="already exist"):
         run_manual_briefing(session_factory, lambda: fake, as_of=AS_OF)
     assert len(fake.questions) == 2
+
+
+def test_manual_weekly_run_persists_and_delivers_weekly_digest(db, session_factory):
+    db.add(Instrument(
+        symbol="AAA", name="Polish ETF", isin="PL0000000001",
+        asset_type="ETF", currency="PLN",
+    ))
+    add_ledger_holding(db, "AAA")
+    db.commit()
+    engine = Engine(content())
+
+    result = run_manual_briefing(
+        session_factory, lambda: engine, as_of=AS_OF, cadence="weekly",
+    )
+    note = db.get(Briefing, result["note_ids"][0])
+    digest = db.get(Briefing, result["digest_id"])
+
+    assert result["cadence"] == "weekly"
+    assert result["daily_digest_id"] is None
+    assert note.prompt_template_version == "manual-instrument-v1-weekly"
+    assert digest.report_type == "weekly_digest"
+    assert digest.prompt_template_version == "manual-weekly-digest-v1-per-instrument"
+    assert digest.payload["source_briefing_ids"] == [note.id]
+    assert engine.purposes == ["weekly_briefing"]
+
+    messages = []
+    assert deliver_manual_digest(session_factory, digest.id, messages.append) == 1
+    assert messages[0].startswith("<b>Raport tygodniowy Polish ETF AAA</b>\n")
+    db.expire_all()
+    assert db.get(Briefing, digest.id).delivery_status == "sent"
 
 
 def test_manual_run_deduplicates_portfolio_and_watchlist(db, session_factory):

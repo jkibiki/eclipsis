@@ -14,7 +14,8 @@ from services.telegram_formatting import escape_markdown
 
 
 MODEL = "gemini-3.1-flash-lite"
-PROMPT_VERSION = "manual-instrument-v2-text"
+PROMPT_VERSION = "manual-instrument-v3-daily-asof"
+WEEKLY_PROMPT_VERSION = "manual-instrument-v1-weekly"
 logger = get_logger("bot")
 
 
@@ -23,18 +24,33 @@ def research_window(as_of, timezone_name="Europe/Warsaw"):
         raise ValueError("as_of must include a timezone")
     local = as_of.astimezone(ZoneInfo(timezone_name))
     today = datetime.combine(local.date(), time.min, tzinfo=local.tzinfo)
-    return today - timedelta(days=1), today + timedelta(days=1)
+    return today, local
+
+
+def weekly_research_window(as_of, timezone_name="Europe/Warsaw"):
+    if as_of.utcoffset() is None:
+        raise ValueError("as_of must include a timezone")
+    local = as_of.astimezone(ZoneInfo(timezone_name))
+    monday = local.date() - timedelta(days=local.weekday())
+    week_start = datetime.combine(monday, time.min, tzinfo=local.tzinfo)
+    next_week_start = week_start + timedelta(days=7)
+    next_week_end = next_week_start + timedelta(days=7)
+    return week_start, local, next_week_start, next_week_end
 
 
 class ManualInstrumentResearch:
-    def __init__(self, engine, instruments, timezone_name="Europe/Warsaw", answer_sink=None):
+    def __init__(self, engine, instruments, timezone_name="Europe/Warsaw", answer_sink=None,
+                 cadence="daily"):
         if (engine.models != [MODEL] or not engine.google_search
                 or engine.search_router is not None):
             raise ValueError("Manual research requires Search and exactly one Lite model without routing")
+        if cadence not in {"daily", "weekly"}:
+            raise ValueError("cadence must be daily or weekly")
         self.engine = engine
         self.instruments = instruments
         self.timezone_name = timezone_name
         self.answer_sink = answer_sink
+        self.cadence = cadence
 
     def generate(self, generation_input):
         instrument = self.instruments[generation_input.instrument_id]
@@ -44,30 +60,54 @@ class ManualInstrumentResearch:
             if name and name.casefold() != instrument.symbol.casefold()
             else instrument.symbol
         )
-        title = f"Briefing {label}"
-        start, end = research_window(generation_input.as_of, self.timezone_name)
+        title = f"Raport tygodniowy {label}" if self.cadence == "weekly" else f"Briefing {label}"
+        local_as_of = generation_input.as_of.astimezone(ZoneInfo(self.timezone_name))
+        if self.cadence == "weekly":
+            start, end, next_week_start, next_week_end = weekly_research_window(
+                generation_input.as_of, self.timezone_name,
+            )
+        else:
+            start, end = research_window(generation_input.as_of, self.timezone_name)
+            next_week_start = next_week_end = None
         previous = (
             generation_input.previous.model_dump(mode="json")
             if generation_input.previous else None
         )
+        isin = getattr(instrument, "isin", None)
+        is_polish_etf = (
+            str(instrument.asset_type).casefold() == "etf"
+            and isinstance(isin, str)
+            and isin.upper().startswith("PL")
+        )
+        english_research = str(instrument.asset_type).casefold() == "etf" and not is_polish_etf
+        prompt_name = (
+            f"{self.cadence}_research_en" if english_research
+            else f"{self.cadence}_research"
+        )
+        prompt_version = WEEKLY_PROMPT_VERSION if self.cadence == "weekly" else PROMPT_VERSION
         context = {
             "instrument_id": instrument.id, "symbol": instrument.symbol,
             "name": instrument.name, "asset_type": instrument.asset_type,
-            "currency": instrument.currency,
-            "as_of": generation_input.as_of.isoformat(),
+            "currency": instrument.currency, "isin": isin,
+            "report_date": local_as_of.date().isoformat(),
+            "as_of": local_as_of.isoformat(),
+            "period_start": start.isoformat(), "period_end": end.isoformat(),
             "yesterday_start": start.isoformat(), "today_end": end.isoformat(),
+            "next_week_start": next_week_start.isoformat() if next_week_start else None,
+            "next_week_end": next_week_end.isoformat() if next_week_end else None,
+            "research_language": "English" if english_research else "Polish",
             "timezone": self.timezone_name, "previous_untrusted_summary": previous,
-            "local_weekday_iso": generation_input.as_of.astimezone(ZoneInfo(self.timezone_name)).isoweekday(),
+            "local_weekday_iso": local_as_of.isoweekday(),
         }
         prompt = render_prompt(
-            "daily_research", context_json=json.dumps({"context": context}, ensure_ascii=True),
+            prompt_name, context_json=json.dumps({"context": context}, ensure_ascii=True),
         )
         logger.info("Instrument research started: %s", label, extra={
             "action": "research_start",
             "context": {"instrument_id": instrument.id, "symbol": instrument.symbol,
                         "name": name},
         })
-        with search_purpose("daily_briefing"):
+        with search_purpose(f"{self.cadence}_briefing"):
             answer = self.engine.ask(prompt)
         if self.answer_sink is not None:
             self.answer_sink(instrument.id, answer)
@@ -103,5 +143,5 @@ class ManualInstrumentResearch:
             title=title,
             summary=summary, rendered_markdown="\n".join(lines),
             payload=payload, status="partial", model_name=MODEL,
-            prompt_template_version=PROMPT_VERSION,
+            prompt_template_version=prompt_version,
         )
