@@ -8,6 +8,7 @@ from telegram_bot import (
     BackendClient, BackendError, Confirmations, _currency_report_intent,
     _format_currency_report, handle_message,
 )
+from services.telegram_currency_formatting import _format_portfolio_performance_report
 from test_telegram_bot import FakeTelegram, telegram_message
 
 
@@ -211,15 +212,47 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
         assert "1 000 zł → 1 200 zł" in answer
         assert "8,0%" in answer
     elif kind == "performance-yearly":
-        assert "Wartość i wynik" in answer
-        assert "XIRR i podatki" in answer
+        assert "ALL" in answer
         assert "Portfel" in answer and "Pod.19%" in answer
-        assert "2026 YTD" in answer
+        assert "2026 YTD" not in answer
+        assert "Zapł./poz." not in answer
+        assert "Wartość i wynik" not in answer
+        assert "XIRR i podatki" not in answer
         assert "9" in answer
     assert "12:00 UTC" not in answer
     assert all(markup is None for markup in telegram.markups)
     assert telegram.parse_modes[-1] == "HTML"
     assert all(mode is None for mode in telegram.parse_modes[:-1])
+
+
+def test_yearly_performance_report_is_one_table_with_all_totals():
+    payload = {
+        "base_currency": "PLN",
+        "annual": [
+            {
+                "label": "2026 YTD", "value_end": "1200", "deposits": "100",
+                "withdrawals": "20", "net_result": "7", "xirr": "0.1",
+                "realized_income": "3", "tax_due": "1", "complete": True,
+            },
+            {
+                "label": "2025", "value_end": "1100", "deposits": "50",
+                "withdrawals": "10", "net_result": "8", "xirr": "0.2",
+                "realized_income": "4", "tax_due": "2", "complete": True,
+            },
+        ],
+    }
+
+    answer = _format_portfolio_performance_report(payload, "results-yearly")
+    lines = answer.splitlines()
+
+    assert lines[1].split() == [
+        "Rok", "Portfel", "Wpł.", "Wypł.", "Wynik", "XIRR", "Dochód", "Pod.19%",
+    ]
+    assert lines[3].split() == ["ALL", "1", "200", "150", "30", "15", "—", "7", "3"]
+    assert set(lines[4].replace(" ", "")) == {"-"}
+    assert lines[5].split() == ["2026", "1", "200", "100", "20", "7", "10,0%", "3", "1"]
+    assert lines[6].split() == ["2025", "1", "100", "50", "10", "8", "20,0%", "4", "2"]
+    assert "Zapł./poz." not in answer
 
 
 @pytest.mark.parametrize("text", [

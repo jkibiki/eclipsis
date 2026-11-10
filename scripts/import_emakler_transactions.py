@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hashlib
 from pathlib import Path
@@ -259,7 +259,6 @@ def load_events(
         db.execute(text("SELECT pg_advisory_xact_lock(728413902)"))
     existing_notes = db.scalars(
         select(PortfolioLedgerEvent.notes).where(
-            PortfolioLedgerEvent.broker == BROKER,
             PortfolioLedgerEvent.notes.like(f"{IMPORT_NOTE_PREFIX}%"),
         )
     )

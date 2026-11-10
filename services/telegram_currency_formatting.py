@@ -187,35 +187,44 @@ def _format_portfolio_performance_report(payload: dict[str, Any], kind: str) -> 
     annual = payload.get("annual") or []
     if not annual:
         return f"Wyniki roczne · {base}\nBrak danych."
+    headers = (
+        "Rok", "Portfel", "Wpł.", "Wypł.", "Wynik", "XIRR", "Dochód", "Pod.19%",
+    )
     value_rows = [
         (
-            _clean_text(row.get("label") or "?", 12),
-            f"{_performance_amount(row.get('value_start'))}→"
-            f"{_performance_amount(row.get('value_end'))}",
+            _clean_text(row.get("label") or "?", 12).removesuffix(" YTD"),
+            _performance_amount(row.get("value_end")),
             _performance_amount(row.get("deposits")),
             _performance_amount(row.get("withdrawals")),
             _performance_amount(row.get("net_result")),
-        )
-        for row in annual
-    ]
-    tax_rows = [
-        (
-            _clean_text(row.get("label") or "?", 12),
             _performance_percent(row.get("xirr")),
             _performance_amount(row.get("realized_income")),
             _performance_amount(row.get("tax_due")),
-            f"{_performance_amount(row.get('tax_paid'))}/"
-            f"{_performance_amount(row.get('tax_remaining'))}",
         )
         for row in annual
     ]
+
+    def total(field: str) -> Decimal:
+        return sum(
+            (Decimal(str(row.get(field) or "0")) for row in annual),
+            Decimal("0"),
+        )
+
+    all_row = (
+        "ALL",
+        _performance_amount(annual[0].get("value_end")),
+        _performance_amount(total("deposits")),
+        _performance_amount(total("withdrawals")),
+        _performance_amount(total("net_result")),
+        "—",
+        _performance_amount(total("realized_income")),
+        _performance_amount(total("tax_due")),
+    )
+    table_lines = _aligned_table(headers, [all_row, *value_rows]).splitlines()
+    table_lines.insert(3, table_lines[1])
     lines = [
         f"Wyniki roczne · {base}",
-        "Wartość i wynik",
-        _aligned_table(("Rok", "Portfel", "Wpł.", "Wypł.", "Wynik"), value_rows),
-        "",
-        "XIRR i podatki",
-        _aligned_table(("Rok", "XIRR", "Dochód", "Pod.19%", "Zapł./poz."), tax_rows),
+        *table_lines,
     ]
     if any(not row.get("complete", False) for row in annual):
         lines.append("⚠ Brak pełnej wyceny cen lub FX; wynik i XIRR mogą być niepełne.")

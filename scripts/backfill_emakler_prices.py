@@ -42,6 +42,7 @@ YAHOO_TICKERS = {
     "KRUK": "KRU.WA",
     "MAG": "MAG.WA",
     "MERCATOR": "MRC.WA",
+    "MODIVO": "MDV.WA",
     "NEWAG": "NWG.WA",
     "ORANGEPL": "OPL.WA",
     "PEKAO": "PEO.WA",
@@ -142,6 +143,23 @@ def instrument_ranges(transactions) -> dict[str, tuple[date, str]]:
     return result
 
 
+def filter_transactions(transactions, symbols: list[str]):
+    if not symbols:
+        return transactions
+    requested = {
+        "MODIVO" if symbol.strip().upper() == "CCC" else symbol.strip().upper()
+        for symbol in symbols
+    }
+    selected = [
+        item for item in transactions
+        if item.paper in requested
+        or PAPER_SYMBOLS.get(item.paper, item.paper) in requested
+    ]
+    if not selected:
+        raise ValueError("No transactions match the requested symbols")
+    return selected
+
+
 def backfill(
     db: Session,
     transactions,
@@ -209,12 +227,16 @@ def backfill(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="*", type=Path)
+    parser.add_argument(
+        "--symbol", action="append", default=[],
+        help="Limit the backfill to one or more source/canonical symbols",
+    )
     parser.add_argument("--end", type=date.fromisoformat)
     parser.add_argument("--commit", action="store_true", help="Persist downloaded price history")
     args = parser.parse_args(argv)
     paths = args.files or sorted(Path("data").glob("eMAKLER_historia_transakcji*.Csv"))
     try:
-        transactions = read_transactions(paths)
+        transactions = filter_transactions(read_transactions(paths), args.symbol)
         with SessionLocal() as db:
             added, existed, failures = backfill(
                 db,

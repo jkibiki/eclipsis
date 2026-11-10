@@ -2,23 +2,36 @@
 
 Ostatnia aktualizacja: 2026-11-10.
 
-- 2026-11-10: zaimportowano do ledger 260 transakcji mBank STANDARD oraz
-  dodatkowy SELL 20 ETFW20L; łącznie 261 zdarzeń z markerami źródłowymi,
-  prowizje z eksportu 3674,45 PLN. Umorzenie ETFW20L oszacowano jako
-  55,10 EUR/unit × 20 po NBP 4,5752 z 2021-05-05 = 5041,87 PLN brutto;
-  użytkownik zaakceptował szacunek. Pozycja ma saldo 0. Przed zapisem wykonano
-  i zweryfikowano backup PostgreSQL przez zgodny `pg_restore` 16. Ponowny
-  dry-run rozpoznał wszystkie 261 markerów (0 nowych), a FIFO pozostawiło
-  otwarte pozycje mBank tylko PKOBP 136 i PZU 28.
-  Do `price_history` zapisano 97826 dziennych, niekorygowanych zamknięć Yahoo;
-  bez duplikatów. Yahoo nie ma historii dla ETFW20L, GANT, IDA, MODIVO i SNS.
-  XIRR API: rolling 365 dni i lata 2022–2026 kompletne; lata 2013–2021
-  pozostają niekompletne z powodu braku wyceny ETFW20L na granicach okresów.
-  Produkcyjna lista `missing_prices_or_fx` dla tych okresów pozostaje pusta,
-  ponieważ poprawka diagnostyczna jest lokalna. Testy importu/cen:
-  `python -m pytest tests/test_emakler_import.py
-  tests/test_emakler_price_backfill.py -q` — 7 passed. `/health` i
-  `/db-check` HTTP 200, bot aktywny. Bez deployu/commita.
+- 2026-11-10: odtworzono i zapisano 42 dywidendy MBANK STANDARD dla 12
+  instrumentów na podstawie historii transakcji, ilości na dzień prawa i
+  harmonogramów wypłat emitentów. Suma brutto: 12825,77 PLN; podatek 19%:
+  2436,87 PLN. To rekonstrukcja uprawnień i estymacja podatku, a nie
+  potwierdzenie kwot netto ani faktycznych potrąceń z wyciągu gotówkowego
+  mBanku. Ponowny dry-run rozpoznał 42/42 jako już zaimportowane. Po zapisie
+  `/health`, `/db-check` i `/portfolio-ledger/performance` zwróciły HTTP 200;
+  okresy performance kompletne, bez braków cen/FX, bot aktywny. Usunięto
+  stagingowy skrypt z hosta i kontenera; backup sprzed importu zachowano.
+
+- 2026-11-10: zaimportowano 260 transakcji mBank STANDARD i SELL 20 ETFW20L;
+  razem 261 zdarzeń. Prowizje eksportowe: 3674,45 PLN. Pierwszą estymatę
+  umorzenia 55,10 EUR zastąpiono proxy WIG20 TR: zamknięcie 3707,17 (2015-07-02)
+  do 3749,86 (2021-05-05), +1,1516%; SELL 20 po 264,5113 PLN, brutto 5290,23.
+  Uzupełniono siedem benchmarkowych cen granicznych `ETFW20L` za 2015–2020
+  i dzień umorzenia. Źródło poziomów: archiwum BiznesRadar WIG20TR; wartości
+  są estymatą benchmarkową, nie faktycznym NAV/rozliczeniem funduszu.
+  Zaimportowano 3330 dziennych cen Yahoo dla MODIVO/CCC (`MDV.WA`), zakres
+  2013-10-17–2026-11-09. WIG20 TR nie ma dostępnych świec z Yahoo/Stooq;
+  zastosowano wyłącznie jawne ceny graniczne dla otwartego ETFW20L.
+  PZU: 11 transakcji sprzed splitu skorygowano ilością ×10 i ceną ÷10,
+  bez zmiany nominału transakcji ani prowizji. Transfer 136 akcji MBANK→BOSSA
+  ujęto parą SELL/BUY po FIFO 50,6043 PLN/szt., z opłatą 50 PLN na SELL;
+  data 2026-10-02 jest oznaczona jako szacowana. Dodano zakup 8 PZU z
+  `hisPW.csv` (69,78 PLN, prowizja 5 PLN). Pozycje: MBANK 0, BOSSA 144,
+  koszt bazowy 7445,42 PLN.
+  Przed zapisami backup PostgreSQL zweryfikowano `pg_restore` 16; staging
+  usunięty. Performance API: rolling 365 dni i lata 2013–2026 kompletne,
+  `missing_prices_or_fx` puste. Testy: 58 passed. `/health` i `/db-check`
+  HTTP 200, bot aktywny. Bez deployu/commita.
 
 - 2026-11-09: po diagnozie pustego XIRR uzupełniono brakujące historyczne
   notowania graniczne i kursy FX w produkcyjnej `price_history`. Backup
