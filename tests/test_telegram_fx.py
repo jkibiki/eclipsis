@@ -252,13 +252,13 @@ def test_yearly_performance_report_is_one_table_with_all_totals():
         "base_currency": "PLN",
         "annual": [
             {
-                "label": "2026 YTD", "value_end": "1200", "deposits": "100",
-                "withdrawals": "20", "net_result": "7", "fees": "12", "xirr": "0.1",
+                "label": "2026 YTD", "value_end": "1200", "deposits": "100050",
+                "withdrawals": "20020", "net_result": "7", "fees": "12", "xirr": "0.1",
                 "realized_income": "3", "tax_due": "1", "complete": True,
             },
             {
-                "label": "2025", "value_end": "1100", "deposits": "50",
-                "withdrawals": "10", "net_result": "8", "fees": "6", "xirr": "0.2",
+                "label": "2025", "value_end": "1100", "deposits": "50000",
+                "withdrawals": "10000", "net_result": "8", "fees": "6", "xirr": "0.2",
                 "realized_income": "4", "tax_due": "2", "complete": True,
             },
         ],
@@ -269,12 +269,13 @@ def test_yearly_performance_report_is_one_table_with_all_totals():
     lines = answer.splitlines()
 
     assert lines[1].split() == [
-        "Rok", "Portfel", "Wpł.", "Wypł.", "Wynik", "XIRR", "Koszty", "Dochód", "Pod.19%",
+        "Rok", "Portfel", "Wpł.", "Wypł.", "Wynik", "XIRR", "Dochód", "Pod.19%",
     ]
-    assert lines[3].split() == ["ALL", "1", "200", "150", "30", "15", "15,0%", "18", "7", "3"]
+    assert lines[3].split() == ["ALL", "1", "200", "150k", "30k", "15", "15,0%", "7", "3"]
     assert set(lines[4].replace(" ", "")) == {"-"}
-    assert lines[5].split() == ["2026", "1", "200", "100", "20", "7", "10,0%", "12", "3", "1"]
-    assert lines[6].split() == ["2025", "1", "100", "50", "10", "8", "20,0%", "6", "4", "2"]
+    assert lines[5].split() == ["2026", "1", "200", "100k", "20k", "7", "10,0%", "3", "1"]
+    assert lines[6].split() == ["2025", "1", "100", "50k", "10k", "8", "20,0%", "4", "2"]
+    assert lines[7] == "Koszty łącznie: 18 PLN"
     assert "Zapł./poz." not in answer
 
 

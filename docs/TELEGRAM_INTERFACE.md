@@ -36,7 +36,7 @@ Obsługiwane komendy:
 | `/portfolio` | Aktywne pozycje z ledgeru: broker/rachunek, ilość, koszt bazowy FIFO w PLN i ostatnia cena; puste portfolio jest jawne |
 | `/results_ledger` (`/results-ledger`) | Jedyny raport tygodniowy w Telegramie; uwzględnia BUY/SELL i liczy zmianę ceny/FX podczas posiadania jednostek; przepływ kapitału przy transakcji nie jest zyskiem; nie obejmuje dywidend, opłat ani PIT |
 | `/results_365` (`/results-365`) | Wynik kwotowy i XIRR za ostatnie 365 dni; wartość otwartych pozycji oraz BUY/SELL w PLN; nie wymaga osobnego rejestru wpłat ani gotówki |
-| `/results_yearly` (`/results-yearly`) | Tabela roczna/YTD i `ALL`, najnowszy rok pierwszy: wartość końcowa portfela, BUY/SELL, wynik, XIRR, koszty, wynik zrealizowany i podatek |
+| `/results_yearly` (`/results-yearly`) | Tabela roczna/YTD i `ALL`, najnowszy rok pierwszy: wartość końcowa portfela, wpłaty/wypłaty w skrócie `k`, wynik, XIRR, dochód i podatek; łączna suma kosztów pod tabelą |
 | `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |
 | `/watch SYMBOL` | Propozycja dodania symbolu do watchlisty |
 | `/unwatch SYMBOL` | Propozycja usunięcia symbolu z watchlisty |

@@ -131,6 +131,19 @@ def _performance_amount(value: Any, *, currency: bool = False) -> str:
     return rendered + (" zł" if currency else "")
 
 
+def _performance_flow(value: Any) -> str:
+    if value is None:
+        return "—"
+    try:
+        amount = Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    except (InvalidOperation, TypeError, ValueError):
+        return "—"
+    if abs(amount) < Decimal("10000"):
+        return _performance_amount(amount)
+    thousands = (amount / Decimal("1000")).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    return f"{thousands:,.0f}".replace(",", " ") + "k"
+
+
 def _performance_percent(value: Any) -> str:
     if value is None:
         return "—"
@@ -197,17 +210,16 @@ def _format_portfolio_performance_report(payload: dict[str, Any], kind: str) -> 
     if not annual:
         return f"Wyniki roczne · {base}\nBrak danych."
     headers = (
-        "Rok", "Portfel", "Wpł.", "Wypł.", "Wynik", "XIRR", "Koszty", "Dochód", "Pod.19%",
+        "Rok", "Portfel", "Wpł.", "Wypł.", "Wynik", "XIRR", "Dochód", "Pod.19%",
     )
     value_rows = [
         (
             _clean_text(row.get("label") or "?", 12).removesuffix(" YTD"),
             _performance_amount(row.get("value_end")),
-            _performance_amount(row.get("deposits")),
-            _performance_amount(row.get("withdrawals")),
+            _performance_flow(row.get("deposits")),
+            _performance_flow(row.get("withdrawals")),
             _performance_amount(row.get("net_result")),
             _performance_percent(row.get("xirr")),
-            _performance_amount(row.get("fees")),
             _performance_amount(row.get("realized_income")),
             _performance_amount(row.get("tax_due")),
         )
@@ -223,11 +235,10 @@ def _format_portfolio_performance_report(payload: dict[str, Any], kind: str) -> 
     all_row = (
         "ALL",
         _performance_amount(annual[0].get("value_end")),
-        _performance_amount(total("deposits")),
-        _performance_amount(total("withdrawals")),
+        _performance_flow(total("deposits")),
+        _performance_flow(total("withdrawals")),
         _performance_amount(total("net_result")),
         _performance_percent((payload.get("overall") or {}).get("xirr")),
-        _performance_amount((payload.get("overall") or {}).get("fees", total("fees"))),
         _performance_amount(total("realized_income")),
         _performance_amount(total("tax_due")),
     )
@@ -236,6 +247,7 @@ def _format_portfolio_performance_report(payload: dict[str, Any], kind: str) -> 
     lines = [
         f"Wyniki roczne · {base}",
         *table_lines,
+        f"Koszty łącznie: {_performance_amount((payload.get('overall') or {}).get('fees', total('fees')))} {base}",
     ]
     if any(not row.get("complete", False) for row in annual):
         lines.append("⚠ Brak pełnej wyceny cen lub FX; wynik i XIRR mogą być niepełne.")
