@@ -9,7 +9,8 @@ Ostatnia aktualizacja: 2026-11-10.
   i earnings calls. Dla ETF język wybiera ISIN: prefiks `PL` -> polski research;
   inny/brak ISIN -> research angielski i synteza polska; pozostałe instrumenty
   używają polskiego promptu. Brak schedulera, retry i dodatkowego tłumacza.
-  Deploy `6ae8035` SUCCESS; Pi: bot active, `/health` i `/db-check` HTTP 200.
+  Deploy korekty zakresu `66c8d7e` SUCCESS; Pi: bot active, `/health` i
+  `/db-check` HTTP 200.
   Dokładny diff przetestowany na Pi: briefing + Telegram 240 passed. Bez live
   Gemini/Telegram, więc jakość rzeczywistej odpowiedzi nie była oceniana.
 - 2026-11-10: uruchomiono backup PostgreSQL do `eclipsis-onedrive:EclipsisBackup`
