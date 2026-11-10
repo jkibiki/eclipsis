@@ -2,6 +2,16 @@
 
 Ostatnia aktualizacja: 2026-11-10.
 
+- 2026-11-10: poprawiono ręczne briefingi LLM. `/daily` obejmuje lokalny
+  bieżący dzień od północy do `as_of`; uwzględnia ostatnią dostępną sesję.
+  Dodano ręczne `/weekly`: bieżący tydzień ISO do chwili uruchomienia plus
+  research potwierdzonych/niepewnych wydarzeń kolejnego tygodnia, m.in. wyników
+  i earnings calls. Dla ETF język wybiera ISIN: prefiks `PL` -> polski research;
+  inny/brak ISIN -> research angielski i synteza polska; pozostałe instrumenty
+  używają polskiego promptu. Brak schedulera, retry i dodatkowego tłumacza.
+  Deploy `6ae8035` SUCCESS; Pi: bot active, `/health` i `/db-check` HTTP 200.
+  Dokładny diff przetestowany na Pi: briefing + Telegram 240 passed. Bez live
+  Gemini/Telegram, więc jakość rzeczywistej odpowiedzi nie była oceniana.
 - 2026-11-10: uruchomiono backup PostgreSQL do `eclipsis-onedrive:EclipsisBackup`
   bez warstwy `rclone crypt`. Naprawiono weryfikację uploadu i domyślny remote;
   wdrożone na Pi (`58d0ea7`). Ręczny zrzut
