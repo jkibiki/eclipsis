@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download and restore an encrypted rclone backup into a PostgreSQL database."""
+"""Download and restore an rclone backup into a PostgreSQL database."""
 
 from __future__ import annotations
 

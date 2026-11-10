@@ -101,7 +101,7 @@ def run_rclone(*args: str) -> subprocess.CompletedProcess[str]:
 def upload_and_verify(path: Path, remote: str) -> None:
     remote_path = f"{remote}/{path.name}"
     run_rclone("copyto", str(path), remote_path)
-    run_rclone("check", "--one-way", str(path), remote_path)
+    run_rclone("check", "--one-way", str(path), remote)
 
 
 def prune_remote(remote: str, daily_count: int, weekly_count: int, monthly_count: int) -> None:

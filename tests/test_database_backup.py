@@ -66,7 +66,7 @@ def test_upload_verifies_remote_copy(monkeypatch, tmp_path):
 
     assert calls == [
         ("copyto", str(dump), f"eclipsis-crypt:eclipsis/{dump.name}"),
-        ("check", "--one-way", str(dump), f"eclipsis-crypt:eclipsis/{dump.name}"),
+        ("check", "--one-way", str(dump), "eclipsis-crypt:eclipsis"),
     ]
 
 

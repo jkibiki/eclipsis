@@ -17,11 +17,10 @@ if [[ -z "$pi_target" ]]; then
 fi
 
 cat <<'INSTRUCTIONS'
-In the rclone wizard, create these two remotes:
+In the rclone wizard, create this remote:
   1. eclipsis-onedrive (type OneDrive): complete Microsoft OAuth in your laptop browser.
-  2. eclipsis-crypt (type crypt): underlying remote eclipsis-onedrive:, standard filename
-     encryption enabled, and a strong password plus salt saved OUTSIDE the Pi.
-Do not paste either secret into a command or a terminal transcript.
+Backups are stored directly in OneDrive without an rclone crypt layer.
+Do not paste OAuth credentials into a command or a terminal transcript.
 INSTRUCTIONS
 rclone config
 
@@ -29,13 +28,8 @@ if ! rclone listremotes | grep -Fxq 'eclipsis-onedrive:'; then
   echo "The eclipsis-onedrive remote was not found in rclone config." >&2
   exit 1
 fi
-if ! rclone listremotes | grep -Fxq 'eclipsis-crypt:'; then
-  echo "The eclipsis-crypt remote was not found in rclone config." >&2
-  exit 1
-fi
-
 rclone about eclipsis-onedrive: >/dev/null
-rclone mkdir eclipsis-crypt:eclipsis
+rclone mkdir eclipsis-onedrive:EclipsisBackup
 
 config_file="$(rclone config file | tail -n 1)"
 if [[ ! -f "$config_file" ]]; then
@@ -47,5 +41,4 @@ ssh "$pi_target" 'mkdir -p "$HOME/.config/rclone" && chmod 700 "$HOME/.config/rc
 scp "$config_file" "$pi_target:.config/rclone/rclone.conf"
 ssh "$pi_target" 'chmod 600 "$HOME/.config/rclone/rclone.conf"'
 
-echo "rclone OAuth and crypt configuration copied securely to $pi_target."
-echo "Keep the crypt password and salt in an offline password manager; without them the backups cannot be restored."
+echo "rclone OneDrive configuration copied securely to $pi_target."

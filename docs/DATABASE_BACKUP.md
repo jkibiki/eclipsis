@@ -1,9 +1,10 @@
 # PostgreSQL backup and restore
 
-This procedure stores independent, full PostgreSQL backups on OneDrive. The
-Pi keeps only a bounded working buffer; rclone's `copyto` uploads through a
-`crypt` remote, so backup contents and names are encrypted before they leave
-the Pi. This is a logical backup, not WAL archiving or point-in-time recovery:
+This procedure stores independent, full PostgreSQL backups directly in the
+OneDrive `EclipsisBackup` folder, without an rclone `crypt` layer. Backup
+contents and filenames are not client-side encrypted; OneDrive may apply its
+own transport and server-side encryption. The Pi keeps only a bounded working
+buffer. This is a logical backup, not WAL archiving or point-in-time recovery:
 the nominal RPO is 24 hours after a successful daily run.
 
 ## Backup format and retention
@@ -47,31 +48,22 @@ The helper opens the interactive `rclone config` wizard. Create:
 1. `eclipsis-onedrive`, type **OneDrive**. Complete Microsoft's OAuth flow in
    the laptop browser. For a headless prompt, choose to authorize through the
    browser on this laptop and paste the returned authorization when requested.
-2. `eclipsis-crypt`, type **crypt**, underlying remote `eclipsis-onedrive:`.
-   Keep standard filename encryption enabled and choose strong password and
-   salt values.
-
-The helper verifies both remotes, creates the Eclipsis cloud directory, then
-copies the rclone config over SSH to `~/.config/rclone/rclone.conf` on the Pi
-with private file permissions. It does not display config contents. Protect
-the laptop and Pi config files: they contain OAuth credentials and the crypt
-key. Keep the crypt password **and salt** in a separate offline password
-manager or recovery document, not only on the Pi, and make sure you can access
-that document after losing the Pi. Without the password/salt, the cloud backup
-cannot be decrypted.
+The helper verifies the OneDrive remote, creates `EclipsisBackup`, then copies
+the rclone config over SSH to `~/.config/rclone/rclone.conf` on the Pi with
+private file permissions. It does not display config contents. Protect the
+laptop and Pi config files because they contain OAuth credentials.
 
 Verify on the Pi without printing configuration values:
 
 ```bash
 rclone version
 rclone about eclipsis-onedrive:
-rclone lsd eclipsis-crypt:
+rclone lsd eclipsis-onedrive:
 ```
 
 The rclone config path may be set explicitly in `.env` with `RCLONE_CONFIG`.
-Do not commit `.env`, `rclone.conf`, OAuth tokens, the crypt password, or the
-crypt salt. Restrict config permissions (`chmod 600`) and protect any copies
-of the config as credentials.
+Do not commit `.env`, `rclone.conf`, or OAuth tokens. Restrict config
+permissions (`chmod 600`) and protect any copies of the config as credentials.
 
 ## Pi setup
 
@@ -92,7 +84,7 @@ BACKUP_MIN_FREE_BYTES=4294967296
 BACKUP_DAILY_RETENTION=7
 BACKUP_WEEKLY_RETENTION=4
 BACKUP_MONTHLY_RETENTION=12
-RCLONE_REMOTE=eclipsis-crypt:eclipsis
+RCLONE_REMOTE=eclipsis-onedrive:EclipsisBackup
 RCLONE_CONFIG=/home/pi/.config/rclone/rclone.conf
 ```
 
@@ -106,7 +98,7 @@ limit. It uses a non-blocking lock to prevent parallel runs. A failed upload
 leaves the dump locally for retry; the next run retries pending dumps before
 making another. The local dump is deleted only after `rclone check` confirms
 the uploaded copy. Retention runs only after a verified upload, and deletes
-only matching Eclipsis backup names through the configured crypt remote; it
+only matching Eclipsis backup names through the configured OneDrive folder; it
 never uses `sync`. A stale failed upload can consume the bounded buffer, so
 resolve OneDrive/auth/network failures promptly.
 
@@ -116,12 +108,12 @@ Try one run manually before enabling cron:
 cd ~/eclipsis
 python3 -m scripts.backup_database
 find /var/tmp/eclipsis-backups -maxdepth 1 -type f -printf '%f %s bytes\n'
-rclone lsf --files-only eclipsis-crypt:eclipsis
+rclone lsf --files-only eclipsis-onedrive:EclipsisBackup
 ```
 
 The local backup directory should contain no completed dump after success
-(only the small lock file remains). The encrypted remote listing may show
-obfuscated names. The script logs start/failure/success messages to the
+(only the small lock file remains). The OneDrive listing contains readable
+backup filenames. The script logs start/failure/success messages to the
 PostgreSQL `logs` table. It stays quiet on successful cron runs and writes a
 generic failure alert to standard error; a non-zero exit status indicates
 failure, and cron mails that alert when `MAILTO` is configured.
@@ -162,12 +154,11 @@ rclone, or this process. Use a laptop or separate PostgreSQL test instance,
 not the Pi's production database.
 
 1. Install PostgreSQL client tools and rclone on the laptop. Place a protected
-   copy of `rclone.conf` there (or configure the two remotes again). The
-   `eclipsis-crypt` remote must have the same password and salt as the Pi.
+   copy of `rclone.conf` there (or configure the OneDrive remote again).
 2. Create a new empty test database and configure a private `DATABASE_URL`
    that points to it. The target role must have permission to create schema
    objects.
-3. From the repository root, download, decrypt, and restore the latest copy:
+3. From the repository root, download and restore the latest copy:
 
    ```bash
    cd /path/to/eclipsis
@@ -216,6 +207,6 @@ python3 -m scripts.restore_database --help
 | “Not enough free disk space” | Free at least `BACKUP_MIN_FREE_BYTES`; remove unrelated files only after checking them. |
 | Dump exceeds buffer limit | Measure the database/dump, allocate a larger safe buffer or move `BACKUP_DIR` to a suitable disk; do not lower the 4 GiB reserve blindly. |
 | Upload/authentication fails | Reauthorize the OneDrive remote on the laptop, copy updated config securely, and retry while the local buffer is available. |
-| Restore cannot decrypt | Confirm the laptop config uses the matching crypt password and salt; no provider can recover a lost crypt key. |
+| Restore cannot access the backup | Confirm the laptop rclone config has valid OneDrive authorization and the destination folder is correct. |
 | Restore reports existing objects | Create a fresh empty test database and retry. |
 | No backup listing | Check `RCLONE_REMOTE`, OAuth access, network connectivity, and the rclone config path. |
