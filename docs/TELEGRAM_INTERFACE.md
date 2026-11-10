@@ -34,7 +34,7 @@ Obsługiwane komendy:
 | `/start` | Powitanie i lista komend widocznych w menu |
 | `/health` | Sprawdzenie endpointu backendu `/health` |
 | `/portfolio` | Aktywne pozycje z ledgeru: broker/rachunek, ilość, koszt bazowy FIFO w PLN i ostatnia cena; puste portfolio jest jawne |
-| `/results_ledger` (`/results-ledger`) | Nagłówek pokazuje dodatkowo total wyniku aktywnych pozycji od zakupu (bieżąca wycena minus FIFO cost basis), niezależnie od zakresu 20 tygodni; tabela tygodniowa uwzględnia BUY/SELL i zmianę ceny/FX podczas posiadania jednostek; przepływ kapitału nie jest zyskiem; tygodniowe wiersze nie obejmują dywidend, opłat ani PIT |
+| `/results_ledger` (`/results-ledger`) | Pierwszy wiersz `TOTAL` pokazuje od pierwszego dnia nadal aktywnego lotu dekompozycję C/FX/T w PLN, niezależną od okna 20 tygodni; dalej tygodnie BUY/SELL liczą zmianę ceny/FX podczas posiadania jednostek; przepływ kapitału nie jest zyskiem; raport nie obejmuje dywidend, opłat ani PIT |
 | `/results_365` (`/results-365`) | Wynik kwotowy i XIRR za ostatnie 365 dni; wartość otwartych pozycji oraz BUY/SELL w PLN; nie wymaga osobnego rejestru wpłat ani gotówki |
 | `/results_yearly` (`/results-yearly`) | Tabela roczna/YTD i `ALL`, najnowszy rok pierwszy: portfel, wpłaty/wypłaty, dochód i PIT od 1000 PLN skrócone do najbliższego tysiąca (`k`); wynik, XIRR; łączna suma kosztów pod tabelą |
 | `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |

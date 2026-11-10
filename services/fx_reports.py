@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
-from collections import defaultdict
+from collections import defaultdict, deque
 
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
@@ -488,7 +488,10 @@ class WeeklyResult(BaseModel):
 
 
 class ActivePortfolioTotal(BaseModel):
-    result: Decimal | None = None
+    start: date | None = None
+    price_effect: Decimal | None = None
+    fx_by_currency: dict[str, Decimal] = Field(default_factory=dict)
+    total_change: Decimal | None = None
     complete: bool = True
     missing_prices_or_fx: list[str] = Field(default_factory=list)
 
@@ -615,6 +618,95 @@ def _ledger_trade_mark(
                 currency=currency,
             )
     return None
+
+
+def _active_portfolio_total(
+    events: list[PortfolioLedgerEvent],
+    instruments: dict[str, Instrument],
+    quotes: StoredQuotes,
+    as_of: date,
+) -> ActivePortfolioTotal:
+    end = _day_start(as_of + timedelta(days=1)) - timedelta(microseconds=1)
+    trades = [event for event in events if event.occurred_at <= end]
+    lots: dict[tuple[str, str, str], deque[list]] = defaultdict(deque)
+    missing: set[str] = set()
+
+    for event in trades:
+        if event.quantity is None:
+            continue
+        key = (event.symbol, event.broker or "", event.account_type or "")
+        quantity = Decimal(event.quantity)
+        if event.event_type == "BUY":
+            purchase_missing: set[str] = set()
+            mark = _ledger_trade_mark(
+                quotes, event, instruments.get(event.symbol), purchase_missing,
+            )
+            lots[key].append([
+                quantity, event.currency, mark, event.occurred_at.date(), purchase_missing,
+            ])
+            continue
+        remaining = quantity
+        while remaining > 0 and lots[key]:
+            lot = lots[key][0]
+            used = min(remaining, lot[0])
+            remaining -= used
+            lot[0] -= used
+            if lot[0] == 0:
+                lots[key].popleft()
+        if remaining > 0:
+            missing.add(event.symbol)
+
+    current_marks: dict[tuple[str, str], LedgerMark | None] = {}
+    price_effect = Decimal(0)
+    fx_by_currency: dict[str, Decimal] = defaultdict(Decimal)
+    total_change = Decimal(0)
+    start = None
+    for (symbol, _, _), symbol_lots in lots.items():
+        for quantity, currency, purchase_mark, purchase_date, purchase_missing in symbol_lots:
+            if quantity <= 0:
+                continue
+            start = min(start, purchase_date) if start is not None else purchase_date
+            mark_key = (symbol, currency)
+            if mark_key not in current_marks:
+                result = _ledger_boundary_mark(
+                    quotes, symbol, currency, instruments.get(symbol), end, missing,
+                )
+                current_marks[mark_key] = result[0] if result is not None else None
+            current = current_marks[mark_key]
+            if purchase_mark is None or current is None:
+                missing.add(symbol)
+                missing.update(purchase_missing)
+                continue
+            if purchase_mark.currency != current.currency:
+                missing.add(symbol)
+                continue
+            price = quantity * (
+                current.price - purchase_mark.price
+            ) * purchase_mark.rate_to_base
+            total = quantity * (
+                current.price * current.rate_to_base
+                - purchase_mark.price * purchase_mark.rate_to_base
+            )
+            price_effect += price
+            total_change += total
+            if current.currency != "PLN":
+                fx_by_currency[current.currency] += total - price
+
+    complete = not missing
+    if not complete:
+        return ActivePortfolioTotal(
+            start=start, complete=False, missing_prices_or_fx=sorted(missing),
+        )
+    return ActivePortfolioTotal(
+        start=start,
+        price_effect=price_effect.quantize(Decimal("0.01"), ROUND_HALF_UP),
+        fx_by_currency={
+            currency: value.quantize(Decimal("0.01"), ROUND_HALF_UP)
+            for currency, value in sorted(fx_by_currency.items())
+        },
+        total_change=total_change.quantize(Decimal("0.01"), ROUND_HALF_UP),
+        complete=True,
+    )
 
 
 def weekly_results(db: Session, *, weeks: int = 20, as_of: date | None = None) -> WeeklyResultsReport:
@@ -830,26 +922,10 @@ def ledger_weekly_results(
                 PriceHistory.symbol.in_(symbols)
             )
         )
-    active_exposure = currency_exposure(db)
-    missing_active = set(active_exposure.missing_fx_pairs)
-    missing_active.update(
-        item["symbol"] for item in active_exposure.unpriced_reasons
+    active_portfolio_total = _active_portfolio_total(
+        events, instruments, quotes, today,
     )
-    active_complete = (
-        not missing_active
-        and all(
-            position.status == "priced" and position.value_start is not None
-            for position in active_exposure.positions
-        )
-    )
-    active_portfolio_total = ActivePortfolioTotal(
-        result=(
-            active_exposure.total.total_change.quantize(Decimal("0.01"), ROUND_HALF_UP)
-            if active_complete else None
-        ),
-        complete=active_complete,
-        missing_prices_or_fx=sorted(missing_active),
-    )
+    fx_currencies.update(active_portfolio_total.fx_by_currency)
 
     db.commit()
     return WeeklyResultsReport(

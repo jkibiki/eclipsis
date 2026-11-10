@@ -16,10 +16,11 @@ Ostatnia aktualizacja: 2026-11-10.
   `/exposure`, `/results_ledger`, `/results_365`, `/results_yearly`, `/daily`
   i `/refresh_prices`. Pozostałe komendy nadal są obsługiwane po wpisaniu
   ręcznie. Testy menu/startup: 3 passed. Lokalnie, bez deployu.
-- 2026-11-10: `/results-ledger` zwraca oddzielny all-time wynik aktywnego
-  portfela, liczony jako bieżąca wycena minus FIFO cost basis; nie sumuje
-  20 wierszy tygodniowych. Brak wyceny jest jawnie oznaczany jako niepełny.
-  Test 10-letniej pozycji zwraca 500 PLN mimo braku wierszy tygodniowych.
+- 2026-11-10: `/results-ledger` ma wiersz `TOTAL` przed tygodniami, z C/FX/T
+  aktywnych FIFO lotów od najwcześniejszego nadal otwartego nabycia. To lifetime
+  dekompozycja, nie suma 20 tygodni; niepełna wycena pokazuje kreski i listę
+  braków. Test 10-letniej pozycji USD: C 2000, FX 1500, T 3500 PLN, także przy
+  pustej tabeli tygodniowej.
 
 - 2026-11-10: odtworzono i zapisano 42 dywidendy MBANK STANDARD dla 12
   instrumentów na podstawie historii transakcji, ilości na dzień prawa i

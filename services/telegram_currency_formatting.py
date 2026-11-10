@@ -620,61 +620,24 @@ def _weekly_start_text(start: Any) -> str:
     return start_text
 
 
-def _active_portfolio_result_lines(payload: dict[str, Any], base: str) -> list[str]:
-    total = payload.get("active_portfolio_total")
-    if not isinstance(total, dict):
-        return []
-    if total.get("complete", False):
-        return [
-            "Portfel aktywny · wynik od nabycia (FIFO): "
-            f"{_report_signed_number(total.get('result'))} {base}"
-        ]
-    lines = ["Portfel aktywny · wynik od nabycia (FIFO): brak pełnej wyceny"]
-    missing = total.get("missing_prices_or_fx") or []
-    if missing:
-        lines.append(
-            "⚠ Braki aktywnego portfela: "
-            + ", ".join(_clean_text(symbol, 20) for symbol in missing)
-        )
-    return lines
-
-
-def _active_portfolio_result_lines(payload: dict[str, Any], base: str) -> list[str]:
-    total = payload.get("active_portfolio_total")
-    if not isinstance(total, dict):
-        return []
-    if total.get("complete", False):
-        return [
-            "Portfel aktywny · wynik od nabycia (FIFO): "
-            f"{_report_signed_number(total.get('result'))} {base}"
-        ]
-    lines = ["Portfel aktywny · wynik od nabycia (FIFO): brak pełnej wyceny"]
-    missing = total.get("missing_prices_or_fx") or []
-    if missing:
-        lines.append(
-            "⚠ Braki aktywnego portfela: "
-            + ", ".join(_clean_text(symbol, 20) for symbol in missing)
-        )
-    return lines
-
-
 def _format_weekly_results_report(payload: dict[str, Any]) -> str:
     base = _clean_text(payload.get("base_currency") or "PLN", 3)
     notowanie = _format_notowanie(payload.get("notowanie"))
     weeks = payload.get("weeks") or []
-    portfolio_lines = _active_portfolio_result_lines(payload, base)
-    heading = [f"Wyniki · {base}", "", f"Notowanie: {notowanie}"]
-    if portfolio_lines:
-        heading.extend(["", *portfolio_lines])
-    if not weeks:
-        return "\n".join([*heading, "", "Brak tygodni w raporcie."])
-
     priced_weeks = [
         week for week in weeks if week.get("status") in {"priced", "partial"}
     ]
+    active_total = payload.get("active_portfolio_total")
+    active_total = active_total if isinstance(active_total, dict) else None
     currencies = _weekly_fx_currencies(payload, priced_weeks)
+    if active_total and active_total.get("fx_by_currency"):
+        currencies = sorted(set(currencies) | {
+            _clean_text(currency, 3)
+            for currency in active_total["fx_by_currency"]
+            if _clean_text(currency, 3) != "PLN"
+        })
     fx_headers = tuple(currencies) if currencies else ("FX",)
-    rows = []
+    weekly_rows = []
     for week in priced_weeks:
         label = _clean_text(week.get("week_label") or "?", 4)
         start_text = _weekly_start_text(week.get("week_start"))
@@ -684,9 +647,29 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
             for value in _weekly_fx_values(week, list(fx_headers))
         )
         total = _weekly_report_signed_number(week.get("total_change"))
-        rows.append((label, start_text, price, *fx_values, total))
+        weekly_rows.append((label, start_text, price, *fx_values, total))
+
+    total_row = None
+    if active_total:
+        complete = active_total.get("complete", False)
+        total_row = (
+            "TOTAL",
+            _weekly_start_text(active_total.get("start")),
+            _weekly_report_signed_number(active_total.get("price_effect")) if complete else "—",
+            *(
+                _weekly_report_signed_number(
+                    (active_total.get("fx_by_currency") or {}).get(currency, Decimal(0))
+                ) if complete else "—"
+                for currency in fx_headers
+            ),
+            _weekly_report_signed_number(active_total.get("total_change")) if complete else "—",
+        )
+    rows = ([total_row] if total_row else []) + weekly_rows
     if not rows:
-        return "\n".join([*heading, "", "Brak tygodni z danymi."])
+        return (
+            f"Wyniki · {base}\n\nNotowanie: {notowanie}\n\n"
+            + ("Brak tygodni z danymi." if weeks else "Brak tygodni w raporcie.")
+        )
 
     # Fit many FX columns on one Telegram monospace line: no padding floors.
     value_headers = ("C", *fx_headers, "T")
@@ -701,12 +684,23 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
     header = _fx_table_row("W", ("Start", *value_headers), widths)
     separator = _fx_table_row("-" * widths[0], tuple("-" * width for width in widths[1:]), widths)
     lines = [
-        *heading,
+        f"Wyniki · {base}",
+        "",
+        f"Notowanie: {notowanie}",
         "",
         header,
         separator,
-        *(_fx_table_row(row[0], row[1:], widths) for row in rows),
     ]
+    if total_row:
+        lines.extend([
+            _fx_table_row(total_row[0], total_row[1:], widths),
+            separator,
+        ])
+    lines.extend(
+        _fx_table_row(row[0], row[1:], widths) for row in weekly_rows
+    )
+    if not weekly_rows:
+        lines.append("Brak tygodni w raporcie.")
     missing = payload.get("missing_fx_pairs") or []
     added = payload.get("auto_added_fx_pairs") or []
     partial = [
@@ -715,10 +709,16 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
             week.get("status") == "unpriced" and week.get("unpriced_reasons")
         )
     ]
-    if partial or missing or added:
+    active_missing = (active_total or {}).get("missing_prices_or_fx") or []
+    if partial or missing or added or active_missing:
         lines.append("")
     if partial or missing:
         lines.append("⚠ Raport niepełny — suma tylko wycenionych pozycji w tygodniu")
+    if active_missing:
+        lines.append(
+            "⚠ Braki totalu portfela: "
+            + ", ".join(_clean_text(symbol, 20) for symbol in active_missing)
+        )
     if missing:
         lines.append("⚠ Brakujące kursy FX: " + ", ".join(_clean_text(pair, 20) for pair in missing))
     if added:

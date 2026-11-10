@@ -250,18 +250,53 @@ def test_365_performance_report_uses_two_column_table():
 
 
 @pytest.mark.parametrize(("active_total", "expected"), [
-    ({"result": "500.00", "complete": True, "missing_prices_or_fx": []}, "+500,00 PLN"),
-    ({"result": None, "complete": False, "missing_prices_or_fx": ["LONG"]}, "LONG"),
+    ({
+        "start": "2016-01-02", "price_effect": "500.00", "fx_by_currency": {},
+        "total_change": "500.00", "complete": True, "missing_prices_or_fx": [],
+    }, ["TOTAL", "02.01.16", "+500", "+0", "+500"]),
+    ({
+        "start": "2016-01-02", "complete": False, "missing_prices_or_fx": ["LONG"],
+    }, ["TOTAL", "02.01.16", "—", "—", "—"]),
 ])
-def test_weekly_ledger_report_shows_all_time_active_portfolio_result(active_total, expected):
+def test_weekly_ledger_report_shows_total_row_without_week_rows(active_total, expected):
     answer = _format_weekly_results_report({
         "base_currency": "PLN", "weeks": [],
         "active_portfolio_total": active_total,
     })
+    lines = answer.splitlines()
 
-    assert f"Portfel aktywny · wynik od nabycia (FIFO):" in answer
-    assert expected in answer
+    assert lines[4].split()[:4] == ["W", "Start", "C", "FX"]
+    assert lines[6].split() == expected
     assert "Brak tygodni w raporcie." in answer
+
+
+def test_weekly_ledger_report_places_lifetime_total_before_week_rows():
+    answer = _format_weekly_results_report({
+        "base_currency": "PLN",
+        "notowanie": "2026-11-10T12:00:00Z",
+        "fx_currencies": ["EUR", "GBP", "JPY", "USD"],
+        "active_portfolio_total": {
+            "start": "2016-01-02", "price_effect": "1552",
+            "fx_by_currency": {
+                "EUR": "-42", "GBP": "-14", "JPY": "-29", "USD": "0",
+            },
+            "total_change": "1467", "complete": True,
+            "missing_prices_or_fx": [],
+        },
+        "weeks": [{
+            "week_label": "W46", "week_start": "2026-11-09",
+            "price_effect": "1552", "fx_by_currency": {
+                "EUR": "-42", "GBP": "-14", "JPY": "-29", "USD": "0",
+            },
+            "total_change": "1467", "status": "priced",
+        }],
+    })
+    lines = answer.splitlines()
+
+    assert lines[4].split() == ["W", "Start", "C", "EUR", "GBP", "JPY", "USD", "T"]
+    assert lines[6].split() == ["TOTAL", "02.01.16", "+1552", "-42", "-14", "-29", "+0", "+1467"]
+    assert set(lines[7].replace(" ", "")) == {"-"}
+    assert lines[8].split() == ["W46", "09.11.26", "+1552", "-42", "-14", "-29", "+0", "+1467"]
 
 
 def test_yearly_performance_report_is_one_table_with_all_totals():

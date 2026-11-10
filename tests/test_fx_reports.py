@@ -375,25 +375,34 @@ def test_ledger_weekly_results_uses_open_quantity_and_ignores_dividends_and_fees
 def test_ledger_weekly_report_has_lifetime_result_for_active_positions(db, client):
     as_of = date.today()
     db.add_all([
-        Instrument(symbol="LONG", name="Long holding", asset_type="STOCK", currency="PLN"),
+        Instrument(
+            symbol="LONG", name="Long holding", asset_type="STOCK", currency="USD",
+            nominal_currency="USD", economic_currency="USD",
+        ),
         PortfolioLedgerEvent(
             event_type="BUY", symbol="LONG", broker="MBANK", account_type="STANDARD",
-            quantity=10, unit_price=100, currency="PLN", fx_rate_to_base=1,
+            quantity=10, unit_price=100, currency="USD", fx_rate_to_base=4,
             occurred_at=datetime.combine(as_of - timedelta(days=3650), datetime.min.time()),
         ),
     ])
-    quote(db, "LONG", "150", "PLN", datetime.combine(as_of, datetime.min.time()))
+    quote(db, "LONG", "150", "USD", datetime.combine(as_of, datetime.min.time()))
+    quote(db, "USD/PLN", "5", "PLN", datetime.combine(as_of, datetime.min.time()))
     db.commit()
 
     report = ledger_weekly_results(db, as_of=as_of)
 
     assert report.weeks == []
     assert report.active_portfolio_total.complete is True
-    assert report.active_portfolio_total.result == Decimal("500")
+    assert report.active_portfolio_total.start == as_of - timedelta(days=3650)
+    assert report.active_portfolio_total.price_effect == Decimal("2000.00")
+    assert report.active_portfolio_total.fx_by_currency == {"USD": Decimal("1500.00")}
+    assert report.active_portfolio_total.total_change == Decimal("3500.00")
     response = client.get("/portfolio-ledger/results")
     assert response.status_code == 200
     assert response.json()["active_portfolio_total"] == {
-        "result": "500.00", "complete": True, "missing_prices_or_fx": [],
+        "start": (as_of - timedelta(days=3650)).isoformat(),
+        "price_effect": "2000.00", "fx_by_currency": {"USD": "1500.00"},
+        "total_change": "3500.00", "complete": True, "missing_prices_or_fx": [],
     }
 
 
