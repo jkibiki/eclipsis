@@ -1,6 +1,34 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-11-09.
+Ostatnia aktualizacja: 2026-11-10.
+
+- 2026-11-10: zaimportowano do ledger 260 transakcji mBank STANDARD oraz
+  dodatkowy SELL 20 ETFW20L; łącznie 261 zdarzeń z markerami źródłowymi,
+  prowizje z eksportu 3674,45 PLN. Umorzenie ETFW20L oszacowano jako
+  55,10 EUR/unit × 20 po NBP 4,5752 z 2021-05-05 = 5041,87 PLN brutto;
+  użytkownik zaakceptował szacunek. Pozycja ma saldo 0. Przed zapisem wykonano
+  i zweryfikowano backup PostgreSQL przez zgodny `pg_restore` 16. Ponowny
+  dry-run rozpoznał wszystkie 261 markerów (0 nowych), a FIFO pozostawiło
+  otwarte pozycje mBank tylko PKOBP 136 i PZU 28.
+  Do `price_history` zapisano 97826 dziennych, niekorygowanych zamknięć Yahoo;
+  bez duplikatów. Yahoo nie ma historii dla ETFW20L, GANT, IDA, MODIVO i SNS.
+  XIRR API: rolling 365 dni i lata 2022–2026 kompletne; lata 2013–2021
+  pozostają niekompletne z powodu braku wyceny ETFW20L na granicach okresów.
+  Produkcyjna lista `missing_prices_or_fx` dla tych okresów pozostaje pusta,
+  ponieważ poprawka diagnostyczna jest lokalna. Testy importu/cen:
+  `python -m pytest tests/test_emakler_import.py
+  tests/test_emakler_price_backfill.py -q` — 7 passed. `/health` i
+  `/db-check` HTTP 200, bot aktywny. Bez deployu/commita.
+
+- 2026-11-09: po diagnozie pustego XIRR uzupełniono brakujące historyczne
+  notowania graniczne i kursy FX w produkcyjnej `price_history`. Backup
+  PostgreSQL zweryfikowano zgodnym `pg_restore` 17 przed zapisem. Rzeczywisty
+  endpoint `/portfolio-ledger/performance` zwrócił `complete=true`, niepusty
+  XIRR i pustą listę braków dla rolling 365 dni oraz lat 2024–2026 YTD; oba
+  formaty Telegrama poprawnie wyświetlają XIRR. Lokalny test modułu:
+  `python -m pytest tests/test_portfolio_performance.py -q` — 5 passed.
+  Bez pełnej regresji. Poprawka diagnostyczna wyświetlania brakujących symboli
+  pozostaje lokalna, niecommitowana i niewdrożona.
 
 - 2026-11-09: korekta `/portfolio-ledger/performance`: nie wymaga osobnych
   wpłat/wypłat ani salda gotówki. BUY jest ujemnym przepływem XIRR, SELL

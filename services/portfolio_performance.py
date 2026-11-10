@@ -54,6 +54,7 @@ def _value_at(
         row = quotes.at(symbol, at)
         if row is None or Decimal(row.price) < ZERO:
             complete = False
+            missing.add(symbol)
             continue
         currency = (
             row.currency or (instrument.currency if instrument else None)

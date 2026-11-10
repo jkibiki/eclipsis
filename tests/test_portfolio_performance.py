@@ -38,6 +38,25 @@ def test_performance_calculates_xirr_from_buys_and_ending_value_without_cash_ent
     assert annual["complete"] is True
 
 
+def test_performance_reports_missing_prices_for_rolling_and_annual_periods(db):
+    db.add_all([
+        PortfolioLedgerEvent(
+            event_type="BUY", symbol="PKO", broker="BOS", account_type="STANDARD",
+            quantity=1, unit_price=100, currency="PLN", fx_rate_to_base=1,
+            occurred_at=datetime(2024, 1, 2),
+        ),
+        Instrument(symbol="PKO", name="PKO", asset_type="STOCK", currency="PLN"),
+    ])
+    db.commit()
+
+    report = portfolio_performance(db, as_of=date(2024, 12, 31))
+
+    for period in (report["rolling_365_days"], report["annual"][0]):
+        assert period["complete"] is False
+        assert period["xirr"] is None
+        assert period["missing_prices_or_fx"] == ["PKO"]
+
+
 def test_performance_treats_sell_and_dividend_as_proceeds(db):
     db.add_all([
         PortfolioLedgerEvent(
