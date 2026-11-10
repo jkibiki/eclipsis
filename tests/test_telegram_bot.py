@@ -448,7 +448,11 @@ def test_daily_splits_final_quota_without_truncating_or_html(monkeypatch):
 def test_daily_is_listed_in_start_help():
     telegram = FakeTelegram()
     handle_message(telegram_message("/start"), 42, FakeBackend(), telegram)
-    assert "/daily [portfolio|watchlist|SYMBOL]" in telegram.messages[0][1]
+    assert "/daily" in telegram.messages[0][1]
+    assert (
+        "Argumenty dla /daily: portfolio, watchlist lub SYMBOL."
+        in telegram.messages[0][1]
+    )
 
 
 @pytest.mark.parametrize("text", ["/daily portfolio AAA", "/daily AAA BBB"])
