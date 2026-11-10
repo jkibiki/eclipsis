@@ -36,6 +36,7 @@ from prices.service import (
     refresh_prices,
     refresh_now,
     refresh_yesterday,
+    tracked_symbols,
 )
 
 
@@ -340,6 +341,32 @@ def add_tracked(db: Session) -> None:
         ]
     )
     db.commit()
+
+
+def test_tracked_symbols_include_legacy_positions_missing_from_ledger(db: Session) -> None:
+    db.add_all([
+        Portfolio(symbol="PKO", quantity=Decimal("10"), avg_purchase_price=Decimal("50"), currency="PLN"),
+        Portfolio(symbol="PZU", quantity=Decimal("20"), avg_purchase_price=Decimal("40"), currency="PLN"),
+        Portfolio(symbol="SOLD", quantity=Decimal("5"), avg_purchase_price=Decimal("10"), currency="PLN"),
+        PortfolioLedgerEvent(
+            event_type="BUY", symbol="OPEN", broker="MBANK", account_type="STANDARD",
+            quantity=1, unit_price=10, currency="PLN", fx_rate_to_base=1,
+            occurred_at=datetime(2026, 11, 10),
+        ),
+        PortfolioLedgerEvent(
+            event_type="BUY", symbol="SOLD", broker="MBANK", account_type="STANDARD",
+            quantity=5, unit_price=10, currency="PLN", fx_rate_to_base=1,
+            occurred_at=datetime(2026, 11, 8),
+        ),
+        PortfolioLedgerEvent(
+            event_type="SELL", symbol="SOLD", broker="MBANK", account_type="STANDARD",
+            quantity=5, unit_price=11, currency="PLN", fx_rate_to_base=1,
+            occurred_at=datetime(2026, 11, 9),
+        ),
+    ])
+    db.commit()
+
+    assert tracked_symbols(db) == ["OPEN", "PKO", "PZU"]
 
 
 def test_refresh_stores_prices_and_fx_rates(db: Session) -> None:
