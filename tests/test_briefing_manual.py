@@ -471,6 +471,47 @@ def test_manual_preview_is_read_only_and_reports_missing_catalog(db):
     assert not db.scalars(select(Instrument)).all()
 
 
+@pytest.mark.parametrize("source_symbol,catalog_symbol,asset_type,currency", [
+    ("100D.UK", "100D.L", "ETF", "GBP"),
+    ("ETFBDIVPL.PL", "ETFBDIVPL.WA", "ETF", "PLN"),
+    ("ETFBW20TR.PL", "ETFBW20TR.WA", "ETF", "PLN"),
+    ("PKOBP", "PKO.WA", "STOCK", "PLN"),
+    ("PZU", "PZU.WA", "STOCK", "PLN"),
+    ("X7PS.DE", "X7PS.MI", "ETF", "EUR"),
+])
+def test_inspect_targets_resolves_registered_symbol_aliases(
+    db, source_symbol, catalog_symbol, asset_type, currency,
+):
+    instrument = Instrument(
+        symbol=catalog_symbol, name=catalog_symbol, asset_type=asset_type, currency=currency,
+    )
+    db.add(instrument)
+    add_ledger_holding(db, source_symbol)
+    db.commit()
+
+    target, = inspect_targets(db, selection="portfolio")
+
+    assert target == {
+        "symbol": source_symbol, "reasons": ["portfolio"], "instrument_id": instrument.id,
+    }
+
+
+@pytest.mark.parametrize("cadence", ["daily", "weekly"])
+def test_manual_run_researches_alias_with_catalog_instrument(db, session_factory, cadence):
+    db.add(Instrument(symbol="100D.L", name="FTSE 100 ETF", asset_type="ETF", currency="GBP"))
+    add_ledger_holding(db, "100D.UK", currency="GBP")
+    db.commit()
+    engine = ResearchEngine(content())
+
+    result = run_manual_briefing(
+        session_factory, lambda: engine, as_of=AS_OF, selection="portfolio", cadence=cadence,
+    )
+
+    assert result["targets"][0]["symbol"] == "100D.UK"
+    assert len(engine.questions) == 1
+    assert json.loads(engine.questions[0].rsplit("\n", 1)[1])["context"]["symbol"] == "100D.L"
+
+
 def test_manual_run_records_two_notes_and_digest_without_portfolio_mutation(db, session_factory):
     seed_targets(db)
     fake = ResearchEngine(content())

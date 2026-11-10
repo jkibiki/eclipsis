@@ -43,12 +43,17 @@ Na zadanie operatora dostepne sa w prywatnym Telegramie:
 - `/daily SYMBOL` — jeden instrument z portfolio lub watchlisty, np. `/daily VWCE.DE`.
 
 Nazwy zakresow i symbole nie rozrozniaja wielkosci liter; symbole sa dopasowywane
-dokladnie, bez zgadywania sufiksow, gield ani metadanych. Jeden symbol w obu
-listach oznacza jedno wywolanie. Pusta wybrana lista daje jawny blad; pelny
+dokladnie do portfolio/watchlisty, bez zgadywania przy wyborze. Przy powiazaniu
+z katalogiem runner stosuje jawne aliasy `100D.UK` -> `100D.L`,
+`ETFBDIVPL.PL` -> `ETFBDIVPL.WA`, `ETFBW20TR.PL` -> `ETFBW20TR.WA`,
+`PKOBP` -> `PKO.WA`, `PZU` -> `PZU.WA` i `X7PS.DE` -> `X7PS.MI`.
+Research korzysta z metadanych kanonicznego wpisu; historia ledgera nie jest
+przepisywana. Nieznany symbol lub brak katalogu daje instrukcje rejestracji
+przed wywolaniem AI. Jeden symbol w obu listach oznacza jedno wywolanie.
+Pusta wybrana lista daje jawny blad; pelny
 `/daily` moze korzystac z jednej niepustej listy, jesli druga jest pusta.
 Symbol tylko w katalogu wymaga najpierw dodania do portfolio lub watchlisty:
 obecny kontrakt zapisu wymaga rzeczywistego powodu wlaczenia do briefingu.
-Nieznany symbol lub brak katalogu daje instrukcje rejestracji przed wywolaniem AI.
 
 Nie ma harmonogramu. Po autoryzacji bot potwierdza start, uruchamia
 ten sam runner i wysyla notatki per instrument. Komenda wymusza tylko Lite

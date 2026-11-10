@@ -22,6 +22,16 @@ from services.portfolio_ledger import summarize_ledger
 from services.time_display import format_warsaw_iso_minute
 
 
+CATALOG_SYMBOL_ALIASES = {
+    "100D.UK": "100D.L",
+    "ETFBDIVPL.PL": "ETFBDIVPL.WA",
+    "ETFBW20TR.PL": "ETFBW20TR.WA",
+    "PKOBP": "PKO.WA",
+    "PZU": "PZU.WA",
+    "X7PS.DE": "X7PS.MI",
+}
+
+
 def inspect_targets(session, *, selection=None):
     scope = selection.strip().lower() if selection is not None else "portfolio_watchlist"
     symbol = None
@@ -48,13 +58,24 @@ def inspect_targets(session, *, selection=None):
                 raise ValueError(f"Missing catalog: {symbol}. Register via POST /instruments first")
             raise ValueError(f"{symbol}: add to /portfolio or /watchlist first; catalog-only daily is not supported")
         raise ValueError(f"No instruments selected for {scope}; add entries before running /daily")
+    catalog_symbols = {
+        candidate
+        for symbol in targets
+        for candidate in (symbol, CATALOG_SYMBOL_ALIASES.get(symbol, symbol))
+    }
     instruments = {row.symbol: row for row in session.scalars(
-        select(Instrument).where(Instrument.symbol.in_(targets)),
+        select(Instrument).where(Instrument.symbol.in_(catalog_symbols)),
     )}
-    return [{
-        "symbol": symbol, "reasons": reasons,
-        "instrument_id": instruments[symbol].id if symbol in instruments else None,
-    } for symbol, reasons in targets.items()]
+    result = []
+    for symbol, reasons in targets.items():
+        instrument = instruments.get(symbol)
+        if instrument is None and symbol in CATALOG_SYMBOL_ALIASES:
+            instrument = instruments.get(CATALOG_SYMBOL_ALIASES[symbol])
+        result.append({
+            "symbol": symbol, "reasons": reasons,
+            "instrument_id": instrument.id if instrument is not None else None,
+        })
+    return result
 
 
 def run_manual_briefing(session_factory, engine_factory, *, as_of, registrations=None,

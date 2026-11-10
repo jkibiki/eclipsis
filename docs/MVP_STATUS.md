@@ -2,6 +2,12 @@
 
 Ostatnia aktualizacja: 2026-11-10.
 
+- 2026-11-10: lokalna poprawka `/daily` i `/weekly`: jawne aliasy symboli
+  portfolio/watchlisty wskazuja na istniejace kanoniczne wpisy katalogu bez
+  przepisywania historii ledgera (m.in. `100D.UK` -> `100D.L` i
+  `ETFBDIVPL.PL` -> `ETFBDIVPL.WA`). Testy briefingu: 96 passed; brak
+  wdrozenia na Pi, wiec produkcyjny bot nadal wymaga tej poprawki.
+
 - 2026-11-10: poprawiono ręczne briefingi LLM. `/daily` obejmuje wczoraj
   od lokalnej północy oraz dziś do `as_of`, rozdzielając ustalenia obu dni.
   Dodano ręczne `/weekly`: bieżący tydzień ISO do chwili uruchomienia plus
