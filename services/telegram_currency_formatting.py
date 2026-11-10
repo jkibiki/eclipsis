@@ -169,16 +169,25 @@ def _format_portfolio_performance_report(payload: dict[str, Any], kind: str) -> 
     base = _clean_text(payload.get("base_currency") or "PLN", 3)
     if kind == "results-365":
         period = payload.get("rolling_365_days") or {}
+        rows = [
+            (
+                "Okres",
+                f"{_clean_text(period.get('start') or '—', 10)} – "
+                f"{_clean_text(period.get('end') or '—', 10)}",
+            ),
+            (
+                "Portfel",
+                f"{_performance_amount(period.get('value_start'), currency=True)} → "
+                f"{_performance_amount(period.get('value_end'), currency=True)}",
+            ),
+            ("Wpłaty", _performance_amount(period.get("deposits"), currency=True)),
+            ("Wypłaty", _performance_amount(period.get("withdrawals"), currency=True)),
+            ("Wynik", _performance_amount(period.get("net_result"), currency=True)),
+            ("XIRR", _performance_percent(period.get("xirr"))),
+        ]
         lines = [
             f"Wynik · 365 dni · {base}",
-            f"Okres: {_clean_text(period.get('start') or '—', 10)} – "
-            f"{_clean_text(period.get('end') or '—', 10)}",
-            f"Portfel: {_performance_amount(period.get('value_start'), currency=True)} → "
-            f"{_performance_amount(period.get('value_end'), currency=True)}",
-            f"Wpłaty: {_performance_amount(period.get('deposits'), currency=True)}",
-            f"Wypłaty: {_performance_amount(period.get('withdrawals'), currency=True)}",
-            f"Wynik: {_performance_amount(period.get('net_result'), currency=True)}",
-            f"XIRR: {_performance_percent(period.get('xirr'))}",
+            _aligned_table(("Metryka", "Wartość"), rows),
         ]
         if not period.get("complete", False):
             lines.append("⚠ Brak pełnej wyceny cen lub FX; wynik i XIRR mogą być niepełne.")

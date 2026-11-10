@@ -212,7 +212,8 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
         assert "UTC" not in answer
     elif kind == "performance-365":
         assert "Wynik · 365 dni" in answer
-        assert "Wpłaty:" in answer and "XIRR:" in answer
+        assert "Metryka" in answer and "Wartość" in answer
+        assert "Wpłaty" in answer and "XIRR" in answer
         assert "1 000 zł → 1 200 zł" in answer
         assert "8,0%" in answer
     elif kind == "performance-yearly":
@@ -227,6 +228,26 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
     assert all(markup is None for markup in telegram.markups)
     assert telegram.parse_modes[-1] == "HTML"
     assert all(mode is None for mode in telegram.parse_modes[:-1])
+
+
+def test_365_performance_report_uses_two_column_table():
+    payload = {
+        "base_currency": "PLN",
+        "rolling_365_days": {
+            "start": "2025-11-10", "end": "2026-11-10",
+            "value_start": "48804.95", "value_end": "124843.85",
+            "deposits": "190094", "withdrawals": "137191",
+            "net_result": "24512", "xirr": "0.28068", "complete": True,
+        },
+    }
+
+    answer = _format_portfolio_performance_report(payload, "results-365")
+    lines = answer.splitlines()
+
+    assert lines[1].split() == ["Metryka", "Wartość"]
+    assert lines[3].split(maxsplit=1) == ["Okres", "2025-11-10 – 2026-11-10"]
+    assert lines[4].split(maxsplit=1) == ["Portfel", "48 805 zł → 124 844 zł"]
+    assert all(len(line.split(maxsplit=1)) == 2 for line in lines[3:9])
 
 
 def test_yearly_performance_report_is_one_table_with_all_totals():
