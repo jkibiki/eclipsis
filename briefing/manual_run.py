@@ -12,10 +12,11 @@ from briefing.manual_research import MODEL, PROMPT_VERSION, ManualInstrumentRese
 from briefing.pipeline import BriefingPipeline
 from briefing.repository import BriefingRepository, utc_naive
 from briefing.storage_schemas import BriefingPayload, IncludedInstrument
-from models import Briefing, GeminiUsageEvent, Instrument, Portfolio, WatchedInstrument
+from models import Briefing, GeminiUsageEvent, Instrument, PortfolioLedgerEvent, WatchedInstrument
 from schemas import SYMBOL_PATTERN
 from services.llm.usage_ledger import GeminiUsageLedger
 from services.logging_config import get_logger, request_id
+from services.portfolio_ledger import summarize_ledger
 from services.time_display import format_warsaw_iso_minute
 
 
@@ -27,14 +28,18 @@ def inspect_targets(session, *, selection=None):
         if len(symbol) > 20 or not re.fullmatch(SYMBOL_PATTERN, symbol):
             raise ValueError("Invalid daily symbol; use e.g. VWCE.DE or EUR/PLN")
     targets = {}
-    for reason, model in (("portfolio", Portfolio), ("watchlist", WatchedInstrument)):
-        if symbol is None and scope not in {reason, "portfolio_watchlist"}:
-            continue
-        query = select(model.symbol).order_by(model.symbol)
+    if scope in {"portfolio", "portfolio_watchlist"} or symbol is not None:
+        ledger_positions = summarize_ledger(session.scalars(select(PortfolioLedgerEvent))).positions
+        for position in ledger_positions:
+            if position.quantity <= 0 or (symbol is not None and position.symbol != symbol):
+                continue
+            targets.setdefault(position.symbol, []).append("portfolio")
+    if scope in {"watchlist", "portfolio_watchlist"} or symbol is not None:
+        query = select(WatchedInstrument.symbol).order_by(WatchedInstrument.symbol)
         if symbol is not None:
-            query = query.where(model.symbol == symbol)
+            query = query.where(WatchedInstrument.symbol == symbol)
         for target_symbol in session.scalars(query):
-            targets.setdefault(target_symbol, []).append(reason)
+            targets.setdefault(target_symbol, []).append("watchlist")
     if not targets:
         if symbol is not None:
             if session.scalar(select(Instrument.id).where(Instrument.symbol == symbol)) is None:

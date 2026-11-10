@@ -16,11 +16,20 @@ from services.llm.base import ServiceError
 from services.llm.gemini_api_service import GeminiAPIWebSearchEngine
 from services.llm.usage_ledger import current_search_purpose
 from services.telegram_formatting import escape_markdown, format_ask_messages
-from models import Briefing, Instrument, Portfolio, WatchedInstrument
+from models import Briefing, Instrument, PortfolioLedgerEvent, WatchedInstrument
 from sqlalchemy import select
 
 
 AS_OF = datetime(2026, 10, 17, 15, tzinfo=timezone.utc)
+
+
+def add_ledger_holding(db, symbol, quantity=1, unit_price=1, currency="PLN"):
+    db.add(PortfolioLedgerEvent(
+        event_type="BUY", symbol=symbol, broker="MBANK", account_type="STANDARD",
+        quantity=quantity, unit_price=unit_price, currency=currency,
+        fx_rate_to_base=1 if currency == "PLN" else 4.3,
+        occurred_at=AS_OF.replace(tzinfo=None),
+    ))
 
 
 def content():
@@ -112,8 +121,8 @@ def test_named_briefing_delivery_and_digest_keep_identity_and_limits(
 ):
     db.add_all([
         Instrument(symbol=symbol, name=name, asset_type="STOCK", currency="USD"),
-        Portfolio(symbol=symbol, quantity=1, avg_purchase_price=1, currency="USD"),
     ])
+    add_ledger_holding(db, symbol, currency="USD")
     db.commit()
     answer = "Preserved research & < > 😀 " * 600
     result = run_manual_briefing(
@@ -161,8 +170,8 @@ def test_named_briefing_delivery_and_digest_keep_identity_and_limits(
 def test_delivery_formats_briefing_layout_but_stores_raw_answer(db, session_factory):
     db.add_all([
         Instrument(symbol="AAPL", name="Apple", asset_type="STOCK", currency="USD"),
-        Portfolio(symbol="AAPL", quantity=1, avg_purchase_price=1, currency="USD"),
     ])
+    add_ledger_holding(db, "AAPL", currency="USD")
     db.commit()
     answer = "AAPL spadł o 2%.\n\nRyzyka:\n* Status: krytyczne dane makro\n- Wysoka zmienność"
     result = run_manual_briefing(
@@ -181,8 +190,8 @@ def test_daily_and_weekly_digest_render_instrument_names_as_literal_data(db, ses
     name = 'Apple & **[issuer](https://example.com)** <b>`'
     db.add_all([
         Instrument(symbol="AAPL", name=name, asset_type="STOCK", currency="USD"),
-        Portfolio(symbol="AAPL", quantity=1, avg_purchase_price=1, currency="USD"),
     ])
+    add_ledger_holding(db, "AAPL", currency="USD")
     db.commit()
     run_manual_briefing(session_factory, lambda: Engine(content()), as_of=AS_OF)
     pipeline = BriefingPipeline(BriefingRepository(db))
@@ -373,7 +382,7 @@ def test_manual_calendar_windows_respect_warsaw_dst(date, expected_hours):
 
 
 def seed_targets(db, same_symbol=False):
-    db.add(Portfolio(symbol="AAA", quantity=136, avg_purchase_price="38.99", currency="PLN"))
+    add_ledger_holding(db, "AAA", 136, "38.99")
     db.add(WatchedInstrument(symbol="AAA" if same_symbol else "BBB"))
     db.commit()
 
@@ -405,8 +414,8 @@ def test_manual_run_records_two_notes_and_digest_without_portfolio_mutation(db, 
     assert result["status"] == "partial"
     assert "https://example.com/report" in result["preview"]
     db.expire_all()
-    assert db.scalar(select(Portfolio.quantity)) == 136
-    assert str(db.scalar(select(Portfolio.avg_purchase_price))) == "38.9900"
+    assert db.scalar(select(PortfolioLedgerEvent.quantity)) == 136
+    assert str(db.scalar(select(PortfolioLedgerEvent.unit_price))) == "38.99000000"
     assert db.scalar(select(WatchedInstrument.symbol)) == "BBB"
     digest = db.get(Briefing, result["daily_digest_id"])
     assert set(digest.payload["source_briefing_ids"]) == set(result["note_ids"])
@@ -437,7 +446,7 @@ def test_manual_run_missing_catalog_blocks_before_engine_creation(db, session_fa
 
 
 def test_manual_run_full_selection_allows_empty_watchlist(db, session_factory):
-    db.add(Portfolio(symbol="AAA", quantity=1, avg_purchase_price=1))
+    add_ledger_holding(db, "AAA")
     db.commit()
     fake = ResearchEngine(content())
     result = run_manual_briefing(session_factory, lambda: fake, as_of=AS_OF,
@@ -454,9 +463,9 @@ def test_manual_run_full_selection_allows_empty_watchlist(db, session_factory):
 def test_manual_selection_supports_multiple_entries_and_exact_scopes(db, selection, expected):
     seed_targets(db)
     db.add_all([
-        Portfolio(symbol="CCC", quantity=1, avg_purchase_price=1),
         WatchedInstrument(symbol="CCC"),
     ])
+    add_ledger_holding(db, "CCC")
     db.commit()
     targets = inspect_targets(db, selection=selection)
     assert [(target["symbol"], target["reasons"]) for target in targets] == expected
@@ -487,16 +496,18 @@ def test_manual_scoped_run_only_researches_and_delivers_selected_instruments(
     db.expire_all()
     assert db.get(Briefing, result["daily_digest_id"]).scope_type == scope
     assert {row.symbol for row in db.scalars(select(Instrument))} == set(expected)
-    assert db.scalar(select(Portfolio.quantity)) == 136
+    assert db.scalar(select(PortfolioLedgerEvent.quantity).where(
+        PortfolioLedgerEvent.symbol == "AAA"
+    )) == 136
     assert db.scalar(select(WatchedInstrument.symbol)) == "BBB"
 
 
 def test_manual_full_run_researches_every_unique_symbol_once(db, session_factory):
     seed_targets(db)
     db.add_all([
-        Portfolio(symbol="CCC", quantity=1, avg_purchase_price=1),
         WatchedInstrument(symbol="CCC"),
     ])
+    add_ledger_holding(db, "CCC")
     db.commit()
     fake = ResearchEngine(content())
     result = run_manual_briefing(
@@ -543,8 +554,12 @@ def test_manual_membership_recheck_uses_the_same_selection(
     class MutatingResearch(ResearchEngine):
         def ask(self, question):
             with session_factory() as session:
-                session.add(Portfolio(symbol="CCC", quantity=1, avg_purchase_price=1)
-                            if selected_scope_changed else WatchedInstrument(symbol="CCC"))
+                session.add(PortfolioLedgerEvent(
+                    event_type="BUY", symbol="CCC", broker="MBANK",
+                    account_type="STANDARD", quantity=1, unit_price=1,
+                    currency="PLN", fx_rate_to_base=1,
+                    occurred_at=AS_OF.replace(tzinfo=None),
+                ) if selected_scope_changed else WatchedInstrument(symbol="CCC"))
                 session.commit()
             return super().ask(question)
 
@@ -573,7 +588,7 @@ def test_manual_empty_selection_blocks_before_engine_creation(db, session_factor
 
 @pytest.mark.parametrize("selection", ["AAA", "watchlist"])
 def test_manual_empty_requested_scope_is_not_replaced_by_other_scope(db, session_factory, selection):
-    db.add(Portfolio(symbol="BBB", quantity=1, avg_purchase_price=1))
+    add_ledger_holding(db, "BBB")
     db.commit()
     with pytest.raises(ValueError, match="Missing catalog|No instruments selected"):
         run_manual_briefing(session_factory, lambda: pytest.fail("No generation"),
@@ -596,7 +611,7 @@ def test_manual_ticker_errors_are_explicit_and_block_before_generation(
         run_manual_briefing(session_factory, lambda: pytest.fail("No generation"),
                             as_of=AS_OF, selection=symbol)
     assert not db.scalars(select(Briefing)).all()
-    assert not db.scalars(select(Portfolio)).all()
+    assert not db.scalars(select(PortfolioLedgerEvent)).all()
     assert not db.scalars(select(WatchedInstrument)).all()
 
 

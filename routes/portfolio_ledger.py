@@ -16,7 +16,10 @@ from schemas import (
     AnnualTaxListResponse,
     PortfolioPerformanceResponse,
 )
-from services.fx_reports import WeeklyResultsReport, ledger_weekly_results
+from services.fx_reports import (
+    CurrencyReport, WeeklyResultsReport, currency_exposure, fx_impact,
+    ledger_weekly_results,
+)
 from logging_config import get_logger
 from services.portfolio_ledger import append_events, summarize_ledger
 from services.portfolio_performance import portfolio_performance
@@ -104,6 +107,16 @@ def get_ledger_summary(
     db: Session = Depends(get_db),
 ) -> LedgerSummaryResponse:
     return summarize_ledger(_ordered_events(db, broker=broker, account_type=account_type))
+
+
+@router.get("/fx-impact", response_model=CurrencyReport)
+def get_ledger_fx_impact(db: Session = Depends(get_db)) -> CurrencyReport:
+    return fx_impact(db)
+
+
+@router.get("/currency-exposure", response_model=CurrencyReport)
+def get_ledger_currency_exposure(db: Session = Depends(get_db)) -> CurrencyReport:
+    return currency_exposure(db)
 
 
 @router.get("/results", response_model=WeeklyResultsReport)

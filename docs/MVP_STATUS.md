@@ -2,12 +2,16 @@
 
 Ostatnia aktualizacja: 2026-11-10.
 
-- 2026-11-10: lokalnie dodano rejestrację menu Telegram przez `setMyCommands`;
-  komendy z myślnikami mają aliasy z podkreślnikami, dotychczasowe aliasy
-  pozostają obsługiwane, a `/start` wyświetla komendy w osobnych wierszach.
-  Testy Telegrama: 398 passed. Workflow regresja: 469 passed, 1 failed;
-  test używa na Windows niedozwolonej nazwy pliku z newline. Zmiana
-  lokalna; wdrożenie wymaga commit/push i restartu usługi.
+- 2026-11-10: migracja ścieżek runtime Telegram/daily/refresh na ledger.
+  `/portfolio`, FX, exposure, weekly-ledger i performance bazują na
+  `portfolio_ledger_events`; `/results` usunięto z Telegrama, „wyniki” kierują
+  do `/results-ledger`. BUY/SELL są append-only i potwierdzane; broker/rachunek
+  jest wymagany, chyba że jest jednoznaczny z aktywnej pozycji. Zmiana ilości
+  staje się BUY/SELL różnicy, a zdjęcie pozycji wymaga ceny SELL. Testy
+  przekrojowe Telegram/actions/aliases/prices/performance/FX/daily: 843 passed.
+  Pełny run Windows wcześniej miał 11 środowiskowych faili w testach CI/deploy/preview
+  (newline w ścieżce i POSIX shell fixtures); zmienione moduły są zielone. Nie commitowano
+  ani nie wdrażano; legacy backend routes/model pozostają dla kompatybilności.
 
 - 2026-11-10: odtworzono i zapisano 42 dywidendy MBANK STANDARD dla 12
   instrumentów na podstawie historii transakcji, ilości na dzień prawa i

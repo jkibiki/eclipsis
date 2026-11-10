@@ -727,30 +727,40 @@ def _format_portfolio_report(
     name_width = _FX_NAME_WIDTH - 1
     for item in shown:
         symbol = _clean_text(item.get("symbol") or "?", 20)
-        currency = _clean_text(item.get("currency") or "?", 3)
         quote = quotes.get(symbol) or {}
+        currency = _clean_text(
+            quote.get("currency") or item.get("currency") or "?", 3,
+        )
         name = _report_position_name(item)
         if len(name) > name_width:
             name = name[: name_width - 1].rstrip() + "…"
+        broker = _clean_text(item.get("broker") or "—", 12)
+        account = _clean_text(item.get("account_type") or "—", 8)
         quantity = _portfolio_amount(item.get("quantity"), places=4)
-        average = _portfolio_amount(item.get("avg_purchase_price"))
+        cost_basis = _portfolio_amount(item.get("cost_basis_base"), places=2)
         price = quote.get("display") or "—"
         mark = "✅" if quote.get("fresh") else "❌"
         fetched_at = quote.get("fetched_at")
         if isinstance(fetched_at, datetime):
             fetched_times.append(fetched_at)
-        table_rows.append((currency, name, quantity, average, price, mark))
+        table_rows.append((name, broker, account, currency, quantity, cost_basis, price, mark))
 
     widths = (
         name_width,
+        max(6, *(len(row[1]) for row in table_rows), len("Broker")),
+        max(5, *(len(row[2]) for row in table_rows), len("Rach.")),
         3,
-        max(5, *(len(row[2]) for row in table_rows), len("Ilość")),
-        max(6, *(len(row[3]) for row in table_rows), len("Średnia")),
-        max(6, *(len(row[4]) for row in table_rows), len("Cena")),
+        max(5, *(len(row[4]) for row in table_rows), len("Ilość")),
+        max(9, *(len(row[5]) for row in table_rows), len("Koszt PLN")),
+        max(6, *(len(row[6]) for row in table_rows), len("Cena")),
         2,
     )
-    header = _fx_table_row("Nazwa", ("Wal", "Ilość", "Średnia", "Cena", ""), widths)
-    separator = _fx_table_row("-" * widths[0], tuple("-" * width for width in widths[1:]), widths)
+    header = _fx_table_row(
+        "Nazwa", ("Broker", "Rach.", "Wal", "Ilość", "Koszt PLN", "Cena", ""), widths,
+    )
+    separator = _fx_table_row(
+        "-" * widths[0], tuple("-" * width for width in widths[1:]), widths,
+    )
     if fetched_times:
         as_of = _format_notowanie(max(fetched_times))
     else:
@@ -767,10 +777,10 @@ def _format_portfolio_report(
     ]
     ordered = sorted(
         table_rows,
-        key=lambda row: (row[0] == "PLN", row[0] == "?", row[0], row[1].casefold()),
+        key=lambda row: (row[3] == "PLN", row[3] == "?", row[3], row[0].casefold(), row[1]),
     )
-    for currency, name, quantity, average, price, mark in ordered:
-        lines.append(_fx_table_row(name, (currency, quantity, average, price, mark), widths))
+    for row in ordered:
+        lines.append(_fx_table_row(row[0], row[1:], widths))
     if len(shown) < total_count:
         lines.append("")
         lines.append(f"Pokazano {len(shown)} z {total_count} pozycji.")

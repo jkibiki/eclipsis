@@ -18,7 +18,7 @@ ALIASES = [
     ("pokaz quota", "/quota"),
     ("stan limitow api", "/quota"),
     ("podsumowanie walut", "/fx"),
-    ("wynik tygodnia", "/results"),
+    ("wynik tygodnia", "/results-ledger"),
     ("wyniki ledgera", "/results-ledger"),
     ("wyniki z ledgera", "/results-ledger"),
     ("wyniki inwestycji z ledgera", "/results-ledger"),
@@ -46,9 +46,9 @@ ALIASES = [
     ("pokaż mi portfel dziś", "/exposure"),
     ("pokaz mi portfel dzisiaj", "/exposure"),
     ("pokaż pozycje", "/exposure"),
-    ("podaj wyniki", "/results"),
-    ("wyniki tygodniowe", "/results"),
-    ("results", "/results"),
+    ("podaj wyniki", "/results-ledger"),
+    ("wyniki tygodniowe", "/results-ledger"),
+    ("results", "/results-ledger"),
     ("pokaz uzycie", "/quota"),
     ("pokaz limity", "/quota"),
     ("pokaza uzycue", "/quota"),
@@ -104,8 +104,6 @@ def test_aliases_route_to_read_only_handlers_without_mutation_or_llm(monkeypatch
         expected = ["refresh_now", "fx"]
     elif command == "/exposure":
         expected = ["exposure"]
-    elif command == "/results":
-        expected = ["results"]
     elif command == "/results-ledger":
         expected = ["ledger-results"]
     elif command in {"/results-365", "/results-yearly"}:

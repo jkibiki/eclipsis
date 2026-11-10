@@ -1,6 +1,7 @@
 import logging
 import json
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from types import SimpleNamespace
 
 import httpx
@@ -12,7 +13,9 @@ from prices.service import get_price_provider
 from services.llm import GeminiAPIWebSearchEngine, OllamaLLMService
 from services.error_handling import RetryPolicy
 from services.llm.base import ServiceError, ServiceTimeoutError
-from services.telegram_actions import IntentParser, prepare_plan
+from services.telegram_actions import (
+    Action, ActionPlan, Clarification, IntentParser, deterministic_plan, prepare_plan,
+)
 from telegram_bot import (
     BOT_COMMANDS, BackendClient, BackendError, Confirmations, Settings, TelegramApiError,
     TelegramClient,
@@ -43,8 +46,10 @@ class FakeBackend:
                 {
                     "symbol": "VWCE",
                     "quantity": "10.0000",
-                    "avg_purchase_price": "108.00",
+                    "cost_basis_base": "4320.00",
                     "currency": "EUR",
+                    "broker": "MBANK",
+                    "account_type": "STANDARD",
                 }
             ],
         }
@@ -283,7 +288,7 @@ def test_price_refresh_reports_empty_portfolio_or_missing_quotes(requested, refr
     ("watchlist.list", "/watchlist", {}),
     ("fx.impact", "/fx", {}),
     ("currency.exposure", "/exposure", {}),
-    ("portfolio.results", "/results", {}),
+    ("portfolio.results", "/results-ledger", {}),
     ("daily.run", "/daily", {}),
     ("daily.run", "/daily portfolio", {"selection": "portfolio"}),
     ("daily.run", "/daily watchlist", {"selection": "watchlist"}),
@@ -494,13 +499,17 @@ def test_daily_attempts_quota_even_after_telegram_transport_error(monkeypatch, s
 def test_daily_uses_real_runner_with_mocked_gemini_and_no_local_llm(
     monkeypatch, db, session_factory, command, symbols,
 ):
-    from models import Briefing, Instrument, Portfolio, WatchedInstrument
+    from models import Briefing, Instrument, PortfolioLedgerEvent, WatchedInstrument
     from sqlalchemy import select
 
     db.add_all([
         Instrument(symbol="AAA", name="First", asset_type="STOCK", currency="PLN"),
         Instrument(symbol="BBB", name="Second", asset_type="ETF", currency="EUR"),
-        Portfolio(symbol="AAA", quantity=1, avg_purchase_price=1),
+        PortfolioLedgerEvent(
+            event_type="BUY", symbol="AAA", broker="MBANK", account_type="STANDARD",
+            quantity=1, unit_price=1, currency="PLN", fx_rate_to_base=1,
+            occurred_at=datetime(2026, 11, 10),
+        ),
         WatchedInstrument(symbol="BBB"),
     ])
     db.commit()
@@ -710,7 +719,7 @@ def test_commands_cover_start_health_portfolio_and_watchlist():
     assert portfolio.startswith("<pre>") and portfolio.endswith("</pre>")
     assert "Portfel" in portfolio
     assert "VWCE" in portfolio
-    assert "10,0000" in portfolio and "108,00" in portfolio and "EUR" in portfolio
+    assert "10,0000" in portfolio and "4 320,00" in portfolio and "EUR" in portfolio
     assert "—" in portfolio
     assert "❌" in portfolio and "Notowanie:" in portfolio
     assert telegram.parse_modes[2] == "HTML"
@@ -944,8 +953,117 @@ def test_backend_client_rejects_malformed_list_contract():
         transport=httpx.MockTransport(lambda request: response),
     ) as client:
         backend = BackendClient("http://backend", client=client)
-        with pytest.raises(BackendError, match="nieprawidłową listę portfela"):
+        with pytest.raises(BackendError, match="nieprawidłowy ledger portfela"):
             backend.portfolio()
+
+
+def test_backend_client_portfolio_reads_active_positions_from_ledger():
+    payload = {
+        "base_currency": "PLN", "as_of": "2026-11-10T12:00:00Z", "positions": [
+            {
+                "symbol": "PKO", "broker": "MBANK", "account_type": "STANDARD",
+                "currency": "PLN", "quantity": "5", "cost_basis_base": "250",
+                "realized_gain_base": "0", "dividends_net_base": "0", "fees_base": "0",
+                "commissions_base": "0", "fx_fees_base": "0", "taxes_base": "0",
+            },
+            {
+                "symbol": "OLD", "broker": "MBANK", "account_type": "STANDARD",
+                "currency": "PLN", "quantity": "0", "cost_basis_base": "0",
+                "realized_gain_base": "0", "dividends_net_base": "0", "fees_base": "0",
+                "commissions_base": "0", "fx_fees_base": "0", "taxes_base": "0",
+            },
+        ],
+    }
+
+    def respond(request):
+        assert request.url.path == "/portfolio-ledger/summary"
+        return httpx.Response(200, json=payload)
+
+    with httpx.Client(
+        base_url="http://backend", transport=httpx.MockTransport(respond),
+    ) as client:
+        portfolio = BackendClient("http://backend", client=client).portfolio()
+
+    assert portfolio["total"] == 1
+    assert portfolio["items"][0]["symbol"] == "PKO"
+    assert portfolio["items"][0]["cost_basis_base"] == "250"
+
+
+def test_backend_prepares_target_quantity_change_as_trade_delta():
+    backend = BackendClient("http://backend", client=httpx.Client(
+        base_url="http://backend", transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={})
+        ),
+    ))
+    backend.portfolio = lambda: {"items": [{
+        "symbol": "PKO", "broker": "MBANK", "account_type": "STANDARD",
+        "quantity": "5", "currency": "PLN",
+    }]}
+    backend.instruments = lambda: {"items": [{
+        "symbol": "PKO", "name": "PKO BP", "currency": "PLN",
+    }]}
+    backend.watchlist = lambda: {"items": []}
+
+    plan = backend.prepare_action_plan(
+        deterministic_plan("zmień ilość PKO w portfolio na 3 akcje po 52 PLN")
+    )
+
+    assert plan.actions[0].type == "portfolio_remove"
+    assert plan.actions[0].quantity == 2
+    assert plan.actions[0].avg_price == 52
+    assert plan.actions[0].broker == "MBANK"
+    assert plan.actions[0].account_type == "STANDARD"
+    backend.client.close()
+
+
+def test_backend_requires_broker_and_account_for_first_ledger_position():
+    backend = BackendClient("http://backend", client=httpx.Client(
+        base_url="http://backend", transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={})
+        ),
+    ))
+    backend.portfolio = lambda: {"items": []}
+    backend.instruments = lambda: {"items": [{
+        "symbol": "PKO", "name": "PKO BP", "currency": "PLN",
+    }]}
+    backend.watchlist = lambda: {"items": []}
+
+    with pytest.raises(Clarification, match="podaj brokera i typ rachunku"):
+        backend.prepare_action_plan(deterministic_plan("kupiłem 5 akcji PKO po 52 PLN"))
+    backend.client.close()
+
+
+def test_backend_executes_foreign_trade_as_ledger_event_with_fx_rate():
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        if request.url.path == "/instruments/EUR/PLN/prices":
+            return httpx.Response(200, json={"latest": {"price": "4.3"}})
+        assert request.url.path == "/portfolio-ledger/events"
+        assert request.method == "POST"
+        return httpx.Response(201, json={})
+
+    with httpx.Client(
+        base_url="http://backend", transport=httpx.MockTransport(respond),
+    ) as client:
+        backend = BackendClient("http://backend", client=client)
+        action = Action(
+            type="portfolio_add", instrument_query="VWCE", symbol="VWCE",
+            quantity=Decimal("2"), avg_price=Decimal("100"), currency="EUR", broker="MBANK",
+            account_type="STANDARD",
+        )
+        backend.execute_action_plan(ActionPlan(
+            confidence=1, actions=(action,), missing_fields=(), needs_confirmation=True,
+        ))
+
+    payload = json.loads(requests[-1].content)
+    assert payload["event_type"] == "BUY"
+    assert payload["symbol"] == "VWCE"
+    assert payload["unit_price"] == "100"
+    assert payload["fx_rate_to_base"] == "4.3"
+    assert payload["broker"] == "MBANK"
+    assert payload["account_type"] == "STANDARD"
 
 
 def callback_for(pending, decision="confirm", user_id=42, chat_id=100, chat_type="private"):
@@ -1191,22 +1309,28 @@ def test_portfolio_report_uses_fx_style_names_table_and_html():
                 "name": "Powszechny Zakład",
                 "asset_type": "STOCK",
                 "quantity": "5",
-                "avg_purchase_price": "50",
+                "cost_basis_base": "250",
                 "currency": "PLN",
+                "broker": "BOSSA",
+                "account_type": "STANDARD",
             },
             {
                 "symbol": "VWCE",
                 "name": "Vanguard FTSE All-World UCITS ETF Acc",
                 "quantity": "10.0000",
-                "avg_purchase_price": "108.00",
+                "cost_basis_base": "4320.00",
                 "currency": "EUR",
+                "broker": "MBANK",
+                "account_type": "STANDARD",
             },
             {
                 "symbol": "SXE",
                 "name": "Invesco STOXX Europe 600 EMU UCITS ETF",
                 "quantity": "2",
-                "avg_purchase_price": "80",
+                "cost_basis_base": "640",
                 "currency": "EUR",
+                "broker": "XTB",
+                "account_type": "STANDARD",
             },
         ],
     })
@@ -1240,7 +1364,7 @@ def test_portfolio_report_uses_fx_style_names_table_and_html():
     assert answer == _build_portfolio_report(backend, backend.portfolio())
     assert answer.splitlines()[0] == "Portfel"
     assert "Nazwa" in answer and "Wal" in answer and "Ilość" in answer
-    assert "Średnia" in answer and "Cena" in answer
+    assert "Broker" in answer and "Rach." in answer and "Koszt PLN" in answer and "Cena" in answer
     from services.time_display import format_warsaw
     assert "Notowanie:" in answer and format_warsaw(fetched) in answer
     assert format_warsaw(quoted) not in answer
@@ -1251,7 +1375,7 @@ def test_portfolio_report_uses_fx_style_names_table_and_html():
     assert "VWCE" not in answer
     assert "PKO" in answer and "Powszechny" not in answer
     assert "123,45" in answer and "123,45 EUR" not in answer
-    assert "10,0000" in answer and "108,00" in answer and "108,00 EUR" not in answer
+    assert "10,0000" in answer and "4 320,00" in answer and "108,00" not in answer
     assert answer.count("✅") >= 2
     assert "❌" in answer
     # EUR names before PLN ticker.

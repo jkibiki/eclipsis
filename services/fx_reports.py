@@ -14,6 +14,7 @@ from models import (
 )
 from prices.fx import ensure_fx_pairs, instrument_currencies
 from prices.service import latest_price
+from services.portfolio_ledger import summarize_ledger
 
 
 class Amounts(BaseModel):
@@ -195,7 +196,7 @@ class DailyQuotes(StoredQuotes):
 
 
 def _daily_fx_rates(db: Session) -> list[DailyFxRate]:
-    holdings = {row.symbol: row for row in db.scalars(select(Portfolio))}
+    holdings = _ledger_holdings(db)
     active = set(holdings) | set(db.scalars(select(WatchedInstrument.symbol)))
     instruments = {
         row.symbol: row for row in db.scalars(
@@ -248,6 +249,34 @@ def _daily_fx_rates(db: Session) -> list[DailyFxRate]:
     return rates
 
 
+@dataclass(frozen=True)
+class LedgerHolding:
+    symbol: str
+    quantity: Decimal
+    currency: str
+    cost_basis_base: Decimal
+
+
+def _ledger_holdings(db: Session) -> dict[str, LedgerHolding]:
+    events = list(db.scalars(select(PortfolioLedgerEvent).order_by(
+        PortfolioLedgerEvent.occurred_at, PortfolioLedgerEvent.id,
+    )))
+    positions = summarize_ledger(events).positions
+    grouped: dict[str, LedgerHolding] = {}
+    for position in positions:
+        if position.quantity <= 0:
+            continue
+        current = grouped.get(position.symbol)
+        grouped[position.symbol] = LedgerHolding(
+            symbol=position.symbol,
+            quantity=position.quantity + (current.quantity if current else Decimal(0)),
+            currency=position.currency,
+            cost_basis_base=position.cost_basis_base
+            + (current.cost_basis_base if current else Decimal(0)),
+        )
+    return grouped
+
+
 def _period_fx_rates(
     quotes: StoredQuotes, pairs: list[str], start: datetime | None, end: datetime | None,
 ) -> list[PeriodFxRate]:
@@ -286,32 +315,15 @@ def _holding_quote_days(db: Session, symbols: list[str]) -> list[date]:
     ]
 
 
-def _position_cost_pln(
-    quotes: StoredQuotes,
-    holding: Portfolio,
-    at: datetime,
-    missing: set[str],
-) -> Decimal | None:
-    """Cost basis in PLN from quantity × avg purchase price × FX at valuation day."""
-    if Decimal(holding.avg_purchase_price) < 0:
-        return None
-    cost_currency = holding.currency or "PLN"
-    rate, _, missing_pairs = quotes.rate(cost_currency, at)
-    missing.update(missing_pairs)
-    if rate is None:
-        return None
-    return Decimal(holding.quantity) * Decimal(holding.avg_purchase_price) * rate
-
-
 def _report(db: Session, impact: bool) -> CurrencyReport:
-    holdings = list(db.scalars(select(Portfolio).order_by(Portfolio.symbol)))
+    holdings = sorted(_ledger_holdings(db).values(), key=lambda row: row.symbol)
     instruments = {
         row.symbol: row for row in db.scalars(
-            select(Instrument).where(Instrument.symbol.in_([h.symbol for h in holdings]))
+            select(Instrument).where(Instrument.symbol.in_([holding.symbol for holding in holdings]))
         )
     }
     # Period uses trade days (trading_date / timestamp), never fetch snapshots.
-    quote_days = _holding_quote_days(db, [h.symbol for h in holdings])
+    quote_days = _holding_quote_days(db, [holding.symbol for holding in holdings])
     end_day = quote_days[0] if quote_days else None
     start_day = quote_days[1] if len(quote_days) > 1 else None
     end = _day_start(end_day) if end_day else None
@@ -411,11 +423,8 @@ def _report(db: Session, impact: bool) -> CurrencyReport:
                 position.fx_effect = position.total_change - position.price_effect
             else:
                 position.value = base_values[0]
-                # Total portfolio result vs cost basis (not a daily change).
-                cost = _position_cost_pln(quotes, holding, end, missing)
-                if cost is not None:
-                    position.value_start = cost
-                    position.total_change = position.value - cost
+                position.value_start = holding.cost_basis_base
+                position.total_change = position.value - holding.cost_basis_base
             aggregate = aggregates.setdefault(currency, CurrencyAmounts(currency=currency))
             for field in amount_fields:
                 value = getattr(position, field)

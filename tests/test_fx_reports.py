@@ -27,6 +27,12 @@ def holding(db, currency="USD", economic=None):
         symbol="TEST", name="Test", asset_type="ETF", currency=currency,
         nominal_currency=currency, economic_currency=economic,
     ))
+    db.add(PortfolioLedgerEvent(
+        event_type="BUY", symbol="TEST", broker="TEST", account_type="STANDARD",
+        quantity=2, unit_price=100, currency=currency,
+        fx_rate_to_base=Decimal("1") if currency == "PLN" else Decimal("4"),
+        occurred_at=T0,
+    ))
     db.add(Portfolio(
         symbol="TEST", quantity=2, avg_purchase_price=100, currency=currency,
     ))
@@ -247,22 +253,24 @@ def test_report_boundaries_and_quote_selection_use_trade_day_not_fetch_time(db):
     assert result.total.value_end == Decimal(220)
 
 
-def test_reports_endpoints_empty_and_legacy_portfolio(client, db):
-    assert client.get("/portfolio/fx-impact").status_code == 200
-    assert client.get("/portfolio/currency-exposure").json()["total"]["value"] == "0"
+def test_reports_endpoints_read_positions_from_ledger(client, db):
+    assert client.get("/portfolio-ledger/fx-impact").status_code == 200
+    assert client.get("/portfolio-ledger/currency-exposure").json()["total"]["value"] == "0"
     assert client.get("/portfolio/results").json()["weeks"] == []
     assert client.get("/portfolio-ledger/results").json()["weeks"] == []
-    db.add(Portfolio(
-        symbol="OLD", quantity=3, avg_purchase_price=10, currency="PLN",
+    db.add(PortfolioLedgerEvent(
+        event_type="BUY", symbol="OLD", broker="TEST", account_type="STANDARD",
+        quantity=3, unit_price=10, currency="PLN", fx_rate_to_base=1,
+        occurred_at=T0,
     ))
     quote(db, "OLD", "10", "PLN", T0)
     quote(db, "OLD", "11", "PLN", T1)
     db.commit()
-    impact = client.get("/portfolio/fx-impact").json()
+    impact = client.get("/portfolio-ledger/fx-impact").json()
     assert Decimal(impact["total"]["total_change"]) == 3
     assert Decimal(impact["total"]["fx_effect"]) == 0
     assert impact["positions"][0]["currency"] == "PLN"
-    exposure = client.get("/portfolio/currency-exposure").json()
+    exposure = client.get("/portfolio-ledger/currency-exposure").json()
     assert Decimal(exposure["by_currency"][0]["share"]) == 1
     assert isinstance(client.get("/portfolio/results").json()["weeks"], list)
 
@@ -458,6 +466,11 @@ def test_zero_fx_rejected_and_missing_price_explained(db):
 
 def test_asof_carries_previous_position_price_without_future_values(db):
     holding(db, currency="PLN")
+    db.add(PortfolioLedgerEvent(
+        event_type="BUY", symbol="SECOND", broker="TEST", account_type="STANDARD",
+        quantity=1, unit_price=1, currency="PLN", fx_rate_to_base=1,
+        occurred_at=T0,
+    ))
     db.add(Portfolio(symbol="SECOND", quantity=1, avg_purchase_price=1, currency="PLN"))
     quote(db, "TEST", "10", "PLN", T0)
     quote(db, "SECOND", "20", "PLN", T0)
@@ -651,7 +664,7 @@ def test_fx_endpoint_exposes_optional_daily_rate_data(db, client):
     quote(db, "USD/PLN", "4.12345678", "PLN", T1)
     db.commit()
 
-    payload = client.get("/portfolio/fx-impact").json()
+    payload = client.get("/portfolio-ledger/fx-impact").json()
     rate, = payload["daily_fx_rates"]
 
     assert rate["latest_rate"] == "4.12345678"

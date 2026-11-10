@@ -131,9 +131,9 @@ class ReportBackend:
     ("pokaż mi ekspozycję na waluty", "exposure"),
     ("pokaz mi ekspozycje na waluty", "exposure"),
     ("daj mi raport ekspozycji walutowej", "exposure"),
-    ("podaj mi wyniki", "results"),
-    ("pokaż wyniki tygodniowe", "results"),
-    ("results", "results"),
+    ("podaj mi wyniki", "ledger-results"),
+    ("pokaż wyniki tygodniowe", "ledger-results"),
+    ("results", "ledger-results"),
     ("podaj wyniki z ledgera", "ledger-results"),
     ("wyniki inwestycji z ledgera", "ledger-results"),
     ("pokaż wyniki inwestycji z nowego ledgera", "ledger-results"),
@@ -141,8 +141,6 @@ class ReportBackend:
     ("/fx@eclipsis", "fx"),
     ("/exposure", "exposure"),
     ("/exposure@eclipsis", "exposure"),
-    ("/results", "results"),
-    ("/results@eclipsis", "results"),
     ("/results-ledger", "ledger-results"),
     ("/results-ledger@eclipsis", "ledger-results"),
     ("/results_ledger", "ledger-results"),
@@ -152,7 +150,7 @@ class ReportBackend:
     ("/results_yearly", "performance-yearly"),
     ("/ask podaj mi wplyw fx", "fx"),
     ("/ask daj mi raport ekspozycji na waluty", "exposure"),
-    ("/ask podaj wyniki", "results"),
+    ("/ask podaj wyniki", "ledger-results"),
 ])
 def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
     def forbidden(*args, **kwargs):
@@ -171,7 +169,6 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
     expected_calls = {
         "fx": ["refresh_now", "fx"],
         "exposure": ["exposure"],
-        "results": ["results"],
         "ledger-results": ["ledger-results"],
         "performance-365": ["performance"],
         "performance-yearly": ["performance"],
@@ -718,9 +715,8 @@ def test_fx_refresh_failure_still_renders_stored_report():
 
 
 @pytest.mark.parametrize("method,path,kind", [
-    ("fx_impact", "/portfolio/fx-impact", "fx"),
-    ("currency_exposure", "/portfolio/currency-exposure", "exposure"),
-    ("weekly_results", "/portfolio/results", "results"),
+    ("fx_impact", "/portfolio-ledger/fx-impact", "fx"),
+    ("currency_exposure", "/portfolio-ledger/currency-exposure", "exposure"),
     ("weekly_ledger_results", "/portfolio-ledger/results", "ledger-results"),
     ("portfolio_performance", "/portfolio-ledger/performance", "performance"),
 ])
@@ -751,10 +747,11 @@ def test_report_preserves_pending_write_confirmation():
 def test_report_commands_are_discoverable():
     telegram = FakeTelegram()
     handle_message(telegram_message("/start"), 42, ReportBackend(), telegram)
-    assert "/fx" in telegram.messages[0][1]
-    assert "/exposure" in telegram.messages[0][1]
-    assert "/results" in telegram.messages[0][1]
-    assert "/results_ledger" in telegram.messages[0][1]
+    commands = telegram.messages[0][1].split("Komendy:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    assert "/fx" in commands
+    assert "/exposure" in commands
+    assert "/results" not in commands
+    assert "/results_ledger" in commands
     assert "/results_365" in telegram.messages[0][1]
     assert "/results_yearly" in telegram.messages[0][1]
     assert "/results-ledger" not in telegram.messages[0][1]

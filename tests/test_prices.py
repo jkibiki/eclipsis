@@ -326,17 +326,15 @@ def test_requests_are_throttled_to_the_plan_limit() -> None:
 def add_tracked(db: Session) -> None:
     db.add_all(
         [
-            Portfolio(
-                symbol="AAPL",
-                quantity=Decimal("2"),
-                avg_purchase_price=Decimal("200"),
-                currency="USD",
+            PortfolioLedgerEvent(
+                event_type="BUY", symbol="AAPL", broker="MBANK", account_type="STANDARD",
+                quantity=Decimal("2"), unit_price=Decimal("200"), currency="USD",
+                fx_rate_to_base=Decimal("4"), occurred_at=datetime(2026, 11, 10),
             ),
-            Portfolio(
-                symbol="CDR",
-                quantity=Decimal("1"),
-                avg_purchase_price=Decimal("100"),
-                currency="PLN",
+            PortfolioLedgerEvent(
+                event_type="BUY", symbol="CDR", broker="MBANK", account_type="STANDARD",
+                quantity=Decimal("1"), unit_price=Decimal("100"), currency="PLN",
+                fx_rate_to_base=Decimal("1"), occurred_at=datetime(2026, 11, 10),
             ),
             WatchedInstrument(symbol="MSFT"),
         ]

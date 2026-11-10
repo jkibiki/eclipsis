@@ -18,7 +18,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from dotenv import load_dotenv
 
-from schemas import PriceRefreshResponse, SYMBOL_PATTERN
+from schemas import LedgerSummaryResponse, PriceRefreshResponse, SYMBOL_PATTERN
 
 from services.error_handling import (
     ErrorRateMonitor, RetryPolicy, call_with_retry, check_services, classify, error_cause,
@@ -56,7 +56,6 @@ BOT_COMMANDS = (
     ("portfolio", "Pokaż portfel"),
     ("fx", "Wpływ kursów walut"),
     ("exposure", "Ekspozycja walutowa"),
-    ("results", "Wyniki tygodniowe"),
     ("results_ledger", "Wyniki tygodniowe z ledgera"),
     ("results_365", "Wyniki z ostatnich 365 dni"),
     ("results_yearly", "Wyniki roczne"),
@@ -164,16 +163,26 @@ class BackendClient:
         return f"Backend działa{f' ({service})' if service else ''}."
 
     def portfolio(self) -> dict[str, Any]:
-        return self._get_list("/portfolio", "portfela")
+        payload = self._get_json("/portfolio-ledger/summary")
+        try:
+            summary = LedgerSummaryResponse.model_validate(payload)
+        except ValueError:
+            raise BackendError("Backend zwrócił nieprawidłowy ledger portfela.") from None
+        self.base_currency = summary.base_currency
+        positions = [
+            position.model_dump(mode="json")
+            for position in summary.positions if position.quantity > 0
+        ]
+        return {
+            "total": len(positions), "items": positions,
+            "base_currency": summary.base_currency,
+        }
 
     def fx_impact(self) -> dict[str, Any]:
-        return self._get_json("/portfolio/fx-impact")
+        return self._get_json("/portfolio-ledger/fx-impact")
 
     def currency_exposure(self) -> dict[str, Any]:
-        return self._get_json("/portfolio/currency-exposure")
-
-    def weekly_results(self) -> dict[str, Any]:
-        return self._get_json("/portfolio/results")
+        return self._get_json("/portfolio-ledger/currency-exposure")
 
     def weekly_ledger_results(self) -> dict[str, Any]:
         return self._get_json("/portfolio-ledger/results")
@@ -188,10 +197,75 @@ class BackendClient:
         return self._get_list("/instruments", "katalogu instrumentów")
 
     def prepare_action_plan(self, plan: ActionPlan) -> ActionPlan:
-        return prepare_plan(
-            plan, self.instruments()["items"],
-            self.watchlist()["items"], self.portfolio()["items"],
+        portfolio = self.portfolio()["items"]
+        prepared = prepare_plan(
+            plan, self.instruments()["items"], self.watchlist()["items"], portfolio,
         )
+        actions = []
+        for action in prepared.actions:
+            if not action.type.startswith("portfolio_"):
+                actions.append(action)
+                continue
+            positions = [
+                item for item in portfolio
+                if item.get("symbol") == action.symbol
+                and Decimal(str(item.get("quantity") or "0")) > 0
+            ]
+            candidates = [
+                item for item in positions
+                if (action.broker is None or item.get("broker") == action.broker)
+                and (action.account_type is None or item.get("account_type") == action.account_type)
+            ]
+            if action.type == "portfolio_add" and action.broker and action.account_type:
+                broker, account_type = action.broker, action.account_type
+            elif len(candidates) == 1:
+                broker = candidates[0].get("broker")
+                account_type = candidates[0].get("account_type")
+                if not broker or not account_type:
+                    raise Clarification(
+                        f"{action.symbol}: podaj brokera i rachunek STANDARD albo IKE."
+                    )
+            elif action.type == "portfolio_add" and not candidates and not positions:
+                raise Clarification(
+                    f"{action.symbol}: podaj brokera i typ rachunku (STANDARD/IKE)."
+                )
+            elif action.type == "portfolio_add" and not candidates:
+                raise Clarification(
+                    f"{action.symbol}: podaj brokera i rachunek dla nowej pozycji."
+                )
+            elif not candidates:
+                raise Clarification(
+                    f"{action.symbol}: nie znaleziono pozycji na wskazanym rachunku."
+                )
+            else:
+                raise Clarification(
+                    f"{action.symbol}: jest na kilku rachunkach; wskaż brokera i typ rachunku."
+                )
+
+            updated = action.model_copy(update={
+                "broker": broker, "account_type": account_type,
+            })
+            if action.type == "portfolio_remove":
+                current = Decimal(str(candidates[0]["quantity"]))
+                quantity = action.quantity or current
+                if quantity > current:
+                    raise Clarification(
+                        f"{action.symbol}: sprzedaż {quantity} przekracza saldo {current}."
+                    )
+                updated = updated.model_copy(update={"quantity": quantity})
+            elif action.type == "portfolio_change":
+                current = Decimal(str(candidates[0]["quantity"]))
+                target = action.target_quantity
+                if target is None or target == current:
+                    raise Clarification(f"{action.symbol}: docelowa ilość nie zmienia pozycji.")
+                delta = target - current
+                updated = updated.model_copy(update={
+                    "type": "portfolio_add" if delta > 0 else "portfolio_remove",
+                    "quantity": abs(delta),
+                    "target_quantity": None,
+                })
+            actions.append(updated)
+        return prepared.model_copy(update={"actions": tuple(actions)})
 
     def create_instrument(self, instrument: InstrumentSuggestion) -> None:
         response = self._request(
@@ -215,19 +289,9 @@ class BackendClient:
                         action.symbol,
                     )
                 elif action.type == "portfolio_add":
-                    response = self._request("POST", "/portfolio", json={
-                        "symbol": action.symbol, "quantity": str(action.quantity),
-                        "avg_purchase_price": str(action.avg_price),
-                        "currency": action.currency,
-                    })
-                    if response.status_code != 201:
-                        raise BackendError("Nieoczekiwana odpowiedź backendu.")
+                    self._append_portfolio_trade(action, "BUY")
                 elif action.type == "portfolio_remove":
-                    response = self._request(
-                        "DELETE", f"/portfolio/{quote(action.symbol, safe='')}",
-                    )
-                    if response.status_code != 204:
-                        raise BackendError("Nieoczekiwana odpowiedź backendu.")
+                    self._append_portfolio_trade(action, "SELL")
                 completed.append(describe_action(action))
             except BackendError as exc:
                 done = "; ".join(completed) or "brak potwierdzonych zapisów"
@@ -236,6 +300,36 @@ class BackendClient:
                     "Plan zatrzymano; wynik ostatniego kroku może być nieznany. "
                     "Sprawdź /portfolio i /watchlist przed ponowną próbą."
                 ) from None
+
+    def _append_portfolio_trade(self, action, event_type: str) -> None:
+        if not action.broker or not action.account_type:
+            raise BackendError("Brakuje brokera lub typu rachunku dla transakcji.")
+        currency = action.currency
+        if not currency:
+            raise BackendError("Brakuje waluty transakcji.")
+        base_currency = getattr(self, "base_currency", "PLN")
+        if currency == base_currency:
+            fx_rate = Decimal("1")
+        else:
+            fx_payload = self.prices(f"{currency}/{base_currency}")
+            latest = fx_payload.get("latest")
+            if not isinstance(latest, dict) or latest.get("price") is None:
+                raise BackendError(f"Brak kursu {currency}/{base_currency} dla transakcji.")
+            fx_rate = Decimal(str(latest["price"]))
+        response = self._request("POST", "/portfolio-ledger/events", json={
+            "event_type": event_type,
+            "symbol": action.symbol,
+            "broker": action.broker,
+            "account_type": action.account_type,
+            "quantity": str(action.quantity),
+            "unit_price": str(action.avg_price),
+            "currency": currency,
+            "fx_rate_to_base": str(fx_rate),
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+            "notes": "Manual Telegram trade",
+        })
+        if response.status_code != 201:
+            raise BackendError("Backend nie zapisał zdarzenia ledgerowego.")
 
     def prices(self, symbol: str) -> dict[str, Any]:
         return self._get_json(f"/instruments/{quote(symbol, safe='')}/prices?limit=1")
@@ -445,6 +539,7 @@ def _portfolio_quote(backend: BackendClient, symbol: str) -> dict[str, Any]:
         price_text = _clean_text(latest.get("price"), 30)
     return {
         "display": price_text,
+        "currency": _clean_text(latest.get("currency") or "?", 3),
         "fresh": fresh,
         "fetched_at": fetched_at,
     }
@@ -488,10 +583,12 @@ def _build_portfolio_report(backend: BackendClient, payload: dict[str, Any]) -> 
     items = payload.get("items") or []
     if any(
         not item.get("symbol")
-        or any(field not in item for field in ("quantity", "avg_purchase_price", "currency"))
+        or any(field not in item for field in (
+            "quantity", "cost_basis_base", "currency", "broker", "account_type",
+        ))
         for item in items
     ):
-        raise BackendError("Backend zwrócił niekompletną pozycję portfela.")
+        raise BackendError("Backend zwrócił niekompletną pozycję ledgerową.")
     for item in items[:50]:
         symbol = _clean_text(item.get("symbol", ""))
         if len(symbol) > 20 or not re.fullmatch(SYMBOL_PATTERN, symbol):
@@ -513,6 +610,7 @@ def _format_list(payload: dict[str, Any], portfolio: bool, backend: BackendClien
     items = payload["items"]
     total = payload["total"]
     label = "Portfel" if portfolio else "Watchlista"
+    base_currency = _clean_text(payload.get("base_currency") or "PLN", 3)
     if not items:
         return f"{label} jest pusta — brak danych."
 
@@ -522,13 +620,16 @@ def _format_list(payload: dict[str, Any], portfolio: bool, backend: BackendClien
         name = _clean_text(item.get("name") or "")
         prefix = f"{symbol} — {name}" if name else symbol
         if portfolio:
-            required = ("quantity", "avg_purchase_price", "currency")
+            required = (
+                "quantity", "cost_basis_base", "currency", "broker", "account_type",
+            )
             if not symbol or any(field not in item for field in required):
-                raise BackendError("Backend zwrócił niekompletną pozycję portfela.")
+                raise BackendError("Backend zwrócił niekompletną pozycję ledgerową.")
             line = (
-                f"{prefix}: {_clean_text(item['quantity'])}, średnia "
-                f"{_clean_text(item['avg_purchase_price'])} "
-                f"{_clean_text(item['currency'], 3)}"
+                f"{prefix}: {_clean_text(item['quantity'])}, koszt bazowy "
+                f"{_clean_text(item['cost_basis_base'])} {base_currency}, "
+                f"{_clean_text(item['broker'] or '—', 12)}/"
+                f"{_clean_text(item['account_type'] or '—', 8)}"
             )
         else:
             if not symbol:
@@ -578,14 +679,14 @@ def _currency_report_intent(text: str) -> str | None:
         prefix + r"(?:raport )?(?:wynik(?:i|ow)?(?:\s+tygodniow\w*)?|results)",
         normalized,
     ):
-        return "results"
+        return "results-ledger"
     return None
 
 
 ALIAS_LIBRARY_PATH = Path(__file__).parent / "config" / "aliases.toml"
 READ_ONLY_ALIAS_COMMANDS = frozenset({
     "/daily", "/daily portfolio", "/daily watchlist", "/fx", "/exposure",
-    "/results", "/results-ledger", "/results-365", "/results-yearly",
+    "/results-ledger", "/results-365", "/results-yearly",
     "/quota", "/portfolio", "/watchlist",
 })
 
@@ -624,7 +725,7 @@ def _read_only_alias(text: str) -> str | None:
         (daily, "/daily"),
         (r"(?:(?:raport )?fx|walut|wplyw(?:u)? (?:kursu|walut))", "/fx"),
         (r"(?:portfel dzis(?:iaj)?|pozycje)", "/exposure"),
-        (r"(?:wynik(?:i|ow)?(?:\s+tygodniow\w*)?|results)", "/results"),
+        (r"(?:wynik(?:i|ow)?(?:\s+tygodniow\w*)?|results)", "/results-ledger"),
         (r"(?:quota|uzycie|uzycue|limity)", "/quota"),
         (r"ile zostalo limitu", "/quota"),
     )
@@ -706,7 +807,7 @@ def handle_message(
             report_text = parts[1] if len(parts) == 2 else ""
         report_kind = _currency_report_intent(report_text) if not report_text.startswith("/") else None
         if command in {
-            "/fx", "/exposure", "/results", "/results-ledger",
+            "/fx", "/exposure", "/results-ledger",
             "/results-365", "/results-yearly",
         }:
             if len(text.split()) != 1:
@@ -742,11 +843,8 @@ def handle_message(
                 report = _format_portfolio_performance_report(
                     payload, report_kind,
                 )
-            elif report_kind in {"results", "results-ledger"}:
-                payload = (
-                    backend.weekly_ledger_results()
-                    if report_kind == "results-ledger" else backend.weekly_results()
-                )
+            elif report_kind == "results-ledger":
+                payload = backend.weekly_ledger_results()
                 report = _format_weekly_results_report(payload)
             else:
                 payload = (
@@ -929,7 +1027,7 @@ def _propose_natural_action(
                     "quota.get": "/quota",
                     "fx.impact": "/fx",
                     "currency.exposure": "/exposure",
-                    "portfolio.results": "/results",
+                    "portfolio.results": "/results-ledger",
                     "portfolio.list": "/portfolio",
                     "watchlist.list": "/watchlist",
                     "daily.run": "/daily",

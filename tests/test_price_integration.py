@@ -6,11 +6,23 @@ import pytest
 from sqlalchemy import create_engine, event, select, text
 
 from main import app
-from models import Instrument, Log, Portfolio, PriceHistory, WatchedInstrument, upgrade_price_history
+from models import (
+    Instrument, Log, PortfolioLedgerEvent, PriceHistory, WatchedInstrument,
+    upgrade_price_history,
+)
 from prices.providers import PriceQuote, ProviderNetworkError, RateLimitError, SymbolNotFoundError
 from prices.router import PriceProviderRouter
 from prices.scheduler import JOB_ENDPOINT, JOB_USER_ACTION, run_scheduled_refresh, run_startup_refresh
 from prices.service import close_price_provider, get_price_provider, refresh_prices, store_quote
+
+
+def add_ledger_position(db, symbol, currency="PLN"):
+    db.add(PortfolioLedgerEvent(
+        event_type="BUY", symbol=symbol, broker="MBANK", account_type="STANDARD",
+        quantity=1, unit_price=100, currency=currency,
+        fx_rate_to_base=Decimal("1") if currency == "PLN" else Decimal("4.3"),
+        occurred_at=datetime(2026, 10, 2),
+    ))
 
 
 def test_audit_fields_and_instrument_link_are_exposed(client, db):
@@ -60,7 +72,7 @@ def test_legacy_price_history_upgrade_is_idempotent():
 
 
 def test_startup_recovers_missing_prices_and_logs(db, session_factory):
-    db.add(Portfolio(symbol="AAPL", quantity=1, avg_purchase_price=100, currency="PLN"))
+    add_ledger_position(db, "AAPL")
     db.commit()
 
     class Provider:
@@ -203,7 +215,7 @@ def test_runtime_price_logs_handle_missing_or_redundant_names(
 
 
 def test_startup_does_not_refresh_since_latest_scheduled_run(db, session_factory):
-    db.add(Portfolio(symbol="AAPL", quantity=1, avg_purchase_price=100, currency="PLN"))
+    add_ledger_position(db, "AAPL")
     db.add(PriceHistory(
         symbol="AAPL", price=100, currency="PLN", timestamp=datetime(2026, 10, 2),
         source="test", fetched_at=datetime(2026, 10, 4, 19),
@@ -226,7 +238,7 @@ def test_startup_does_not_refresh_since_latest_scheduled_run(db, session_factory
     ],
 )
 def test_startup_recovers_missed_run_or_stale_trading_day(db, session_factory, trading_day, retrieved):
-    db.add(Portfolio(symbol="AAPL", quantity=1, avg_purchase_price=100, currency="PLN"))
+    add_ledger_position(db, "AAPL")
     db.add(PriceHistory(
         symbol="AAPL", price=100, currency="PLN", timestamp=trading_day,
         source="test", fetched_at=retrieved,
@@ -276,7 +288,7 @@ def test_existing_history_links_when_instrument_is_added(client, db):
 
 
 def test_api_refresh_persists_fallback_source(client, db):
-    db.add(Portfolio(symbol="PKO.WA", quantity=1, avg_purchase_price=100, currency="PLN"))
+    add_ledger_position(db, "PKO.WA")
     db.commit()
 
     class Stooq:
@@ -316,7 +328,7 @@ def test_instrument_data_source_cannot_bypass_router_validation(client):
 
 
 def test_failed_refresh_does_not_advance_last_updated(client, db):
-    db.add(Portfolio(symbol="PKO.WA", quantity=1, avg_purchase_price=100, currency="PLN"))
+    add_ledger_position(db, "PKO.WA")
     db.add(PriceHistory(
         symbol="PKO.WA", price=60, currency="PLN", timestamp=datetime(2026, 9, 1),
         source="stooq", fetched_at=datetime(2026, 9, 2),

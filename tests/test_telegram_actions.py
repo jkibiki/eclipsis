@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -16,7 +17,9 @@ from services.telegram_actions import (
     ActionPlan, Clarification, CONFIRMATION_POLICY, IntentDecision, IntentParser,
     deterministic_plan, prepare_plan, resolve_daily_instrument,
 )
-from telegram_bot import BackendClient, BackendError, Confirmations, handle_callback, handle_message
+from telegram_bot import (
+    COMMANDS, BackendClient, BackendError, Confirmations, handle_callback, handle_message,
+)
 from test_telegram_bot import FakeTelegram, callback_for, telegram_message
 
 
@@ -287,14 +290,17 @@ def test_model_write_missing_data_clarifies_without_cloud(bot, client, args, mis
     assert bot[2].pending is None
     assert bot[1].markups[-1] is None
     assert "Brakuje" in bot[1].messages[-1][1]
-    assert client.get("/portfolio").json()["total"] == 0
+    assert active_positions(client) == []
     assert cloud.calls == []
 
 
 def test_model_portfolio_decision_can_use_verified_catalog_currency(bot):
     send(bot, "Zarejestruj zakup PKO", intent_parser=IntentParser(Model(model_decision(
         intent="write", method="portfolio.add",
-        args={"instrument_query": "PKO", "quantity": 5, "avg_price": 51.2},
+        args={
+            "instrument_query": "PKO", "quantity": 5, "avg_price": 51.2,
+            "broker": "MBANK", "account_type": "STANDARD",
+        },
         missing_fields=["args.currency"],
     ))))
     assert bot[2].pending.plan.actions[0].currency == "PLN"
@@ -322,6 +328,45 @@ def send(bot, text, **kwargs):
     handle_message(telegram_message(text), 42, backend, telegram, confirmations, **kwargs)
 
 
+def ledger_positions(client):
+    return client.get("/portfolio-ledger/summary").json()["positions"]
+
+
+def active_positions(client, symbol=None):
+    return [
+        position for position in ledger_positions(client)
+        if Decimal(position["quantity"]) > 0
+        and (symbol is None or position["symbol"] == symbol)
+    ]
+
+
+def add_ledger_trade(
+    client, symbol, quantity, unit_price, *, currency="PLN", broker="MBANK",
+    account_type="STANDARD", event_type="BUY",
+):
+    response = client.post("/portfolio-ledger/events", json={
+        "event_type": event_type, "symbol": symbol, "broker": broker,
+        "account_type": account_type, "quantity": str(quantity),
+        "unit_price": str(unit_price), "currency": currency,
+        "fx_rate_to_base": "1" if currency == "PLN" else "4.3",
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+    })
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def add_fx_rate(session_factory, currency="EUR", rate="4.3"):
+    from models import PriceHistory
+
+    timestamp = datetime(2026, 11, 10)
+    with session_factory() as session:
+        session.add(PriceHistory(
+            symbol=f"{currency}/PLN", price=rate, currency="PLN",
+            timestamp=timestamp, fetched_at=timestamp, source="test",
+        ))
+        session.commit()
+
+
 @pytest.mark.parametrize("text", ["Daily stooxx banks", "daily stoxx banks", "daily X7PS.MI"])
 @pytest.mark.parametrize("local_failure", [False, True])
 def test_daily_instrument_name_resolves_portfolio_ticker_with_llm(bot, client, monkeypatch, text, local_failure):
@@ -329,10 +374,7 @@ def test_daily_instrument_name_resolves_portfolio_ticker_with_llm(bot, client, m
         "symbol": "X7PS.MI", "name": "Invesco STOXX Europe 600 Optimised Banks UCITS ETF Acc",
         "asset_type": "ETF", "currency": "EUR",
     }).status_code == 201
-    assert client.post("/portfolio", json={
-        "symbol": "X7PS.MI", "quantity": "3.8813", "avg_purchase_price": "241.7000",
-        "currency": "EUR",
-    }).status_code == 201
+    add_ledger_trade(client, "X7PS.MI", "3.8813", "241.7000", currency="EUR")
     selections = []
     monkeypatch.setattr(
         "telegram_bot._run_daily_briefing",
@@ -351,7 +393,8 @@ def test_daily_instrument_name_resolves_portfolio_ticker_with_llm(bot, client, m
             "symbol": "X7PS.MI", "name": "Invesco STOXX Europe 600 Optimised Banks UCITS ETF Acc",
         }]
     assert bot[2].pending is None
-    assert client.get("/portfolio/X7PS.MI").json()["quantity"] == "3.8813"
+    position, = active_positions(client, "X7PS.MI")
+    assert Decimal(position["quantity"]) == Decimal("3.8813")
 
 
 @pytest.mark.parametrize("query", [
@@ -537,15 +580,16 @@ def test_missing_portfolio_fields_asks_followup_without_removing_source(bot, cli
     assert "quantity" in bot[1].messages[-1][1]
     assert "avg_price" in bot[1].messages[-1][1]
     assert client.get("/watchlist/PKO").status_code == 200
-    assert client.get("/portfolio").json()["total"] == 0
+    assert active_positions(client) == []
 
-    send(bot, "zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN")
+    send(bot, "zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN MBANK STANDARD")
     assert bot[2].pending is not None
-    assert client.get("/portfolio").json()["total"] == 0
-    assert bot[1].messages[-1][1].index("Dodaj nową") < bot[1].messages[-1][1].index("Usuń")
+    assert active_positions(client) == []
+    assert bot[1].messages[-1][1].index("Zarejestruj BUY") < bot[1].messages[-1][1].index("Usuń")
     confirm(bot)
     assert client.get("/watchlist").json()["total"] == 0
-    assert client.get("/portfolio/PKO").json()["quantity"] == "5.0000"
+    position, = active_positions(client, "PKO")
+    assert Decimal(position["quantity"]) == Decimal("5")
 
 
 def test_polish_purchase_extracts_decimal_and_uses_catalog_currency(bot, client):
@@ -553,18 +597,33 @@ def test_polish_purchase_extracts_decimal_and_uses_catalog_currency(bot, client)
     assert plan.actions[0].quantity == Decimal("5")
     assert plan.actions[0].avg_price == Decimal("51.20")
     assert plan.actions[0].currency is None
-    send(bot, "kupiłem 5 akcji pko po 51,20")
+    send(bot, "kupiłem 5 akcji pko po 51,20 MBANK STANDARD")
     assert "51.20 PLN" in bot[1].messages[-1][1]
     confirm(bot)
-    holding = client.get("/portfolio/PKO").json()
-    assert holding["avg_purchase_price"] == "51.2000"
+    holding, = client.get("/portfolio-ledger/summary").json()["positions"]
+    assert holding["quantity"] == "5.00000000"
+    assert holding["cost_basis_base"] == "256.00"
+    assert holding["broker"] == "MBANK"
     assert holding["currency"] == "PLN"
 
 
+def test_sale_and_target_quantity_change_parse_as_transaction_actions():
+    sale = deterministic_plan("sprzedałem 2 akcje PKO po 52,30 PLN")
+    change = deterministic_plan("zmień ilość PKO w portfolio na 8 akcji po 53 PLN")
+
+    assert sale.actions[0].type == "portfolio_remove"
+    assert sale.actions[0].quantity == Decimal("2")
+    assert sale.actions[0].avg_price == Decimal("52.30")
+    assert change.actions[0].type == "portfolio_change"
+    assert change.actions[0].quantity is None
+    assert change.actions[0].target_quantity == Decimal("8")
+    assert change.actions[0].avg_price == Decimal("53")
+
+
 @pytest.mark.parametrize("text", [
-    "dodaj PZU do portfolio 144 akcje po 51.70",
-    "dodaj PZU do portfela 144 akcji po 51,70",
-    "dodaj 144 akcje PZU po 51.70 do portfolio",
+    "dodaj PZU do portfolio 144 akcje po 51.70 MBANK STANDARD",
+    "dodaj PZU do portfela 144 akcji po 51,70 MBANK STANDARD",
+    "dodaj 144 akcje PZU po 51.70 MBANK STANDARD do portfolio",
 ])
 def test_portfolio_wording_proposes_then_persists_real_holding(bot, client, session_factory, text):
     assert client.post("/instruments", json={
@@ -577,14 +636,15 @@ def test_portfolio_wording_proposes_then_persists_real_holding(bot, client, sess
     assert action.quantity == Decimal("144")
     assert action.avg_price == Decimal("51.70")
     assert action.currency == "PLN"
-    assert client.get("/portfolio/PZU.WA").status_code == 404
+    assert not active_positions(client, "PZU.WA")
     confirm(bot)
-    holding = client.get("/portfolio/PZU.WA").json()
-    assert holding["quantity"] == "144.0000"
-    assert holding["avg_purchase_price"] == "51.7000"
+    holding, = active_positions(client, "PZU.WA")
+    assert Decimal(holding["quantity"]) == Decimal("144")
+    assert Decimal(holding["cost_basis_base"]) == Decimal("7444.8")
+    assert holding["broker"] == "MBANK"
     send(bot, "/portfolio")
     answer = bot[1].messages[-1][1]
-    assert "PZU.WA" in answer and "144,0000" in answer and "51,70" in answer
+    assert "PZU.WA" in answer and "144,0000" in answer and "7 444,80" in answer
     with session_factory() as session:
         targets = inspect_targets(session, selection="portfolio")
     assert [(target["symbol"], target["reasons"]) for target in targets] == [
@@ -593,16 +653,16 @@ def test_portfolio_wording_proposes_then_persists_real_holding(bot, client, sess
 
 
 def test_fractional_holding_requires_confirmation_and_preserves_four_places(bot, client):
-    send(bot, "dodaj PKO do portfela 0,1234 sztuki po 51,2345 PLN")
+    send(bot, "dodaj PKO do portfela 0,1234 sztuki po 51,2345 PLN MBANK STANDARD")
     assert bot[2].pending is not None
-    assert client.get("/portfolio/PKO").status_code == 404
+    assert not active_positions(client, "PKO")
     confirm(bot)
-    holding = client.get("/portfolio/PKO").json()
-    assert holding["quantity"] == "0.1234"
-    assert holding["avg_purchase_price"] == "51.2345"
+    holding, = active_positions(client, "PKO")
+    assert Decimal(holding["quantity"]) == Decimal("0.1234")
+    assert Decimal(holding["cost_basis_base"]) == Decimal("6.32")
     send(bot, "/portfolio")
     answer = bot[1].messages[-1][1]
-    assert "0,1234" in answer and "51,23" in answer
+    assert "0,1234" in answer and "6,32" in answer
 
 
 def test_portfolio_without_details_requests_missing_values(bot, client):
@@ -613,7 +673,7 @@ def test_portfolio_without_details_requests_missing_values(bot, client):
     assert bot[2].pending is None
     assert "quantity" in bot[1].messages[-1][1]
     assert "avg_price" in bot[1].messages[-1][1]
-    assert client.get("/portfolio/PZU.WA").status_code == 404
+    assert not active_positions(client, "PZU.WA")
 
 
 def test_unknown_portfolio_instrument_uses_grounded_search_and_confirmation(bot, client):
@@ -621,7 +681,7 @@ def test_unknown_portfolio_instrument_uses_grounded_search_and_confirmation(bot,
         "confidence": 0.99, "symbol": "PZU.WA", "name": "Powszechny Zakład Ubezpieczeń SA",
         "asset_type": "STOCK", "currency": "PLN", "exchange": "GPW",
     }))
-    send(bot, "dodaj PZU do portfolio 144 akcje po 51.70", web_search=search)
+    send(bot, "dodaj PZU do portfolio 144 akcje po 51.70 MBANK STANDARD", web_search=search)
 
     assert len(search.calls) == 1
     assert search.purpose == "instrument_lookup"
@@ -631,18 +691,18 @@ def test_unknown_portfolio_instrument_uses_grounded_search_and_confirmation(bot,
     assert "https://www.pzu.pl/relacje-inwestorskie" in bot[1].messages[-1][1]
     assert "Po akceptacji zarejestruję instrument" in bot[1].messages[-1][1]
     assert client.get("/instruments/PZU.WA").status_code == 404
-    assert client.get("/portfolio/PZU.WA").status_code == 404
+    assert not active_positions(client, "PZU.WA")
 
     confirm(bot)
     instrument = client.get("/instruments/PZU.WA").json()
-    holding = client.get("/portfolio/PZU.WA").json()
+    holding, = active_positions(client, "PZU.WA")
     assert instrument["name"] == "Powszechny Zakład Ubezpieczeń SA"
-    assert holding["quantity"] == "144.0000"
-    assert holding["avg_purchase_price"] == "51.7000"
+    assert Decimal(holding["quantity"]) == Decimal("144")
+    assert Decimal(holding["cost_basis_base"]) == Decimal("7444.8")
 
 
 def test_search_confirmed_portfolio_candidate_does_not_require_price_provider(
-    bot, client, monkeypatch,
+    bot, client, session_factory, monkeypatch,
 ):
     from prices.providers import SymbolNotFoundError
     from prices.router import PriceProviderRouter
@@ -654,6 +714,7 @@ def test_search_confirmed_portfolio_candidate_does_not_require_price_provider(
     router = PriceProviderRouter({
         "yfinance": UnsupportedProvider(), "stooq": UnsupportedProvider(),
     }, max_retries=0)
+    add_fx_rate(session_factory)
     monkeypatch.setitem(
         app.dependency_overrides, get_price_provider, lambda: router,
     )
@@ -665,11 +726,12 @@ def test_search_confirmed_portfolio_candidate_does_not_require_price_provider(
     model = Model(model_plan(actions=[{
         "type": "portfolio_add", "instrument_query": "X7PS.DE",
         "quantity": "3.8813", "avg_price": "241.70", "currency": "EUR",
+        "broker": "MBANK", "account_type": "STANDARD",
     }]))
     send(
         bot,
         "dodaj do portfolio X7PS.DE STOXX Europe 600 Optim Banks ilość 3.8813 "
-        "po cenie 241.70 EUR",
+        "po cenie 241.70 EUR MBANK STANDARD",
         llm=model, web_search=search,
     )
 
@@ -678,10 +740,10 @@ def test_search_confirmed_portfolio_candidate_does_not_require_price_provider(
     confirm(bot)
 
     instrument = client.get("/instruments/X7PS.DE").json()
-    holding = client.get("/portfolio/X7PS.DE").json()
+    holding, = active_positions(client, "X7PS.DE")
     assert instrument["currency"] == "EUR"
-    assert holding["quantity"] == "3.8813"
-    assert holding["avg_purchase_price"] == "241.7000"
+    assert Decimal(holding["quantity"]) == Decimal("3.8813")
+    assert Decimal(holding["cost_basis_base"]) == Decimal("4033.87")
     assert holding["currency"] == "EUR"
 
 
@@ -714,7 +776,9 @@ def test_watchlist_add_registers_search_mapping_before_daily(bot, client, sessio
 @pytest.mark.parametrize("candidate,exchange", [
     ("2B77", "XETRA"), ("2B77", "Deutsche Boerse Xetra"), ("2B77.DE", "XETRA"),
 ])
-def test_xetra_search_candidate_registers_without_provider_quote(bot, client, monkeypatch, candidate, exchange):
+def test_xetra_search_candidate_registers_without_provider_quote(
+    bot, client, session_factory, monkeypatch, candidate, exchange,
+):
     from prices.router import PriceProviderRouter
 
     class Provider:
@@ -727,6 +791,7 @@ def test_xetra_search_candidate_registers_without_provider_quote(bot, client, mo
             return SimpleNamespace(currency="EUR")
 
     provider = Provider()
+    add_fx_rate(session_factory)
     monkeypatch.setattr(PriceProviderRouter, "get_daily_quote", provider.get_daily_quote)
     monkeypatch.setitem(
         app.dependency_overrides, get_price_provider, lambda: PriceProviderRouter({}),
@@ -738,18 +803,19 @@ def test_xetra_search_candidate_registers_without_provider_quote(bot, client, mo
     model = Model(model_plan(actions=[{
         "type": "portfolio_add", "instrument_query": "ageging populayion 2b77.de",
         "quantity": "234.4352", "avg_price": "9.1410", "currency": "EUR",
+        "broker": "MBANK", "account_type": "STANDARD",
     }]))
     send(
-        bot, "Dodaj do portfolio etf ageging populayion 2b77.de wolumen 234.4352 po cenie 9.1410 euro",
+        bot, "Dodaj do portfolio etf ageging populayion 2b77.de wolumen 234.4352 po cenie 9.1410 euro MBANK STANDARD",
         llm=model, web_search=search,
     )
     assert bot[2].pending.catalog_instrument.symbol == "2B77.DE"
-    assert client.get("/portfolio/2B77.DE").status_code == 404
+    assert not active_positions(client, "2B77.DE")
     confirm(bot)
     assert provider.symbols == []
-    holding = client.get("/portfolio/2B77.DE").json()
-    assert holding["quantity"] == "234.4352"
-    assert holding["avg_purchase_price"] == "9.1410"
+    holding, = active_positions(client, "2B77.DE")
+    assert Decimal(holding["quantity"]) == Decimal("234.4352")
+    assert Decimal(holding["cost_basis_base"]) == Decimal("9214.78")
     assert holding["currency"] == "EUR"
 
 
@@ -796,16 +862,17 @@ def test_unknown_instrument_without_grounding_can_be_reviewed_before_write(bot, 
         "asset_type": "STOCK", "currency": "PLN", "exchange": "WSE",
     }))
     search.last_response_metadata = {"grounding": {"queries": 0, "chunks": 0}, "sources": []}
-    send(bot, "dodaj PZU do portfolio 144 akcje po 51.70", web_search=search)
+    send(bot, "dodaj PZU do portfolio 144 akcje po 51.70 MBANK STANDARD", web_search=search)
 
     assert bot[2].pending is not None
     assert bot[2].pending.plan.actions[0].symbol == "PZU.WA"
     assert "Brak linków z Search" in bot[1].messages[-1][1]
     assert client.get("/instruments/PZU.WA").status_code == 404
-    assert client.get("/portfolio/PZU.WA").status_code == 404
+    assert not active_positions(client, "PZU.WA")
     confirm(bot)
     assert client.get("/instruments/PZU.WA").json()["currency"] == "PLN"
-    assert client.get("/portfolio/PZU.WA").json()["quantity"] == "144.0000"
+    holding, = active_positions(client, "PZU.WA")
+    assert Decimal(holding["quantity"]) == Decimal("144")
 
 
 def test_low_confidence_search_candidate_is_rejected(bot, client):
@@ -813,11 +880,11 @@ def test_low_confidence_search_candidate_is_rejected(bot, client):
         "confidence": 0.4, "symbol": "PZU.WA", "name": "PZU", "asset_type": "STOCK",
         "currency": "PLN", "exchange": "GPW",
     }))
-    send(bot, "dodaj PZU do portfolio 144 akcje po 51.70", web_search=search)
+    send(bot, "dodaj PZU do portfolio 144 akcje po 51.70 MBANK STANDARD", web_search=search)
     assert bot[2].pending is None
     assert "nie potwierdziły wystarczająco tickera" in bot[1].messages[-1][1]
     assert client.get("/instruments/PZU.WA").status_code == 404
-    assert client.get("/portfolio/PZU.WA").status_code == 404
+    assert not active_positions(client, "PZU.WA")
 
 
 def test_cancelled_search_suggestion_does_not_register_instrument(bot, client):
@@ -825,10 +892,10 @@ def test_cancelled_search_suggestion_does_not_register_instrument(bot, client):
         "confidence": 0.99, "symbol": "PZU.WA", "name": "Powszechny Zakład Ubezpieczeń SA",
         "asset_type": "STOCK", "currency": "PLN", "exchange": "GPW",
     }))
-    send(bot, "dodaj PZU do portfolio 144 akcje po 51.70", web_search=search)
+    send(bot, "dodaj PZU do portfolio 144 akcje po 51.70 MBANK STANDARD", web_search=search)
     confirm(bot, "cancel")
     assert client.get("/instruments/PZU.WA").status_code == 404
-    assert client.get("/portfolio/PZU.WA").status_code == 404
+    assert not active_positions(client, "PZU.WA")
 
 
 @pytest.mark.parametrize("text", ["portfolio", "health", "dowolne polecenie"])
@@ -852,14 +919,16 @@ def test_ask_mutation_is_rejected_without_calling_model_or_writing(bot, client, 
     assert "Nic nie zapisano" in bot[1].messages[-1][1]
     assert "bez /ask" in bot[1].messages[-1][1]
     assert bot[2].pending is None
-    assert client.get("/portfolio/PZU.WA").status_code == 404
+    assert not active_positions(client, "PZU.WA")
 
 
-def test_explicit_currency_is_not_overwritten(bot, client):
-    send(bot, "kupiłem 5 akcji TEST po 51,20 USD")
+def test_explicit_currency_is_not_overwritten(bot, client, session_factory):
+    add_fx_rate(session_factory, "USD", "4.0")
+    send(bot, "kupiłem 5 akcji TEST po 51,20 USD MBANK STANDARD")
     assert bot[2].pending.plan.actions[0].currency == "USD"
     confirm(bot)
-    assert client.get("/portfolio/TEST").json()["currency"] == "USD"
+    holding, = active_positions(client, "TEST")
+    assert holding["currency"] == "USD"
 
 
 @pytest.mark.parametrize("raw", [
@@ -886,7 +955,7 @@ def test_untrusted_model_plans_never_mutate_or_offer_confirmation(bot, client, r
     send(bot, "proszę obserwować ten instrument", intent_parser=IntentParser(Model(raw)))
     assert bot[2].pending is None
     assert client.get("/watchlist").json()["total"] == 0
-    assert client.get("/portfolio").json()["total"] == 0
+    assert active_positions(client) == []
     assert bot[1].markups[-1] is None
 
 
@@ -1078,10 +1147,10 @@ def test_confirmation_safety(bot, client, monkeypatch, decision):
 
 def test_revalidation_stops_entire_plan_if_state_changed(bot, client):
     client.post("/watchlist", json={"symbol": "PKO"})
-    send(bot, "zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN")
+    send(bot, "zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN MBANK STANDARD")
     client.delete("/watchlist/PKO")
     confirm(bot)
-    assert client.get("/portfolio").json()["total"] == 0
+    assert active_positions(client) == []
     assert "nieaktualny" in bot[1].messages[-1][1]
 
 
@@ -1093,41 +1162,63 @@ def test_new_unclear_request_invalidates_old_buttons(bot, client):
     assert client.get("/watchlist").json()["total"] == 0
 
 
-def test_existing_holding_is_not_silently_overwritten_or_averaged(bot, client):
-    send(bot, "kupiłem 5 akcji PKO po 51,20")
+def test_second_buy_is_appended_to_existing_ledger_position(bot, client):
+    send(bot, "kupiłem 5 akcji PKO po 51,20 MBANK STANDARD")
     confirm(bot)
     send(bot, "kupiłem 10 akcji PKO po 50")
+    assert bot[2].pending is not None
+    confirm(bot)
+    holding, = active_positions(client, "PKO")
+    assert Decimal(holding["quantity"]) == Decimal("15")
+    assert Decimal(holding["cost_basis_base"]) == Decimal("756")
+
+
+def test_portfolio_sell_appends_event_and_closes_position(bot, client):
+    send(bot, "kupiłem 5 akcji PKO po 51,20 MBANK STANDARD")
+    confirm(bot)
+    send(bot, "zdejmij PKO z portfela po 52 PLN")
+    assert "Zarejestruj SELL" in bot[1].messages[-1][1]
+    confirm(bot)
+    assert active_positions(client, "PKO") == []
+    events = client.get("/portfolio-ledger/events", params={"symbol": "PKO"}).json()["items"]
+    assert [event["event_type"] for event in events] == ["BUY", "SELL"]
+    assert Decimal(events[1]["quantity"]) == Decimal("5")
+
+
+def test_target_quantity_change_records_only_the_required_sell_delta(bot, client):
+    send(bot, "kupiłem 5 akcji PKO po 51,20 MBANK STANDARD")
+    confirm(bot)
+    send(bot, "zmień ilość PKO w portfolio na 3 akcje po 52 PLN")
+
+    action = bot[2].pending.plan.actions[0]
+    assert action.type == "portfolio_remove"
+    assert action.quantity == Decimal("2")
+    assert action.broker == "MBANK"
+    assert action.account_type == "STANDARD"
+    confirm(bot)
+
+    events = client.get("/portfolio-ledger/events", params={"symbol": "PKO"}).json()["items"]
+    assert [event["event_type"] for event in events] == ["BUY", "SELL"]
+    assert [Decimal(event["quantity"]) for event in events] == [Decimal("5"), Decimal("2")]
+    position, = active_positions(client, "PKO")
+    assert Decimal(position["quantity"]) == Decimal("3")
+    assert Decimal(position["cost_basis_base"]) == Decimal("153.60")
+
+
+def test_portfolio_remove_without_sale_price_asks_instead_of_deleting(bot, client):
+    send(bot, "kupiłem 5 akcji PKO po 51,20 MBANK STANDARD")
+    confirm(bot)
+    send(bot, "usuń PKO z portfela")
     assert bot[2].pending is None
-    assert "już istnieje" in bot[1].messages[-1][1]
-    assert client.get("/portfolio/PKO").json()["quantity"] == "5.0000"
-
-
-def test_portfolio_remove_deletes_entire_holding_after_confirmation(bot, client):
-    send(bot, "kupiłem 5 akcji PKO po 51,20")
-    confirm(bot)
-    send(bot, "usuń PKO z portfela")
-    assert "Usuń całą pozycję" in bot[1].messages[-1][1]
-    confirm(bot)
-    assert client.get("/portfolio").json()["total"] == 0
-
-
-def test_portfolio_remove_preserves_backend_transaction_history_guard(bot, client):
-    send(bot, "kupiłem 5 akcji PKO po 51,20")
-    confirm(bot)
-    assert client.post("/transactions", json={
-        "symbol": "PKO", "transaction_type": "BUY", "quantity": "1", "price": "51",
-    }).status_code == 201
-    send(bot, "usuń PKO z portfela")
-    confirm(bot)
-    assert client.get("/portfolio/PKO").json()["quantity"] == "6.0000"
-    assert client.get("/transactions").json()["total"] == 1
-    assert "Błąd backendu" in bot[1].messages[-1][1]
+    assert "avg_price" in bot[1].messages[-1][1]
+    assert Decimal(active_positions(client, "PKO")[0]["quantity"]) == Decimal("5")
+    assert len(client.get("/portfolio-ledger/events", params={"symbol": "PKO"}).json()["items"]) == 1
     assert bot[2].pending is None
 
 
 def test_failed_destination_never_removes_source_or_retries(bot, client, monkeypatch):
     client.post("/watchlist", json={"symbol": "PKO"})
-    send(bot, "zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN")
+    send(bot, "zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN MBANK STANDARD")
     original = bot[0]._request
     mutations = []
 
@@ -1140,9 +1231,9 @@ def test_failed_destination_never_removes_source_or_retries(bot, client, monkeyp
     monkeypatch.setattr(bot[0], "_request", fail)
     pending = confirm(bot)
     handle_callback(callback_for(pending), 42, bot[0], bot[1], bot[2])
-    assert mutations == [("POST", "/portfolio")]
+    assert mutations == [("POST", "/portfolio-ledger/events")]
     assert client.get("/watchlist/PKO").status_code == 200
-    assert client.get("/portfolio").json()["total"] == 0
+    assert active_positions(client) == []
     assert "Plan zatrzymano" in bot[1].messages[-1][1]
 
 
@@ -1208,6 +1299,13 @@ def test_unknown_slash_command_never_uses_model(bot):
     assert "Nieznana komenda" in bot[1].messages[-1][1]
 
 
+def test_legacy_results_command_is_removed():
+    telegram = FakeTelegram()
+    handle_message(telegram_message("/results"), 42, BackendClient("http://backend"), telegram)
+    assert telegram.messages == [(100, "Nieznana komenda. Dostępne: "
+                                  + COMMANDS + ".")]
+
+
 def test_conflicting_actions_are_rejected():
     plan = ActionPlan.model_validate_json(model_plan(actions=[
         {"type": "watchlist_add", "instrument_query": "PKO"},
@@ -1221,7 +1319,7 @@ def test_conflicting_actions_are_rejected():
 def test_multi_action_failure_reports_completed_steps_and_never_retries(timeout):
     calls = []
     plan = prepare_plan(IntentParser().parse(
-        "zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN",
+        "zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN MBANK STANDARD",
     ), CATALOG, [{"symbol": "PKO"}], [])
 
     def respond(request):
@@ -1234,9 +1332,11 @@ def test_multi_action_failure_reports_completed_steps_and_never_retries(timeout)
 
     with httpx.Client(base_url="http://backend", transport=httpx.MockTransport(respond)) as client:
         backend = BackendClient("http://backend", client)
-        with pytest.raises(BackendError, match="Zakończone kroki: Dodaj nową pozycję"):
+        with pytest.raises(BackendError, match="Zakończone kroki: Zarejestruj BUY"):
             backend.execute_action_plan(plan)
-    assert calls == [("POST", "/portfolio"), ("DELETE", "/watchlist/PKO")]
+    assert calls == [
+        ("POST", "/portfolio-ledger/events"), ("DELETE", "/watchlist/PKO"),
+    ]
 
 
 def test_schema_rejects_additional_fields():

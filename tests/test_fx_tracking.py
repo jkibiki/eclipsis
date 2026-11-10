@@ -4,7 +4,9 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import create_engine, inspect, select, text
 
-from models import Instrument, Portfolio, PriceHistory, upgrade_instrument_currencies
+from models import (
+    Instrument, PortfolioLedgerEvent, PriceHistory, upgrade_instrument_currencies,
+)
 from prices.fx import ensure_fx_pairs, instrument_currencies
 from prices.providers import PriceProviderError, PriceQuote, SymbolNotFoundError
 from prices.service import latest_fx_rate, refresh_prices
@@ -179,8 +181,10 @@ def test_failed_holding_still_tracks_economic_and_nominal_currencies(db):
 
 
 def test_failed_uncatalogued_holding_uses_portfolio_currency(db):
-    db.add(Portfolio(
-        symbol="UNKNOWN", quantity=1, avg_purchase_price=1, currency="JPY",
+    db.add(PortfolioLedgerEvent(
+        event_type="BUY", symbol="UNKNOWN", broker="TEST", account_type="STANDARD",
+        quantity=1, unit_price=1, currency="JPY", fx_rate_to_base=Decimal("0.025"),
+        occurred_at=datetime(2026, 10, 2),
     ))
     db.commit()
     provider = FXProvider({"JPY/PLN": ("0.025", "PLN")})

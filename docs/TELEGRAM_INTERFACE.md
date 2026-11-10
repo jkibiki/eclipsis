@@ -6,6 +6,15 @@
 
 Bot działa jako osobny proces z długim pollingiem Telegram Bot API. Nie używa webhooków; odczytuje dane i zmienia watchlistę oraz portfel wyłącznie przez HTTP backendu Eclipsis. `/ask` korzysta z wymiennych usług web search i lokalnego LLM.
 
+Wszystkie operacje i odczyty portfela w Telegramie korzystają z append-only
+`portfolio_ledger_events`; legacy `portfolios`/`transactions` nie są źródłem
+tych raportów ani komend. Nowe BUY/SELL wymagają ceny transakcyjnej, waluty i
+daty bieżącej; broker i typ rachunku są dziedziczone tylko z jednoznacznej
+aktywnej pozycji, a dla nowej lub niejednoznacznej pozycji bot poprosi o
+`BROKER STANDARD|IKE`. „Zmień ilość” dopisuje BUY/SELL różnicy, nie edytuje
+historii. „Usuń/zdejmij z portfela” wymaga ceny sprzedaży i dopisuje SELL;
+nie wykonuje kasowania pozycji.
+
 Przy starcie pollera bot rejestruje menu komend przez `setMyCommands`; błąd
 konfiguracji menu nie zatrzymuje pollingu. Telegram pokazuje nazwy komend po
 wpisaniu `/`, a `/start` wypisuje je po jednej wierszowej pozycji. Nazwy menu
@@ -19,9 +28,8 @@ Obsługiwane komendy:
 |---|---|
 | `/start` | Powitanie i lista komend |
 | `/health` | Sprawdzenie endpointu backendu `/health` |
-| `/portfolio` | Portfel w tabeli monospace jak `/fx`: nazwy (bez tickerów), ilość, średnia, cena; jeden czas notowania w nagłówku (CET/CEST); ✅/❌ czy cena z dziś w Europe/Warsaw; sortowanie waluta→nazwa; pusty portfel jest jawny |
-| `/results` | Wyniki tygodniowe (20 tygodni ISO od poniedziałku, najnowsze pierwsze): wąska kolumna `W`, start `dd.mm.yy`, efekt ceny (`C`), FX per waluta (bez PLN) i suma (`T`); wartości zaokrąglone do pełnych PLN bez separatorów tysięcy; nagłówek Notowanie jak w `/portfolio` |
-| `/results_ledger` (`/results-ledger`) | Ten sam układ tygodniowy, ale uwzględnia BUY/SELL w tygodniu i liczy wyłącznie zmianę ceny/FX podczas posiadania jednostek; przepływ kapitału przy transakcji nie jest zyskiem; bez dywidend, opłat i wyliczenia PIT |
+| `/portfolio` | Aktywne pozycje z ledgeru: broker/rachunek, ilość, koszt bazowy FIFO w PLN i ostatnia cena; puste portfolio jest jawne |
+| `/results_ledger` (`/results-ledger`) | Jedyny raport tygodniowy w Telegramie; uwzględnia BUY/SELL i liczy zmianę ceny/FX podczas posiadania jednostek; przepływ kapitału przy transakcji nie jest zyskiem; nie obejmuje dywidend, opłat ani PIT |
 | `/results_365` (`/results-365`) | Wynik kwotowy i XIRR za ostatnie 365 dni; wartość otwartych pozycji oraz BUY/SELL w PLN; nie wymaga osobnego rejestru wpłat ani gotówki |
 | `/results_yearly` (`/results-yearly`) | Tabela roczna/YTD i `ALL`, najnowszy rok pierwszy: wartość końcowa portfela, BUY/SELL, wynik, XIRR, koszty, wynik zrealizowany i podatek |
 | `/watchlist` | Odczyt `/watchlist` ze statusem cen; pusta watchlista jest jawnie zgłaszana |
@@ -33,6 +41,11 @@ Obsługiwane komendy:
 | `/quota` | Polski raport Status limitów: Search, Gemini, tabela wywołań według celu i konfiguracja; bez monitoringu oraz importów billingowych |
 | `/fx` | Najpierw odświeża ceny, potem wpływ FX w zwartej tabeli monospace: nazwa instrumentu, zmiana (`Δ`), efekt ceny (`C`) i waluty (`FX`); okres = dwa ostatnie dni notowania; PLN na końcu |
 | `/exposure` | Ekspozycja walutowa w tabeli monospace jak `/fx`: data stanu, suma i łączny wynik vs koszt nabycia (PLN + %), nazwy (bez tickerów), wartość i udział; PLN na końcu |
+
+Stary skrócony raport `/results` nie jest udostępniany przez Telegram. Ogólne
+polecenia „wyniki” i „wynik tygodnia” kierują do ledgerowego `/results-ledger`.
+Alias `/results-ledger` nadal działa; stary endpoint HTTP `/portfolio/results`
+pozostaje wyłącznie dla kompatybilności i nie jest wywoływany przez Telegram.
 
 Czasy prezentowane użytkownikowi (notowania, pobrania, błędy, status) są w
 Europe/Warsaw (CET/CEST). W bazie znaczniki czasu pozostają UTC (naive).
