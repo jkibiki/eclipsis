@@ -71,12 +71,7 @@ def _value_at(
 
 def _event_cashflow_base(event: PortfolioLedgerEvent) -> Decimal:
     rate = Decimal(event.fx_rate_to_base or 1)
-    fee = Decimal(event.fee_amount or 0) * Decimal(
-        event.commission_fx_rate_to_base or rate
-    )
-    fee += Decimal(event.fx_fee_amount or 0) * Decimal(
-        event.fx_fee_rate_to_base or rate
-    )
+    fee = _event_fees_base(event)
     tax = Decimal(event.tax_amount or 0) * rate
     if event.event_type == "DIVIDEND":
         return Decimal(event.gross_amount or 0) * rate - tax - fee
@@ -86,6 +81,17 @@ def _event_cashflow_base(event: PortfolioLedgerEvent) -> Decimal:
     if event.event_type == "SELL":
         return notional - fee - tax
     raise ValueError(f"Unsupported ledger event type: {event.event_type}")
+
+
+def _event_fees_base(event: PortfolioLedgerEvent) -> Decimal:
+    rate = Decimal(event.fx_rate_to_base or 1)
+    commission = Decimal(event.fee_amount or 0) * Decimal(
+        event.commission_fx_rate_to_base or rate
+    )
+    conversion_fee = Decimal(event.fx_fee_amount or 0) * Decimal(
+        event.fx_fee_rate_to_base or rate
+    )
+    return commission + conversion_fee
 
 
 def _xirr(flows: list[tuple[date, Decimal]]) -> Decimal | None:
@@ -132,12 +138,7 @@ def _realized_by_year(events: list[PortfolioLedgerEvent]) -> dict[int, Decimal]:
             continue
         key = (event.symbol, event.broker or "", event.account_type or "")
         rate = Decimal(event.fx_rate_to_base or 1)
-        fee = Decimal(event.fee_amount or 0) * Decimal(
-            event.commission_fx_rate_to_base or rate
-        )
-        fee += Decimal(event.fx_fee_amount or 0) * Decimal(
-            event.fx_fee_rate_to_base or rate
-        )
+        fee = _event_fees_base(event)
         tax = Decimal(event.tax_amount or 0) * rate
         quantity = Decimal(event.quantity or 0)
         if event.event_type == "BUY":
@@ -191,6 +192,7 @@ def _period_report(
         (_event_cashflow_base(event) for event in period_events if event.event_type == "SELL"),
         ZERO,
     )
+    fees = sum((_event_fees_base(event) for event in period_events), ZERO)
     net = None
     if initial_complete and final_complete:
         net = final - initial + sum(
@@ -213,6 +215,7 @@ def _period_report(
         "value_end": final if final_complete else None,
         "deposits": buys,
         "withdrawals": sells,
+        "fees": fees,
         "net_result": net,
         "xirr": _xirr(dated_flows) if initial_complete and final_complete else None,
         "complete": initial_complete and final_complete,
@@ -243,6 +246,9 @@ def portfolio_performance(db: Session, *, as_of: date | None = None) -> dict:
     )
     first_year = min(activity_years, default=today.year)
     years = list(range(today.year, first_year - 1, -1))
+    overall = _period_report(
+        db, events, date(first_year, 1, 1), today, "ALL", quotes,
+    )
     realized = _realized_by_year(events)
     paid = {
         row.tax_year: Decimal(row.amount)
@@ -271,5 +277,6 @@ def portfolio_performance(db: Session, *, as_of: date | None = None) -> dict:
         "base_currency": get_base_currency(),
         "as_of": today.isoformat(),
         "rolling_365_days": rolling,
+        "overall": overall,
         "annual": annual,
     }

@@ -457,6 +457,7 @@ class PortfolioPerformancePeriod(BaseModel):
     value_end: Decimal | None
     deposits: Decimal
     withdrawals: Decimal
+    fees: Decimal
     net_result: Decimal | None
     xirr: Decimal | None
     complete: bool
@@ -474,6 +475,7 @@ class PortfolioPerformanceResponse(BaseModel):
     base_currency: Currency
     as_of: date
     rolling_365_days: PortfolioPerformancePeriod
+    overall: PortfolioPerformancePeriod
     annual: list[PortfolioAnnualPerformance]
 
 

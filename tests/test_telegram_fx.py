@@ -115,9 +115,10 @@ class ReportBackend:
             "annual": [{
                 "label": "2026 YTD", "value_start": "1000", "value_end": "1200",
                 "deposits": "100", "withdrawals": "0", "net_result": "100",
-                "xirr": "0.08", "realized_income": "50", "tax_due": "9.5",
+                "fees": "0", "xirr": "0.08", "realized_income": "50", "tax_due": "9.5",
                 "tax_paid": "0", "tax_remaining": "9.5", "complete": True,
             }],
+            "overall": {"xirr": "0.08", "fees": "0"},
         })
 
 
@@ -213,7 +214,7 @@ def test_reports_route_before_any_llm_or_confirmation(monkeypatch, text, kind):
         assert "8,0%" in answer
     elif kind == "performance-yearly":
         assert "ALL" in answer
-        assert "Portfel" in answer and "Pod.19%" in answer
+        assert "Portfel" in answer and "Koszty" in answer and "Pod.19%" in answer
         assert "2026 YTD" not in answer
         assert "Zapł./poz." not in answer
         assert "Wartość i wynik" not in answer
@@ -231,27 +232,28 @@ def test_yearly_performance_report_is_one_table_with_all_totals():
         "annual": [
             {
                 "label": "2026 YTD", "value_end": "1200", "deposits": "100",
-                "withdrawals": "20", "net_result": "7", "xirr": "0.1",
+                "withdrawals": "20", "net_result": "7", "fees": "12", "xirr": "0.1",
                 "realized_income": "3", "tax_due": "1", "complete": True,
             },
             {
                 "label": "2025", "value_end": "1100", "deposits": "50",
-                "withdrawals": "10", "net_result": "8", "xirr": "0.2",
+                "withdrawals": "10", "net_result": "8", "fees": "6", "xirr": "0.2",
                 "realized_income": "4", "tax_due": "2", "complete": True,
             },
         ],
+        "overall": {"xirr": "0.15", "fees": "18"},
     }
 
     answer = _format_portfolio_performance_report(payload, "results-yearly")
     lines = answer.splitlines()
 
     assert lines[1].split() == [
-        "Rok", "Portfel", "Wpł.", "Wypł.", "Wynik", "XIRR", "Dochód", "Pod.19%",
+        "Rok", "Portfel", "Wpł.", "Wypł.", "Wynik", "XIRR", "Koszty", "Dochód", "Pod.19%",
     ]
-    assert lines[3].split() == ["ALL", "1", "200", "150", "30", "15", "—", "7", "3"]
+    assert lines[3].split() == ["ALL", "1", "200", "150", "30", "15", "15,0%", "18", "7", "3"]
     assert set(lines[4].replace(" ", "")) == {"-"}
-    assert lines[5].split() == ["2026", "1", "200", "100", "20", "7", "10,0%", "3", "1"]
-    assert lines[6].split() == ["2025", "1", "100", "50", "10", "8", "20,0%", "4", "2"]
+    assert lines[5].split() == ["2026", "1", "200", "100", "20", "7", "10,0%", "12", "3", "1"]
+    assert lines[6].split() == ["2025", "1", "100", "50", "10", "8", "20,0%", "6", "4", "2"]
     assert "Zapł./poz." not in answer
 
 

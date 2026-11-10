@@ -33,8 +33,10 @@ def test_performance_calculates_xirr_from_buys_and_ending_value_without_cash_ent
     assert annual["value_end"] == 1100
     assert annual["deposits"] == 1000
     assert annual["withdrawals"] == 0
+    assert annual["fees"] == 0
     assert annual["net_result"] == 100
     assert abs(annual["xirr"] - Decimal("0.1003")) < Decimal("0.0002")
+    assert report["overall"]["xirr"] == annual["xirr"]
     assert annual["complete"] is True
 
 
@@ -129,12 +131,55 @@ def test_reinvested_dividend_offsets_buy_and_remains_in_return_calculation(db):
     assert annual["complete"] is True
 
 
+def test_overall_xirr_uses_full_history_and_reports_commission_plus_fx_fees(db):
+    db.add_all([
+        PortfolioLedgerEvent(
+            event_type="BUY", symbol="PKO", broker="BOS", account_type="STANDARD",
+            quantity=1, unit_price=1000, fee_amount=10,
+            commission_currency="EUR", commission_fx_rate_to_base=4,
+            fx_fee_amount=2, fx_fee_currency="EUR", fx_fee_rate_to_base=4,
+            currency="PLN", fx_rate_to_base=1,
+            occurred_at=datetime(2023, 1, 2),
+        ),
+        PortfolioLedgerEvent(
+            event_type="SELL", symbol="PKO", broker="BOS", account_type="STANDARD",
+            quantity=Decimal("0.5"), unit_price=600, fee_amount=5,
+            commission_currency="EUR", commission_fx_rate_to_base=4,
+            fx_fee_amount=1, fx_fee_currency="EUR", fx_fee_rate_to_base=4,
+            currency="PLN", fx_rate_to_base=1,
+            occurred_at=datetime(2024, 6, 1),
+        ),
+        Instrument(symbol="PKO", name="PKO", asset_type="STOCK", currency="PLN"),
+    ])
+    quote(db, "PKO", "1000", date(2023, 1, 2))
+    quote(db, "PKO", "1100", date(2023, 12, 31))
+    quote(db, "PKO", "1200", date(2024, 12, 31))
+    db.commit()
+
+    report = portfolio_performance(db, as_of=date(2024, 12, 31))
+    overall = report["overall"]
+
+    assert overall["label"] == "ALL"
+    assert overall["value_end"] == 600
+    assert overall["deposits"] == 1048
+    assert overall["withdrawals"] == 276
+    assert overall["fees"] == 72
+    assert overall["net_result"] == -172
+    assert overall["xirr"] is not None
+    assert overall["xirr"] != sum(
+        (row["xirr"] for row in report["annual"]), Decimal("0"),
+    )
+    assert [row["fees"] for row in report["annual"]] == [24, 48]
+
+
 def test_empty_portfolio_performance_endpoint_is_typed(client):
     response = client.get("/portfolio-ledger/performance")
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"base_currency", "as_of", "rolling_365_days", "annual"}
+    assert set(body) == {"base_currency", "as_of", "rolling_365_days", "overall", "annual"}
     assert body["rolling_365_days"]["label"] == "365 dni"
+    assert body["overall"]["label"] == "ALL"
+    assert "fees" in body["overall"]
     assert body["annual"][0]["label"].endswith("YTD")
     assert body["rolling_365_days"]["complete"] is True

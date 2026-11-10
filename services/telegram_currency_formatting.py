@@ -188,7 +188,7 @@ def _format_portfolio_performance_report(payload: dict[str, Any], kind: str) -> 
     if not annual:
         return f"Wyniki roczne · {base}\nBrak danych."
     headers = (
-        "Rok", "Portfel", "Wpł.", "Wypł.", "Wynik", "XIRR", "Dochód", "Pod.19%",
+        "Rok", "Portfel", "Wpł.", "Wypł.", "Wynik", "XIRR", "Koszty", "Dochód", "Pod.19%",
     )
     value_rows = [
         (
@@ -198,6 +198,7 @@ def _format_portfolio_performance_report(payload: dict[str, Any], kind: str) -> 
             _performance_amount(row.get("withdrawals")),
             _performance_amount(row.get("net_result")),
             _performance_percent(row.get("xirr")),
+            _performance_amount(row.get("fees")),
             _performance_amount(row.get("realized_income")),
             _performance_amount(row.get("tax_due")),
         )
@@ -216,7 +217,8 @@ def _format_portfolio_performance_report(payload: dict[str, Any], kind: str) -> 
         _performance_amount(total("deposits")),
         _performance_amount(total("withdrawals")),
         _performance_amount(total("net_result")),
-        "—",
+        _performance_percent((payload.get("overall") or {}).get("xirr")),
+        _performance_amount((payload.get("overall") or {}).get("fees", total("fees"))),
         _performance_amount(total("realized_income")),
         _performance_amount(total("tax_due")),
     )
