@@ -590,6 +590,38 @@ def _ledger_boundary_mark(
     return None
 
 
+def _ledger_boundary_mark_in_currency(
+    quotes: StoredQuotes,
+    symbol: str,
+    currency: str,
+    instrument: Instrument | None,
+    at: datetime,
+    missing: set[str],
+) -> tuple[LedgerMark, date] | None:
+    row = quotes.at(symbol, at)
+    if row is None or Decimal(row.price) < 0:
+        return None
+    quote_currency = row.currency or (
+        instrument.currency if instrument else None
+    ) or currency
+    rate, _, missing_pairs = quotes.rate(currency, at)
+    missing.update(missing_pairs)
+    if rate is None:
+        return None
+    if quote_currency == currency:
+        quote_rate = rate
+    else:
+        quote_rate, _, missing_pairs = quotes.rate(quote_currency, at)
+        missing.update(missing_pairs)
+        if quote_rate is None:
+            return None
+    return LedgerMark(
+        price=Decimal(row.price) * quote_rate / rate,
+        rate_to_base=rate,
+        currency=currency,
+    ), _quote_day(row)
+
+
 def _ledger_trade_mark(
     quotes: StoredQuotes,
     event: PortfolioLedgerEvent,
@@ -666,16 +698,20 @@ def _active_portfolio_total(
             if quantity <= 0:
                 continue
             start = min(start, purchase_date) if start is not None else purchase_date
-            mark_key = (symbol, currency)
+            if purchase_mark is None:
+                missing.add(symbol)
+                missing.update(purchase_missing)
+                continue
+            mark_key = (symbol, purchase_mark.currency)
             if mark_key not in current_marks:
-                result = _ledger_boundary_mark(
-                    quotes, symbol, currency, instruments.get(symbol), end, missing,
+                result = _ledger_boundary_mark_in_currency(
+                    quotes, symbol, purchase_mark.currency,
+                    instruments.get(symbol), end, missing,
                 )
                 current_marks[mark_key] = result[0] if result is not None else None
             current = current_marks[mark_key]
-            if purchase_mark is None or current is None:
+            if current is None:
                 missing.add(symbol)
-                missing.update(purchase_missing)
                 continue
             if purchase_mark.currency != current.currency:
                 missing.add(symbol)

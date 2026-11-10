@@ -406,6 +406,33 @@ def test_ledger_weekly_report_has_lifetime_result_for_active_positions(db, clien
     }
 
 
+def test_active_total_keeps_purchase_basis_currency_when_economic_fx_is_missing(db):
+    as_of = date.today()
+    db.add_all([
+        Instrument(
+            symbol="XNKY.DE", name="Xtrackers Nikkei", asset_type="ETF",
+            currency="EUR", nominal_currency="EUR", economic_currency="JPY",
+        ),
+        PortfolioLedgerEvent(
+            event_type="BUY", symbol="XNKY.DE", broker="XTB", account_type="STANDARD",
+            quantity=2, unit_price=100, currency="EUR", fx_rate_to_base=4,
+            occurred_at=datetime.combine(as_of - timedelta(days=3650), datetime.min.time()),
+        ),
+    ])
+    quote(db, "XNKY.DE", "110", "EUR", datetime.combine(as_of, datetime.min.time()))
+    quote(db, "EUR/PLN", "5", "PLN", datetime.combine(as_of, datetime.min.time()))
+    db.commit()
+
+    total = ledger_weekly_results(db, as_of=as_of).active_portfolio_total
+
+    assert total.complete is True
+    assert total.missing_prices_or_fx == []
+    assert total.start == as_of - timedelta(days=3650)
+    assert total.price_effect == Decimal("80.00")
+    assert total.fx_by_currency == {"EUR": Decimal("220.00")}
+    assert total.total_change == Decimal("300.00")
+
+
 def test_ledger_weekly_results_tracks_trades_during_the_week_without_counting_flows(db):
     db.add(Instrument(
         symbol="TEST", name="Test", asset_type="ETF", currency="USD",
