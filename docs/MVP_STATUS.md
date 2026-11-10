@@ -2,8 +2,8 @@
 
 Ostatnia aktualizacja: 2026-11-10.
 
-- 2026-11-10: poprawiono ręczne briefingi LLM. `/daily` obejmuje lokalny
-  bieżący dzień od północy do `as_of`; uwzględnia ostatnią dostępną sesję.
+- 2026-11-10: poprawiono ręczne briefingi LLM. `/daily` obejmuje wczoraj
+  od lokalnej północy oraz dziś do `as_of`, rozdzielając ustalenia obu dni.
   Dodano ręczne `/weekly`: bieżący tydzień ISO do chwili uruchomienia plus
   research potwierdzonych/niepewnych wydarzeń kolejnego tygodnia, m.in. wyników
   i earnings calls. Dla ETF język wybiera ISIN: prefiks `PL` -> polski research;

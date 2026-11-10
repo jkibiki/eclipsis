@@ -89,7 +89,8 @@ def test_daily_etf_prompt_language_uses_polish_isin(isin, language, prompt_marke
 
     assert prompt.startswith(prompt_marker)
     assert context["research_language"] == language
-    assert context["period_start"] == "2026-10-17T00:00:00+02:00"
+    assert context["period_start"] == "2026-10-16T00:00:00+02:00"
+    assert context["today_start"] == "2026-10-17T00:00:00+02:00"
     assert context["period_end"] == "2026-10-17T17:00:00+02:00"
     assert context["as_of"] == context["period_end"]
 
@@ -427,13 +428,13 @@ def test_manual_research_forbids_fallback_and_disabled_search():
 
 
 @pytest.mark.parametrize("date,expected_hours", [
-    (datetime(2026, 3, 29, 12, tzinfo=timezone.utc), 13),
-    (datetime(2026, 10, 25, 12, tzinfo=timezone.utc), 14),
+    (datetime(2026, 3, 29, 12, tzinfo=timezone.utc), 37),
+    (datetime(2026, 10, 25, 12, tzinfo=timezone.utc), 38),
 ])
-def test_daily_window_starts_today_and_ends_at_as_of_in_warsaw(date, expected_hours):
+def test_daily_window_covers_yesterday_and_today_through_as_of_in_warsaw(date, expected_hours):
     start, end = research_window(date)
     assert (end.astimezone(timezone.utc) - start.astimezone(timezone.utc)).total_seconds() == expected_hours * 3600
-    assert start.date() == end.date()
+    assert start.date() == end.date() - timedelta(days=1)
     assert end.astimezone(timezone.utc) == date
 
 

@@ -14,7 +14,7 @@ from services.telegram_formatting import escape_markdown
 
 
 MODEL = "gemini-3.1-flash-lite"
-PROMPT_VERSION = "manual-instrument-v3-daily-asof"
+PROMPT_VERSION = "manual-instrument-v4-yesterday-today"
 WEEKLY_PROMPT_VERSION = "manual-instrument-v1-weekly"
 logger = get_logger("bot")
 
@@ -24,7 +24,7 @@ def research_window(as_of, timezone_name="Europe/Warsaw"):
         raise ValueError("as_of must include a timezone")
     local = as_of.astimezone(ZoneInfo(timezone_name))
     today = datetime.combine(local.date(), time.min, tzinfo=local.tzinfo)
-    return today, local
+    return today - timedelta(days=1), local
 
 
 def weekly_research_window(as_of, timezone_name="Europe/Warsaw"):
@@ -66,9 +66,13 @@ class ManualInstrumentResearch:
             start, end, next_week_start, next_week_end = weekly_research_window(
                 generation_input.as_of, self.timezone_name,
             )
+            today_start = None
         else:
             start, end = research_window(generation_input.as_of, self.timezone_name)
             next_week_start = next_week_end = None
+            today_start = datetime.combine(
+                local_as_of.date(), time.min, tzinfo=local_as_of.tzinfo,
+            )
         previous = (
             generation_input.previous.model_dump(mode="json")
             if generation_input.previous else None
@@ -92,6 +96,7 @@ class ManualInstrumentResearch:
             "report_date": local_as_of.date().isoformat(),
             "as_of": local_as_of.isoformat(),
             "period_start": start.isoformat(), "period_end": end.isoformat(),
+            "today_start": today_start.isoformat() if today_start else None,
             "yesterday_start": start.isoformat(), "today_end": end.isoformat(),
             "next_week_start": next_week_start.isoformat() if next_week_start else None,
             "next_week_end": next_week_end.isoformat() if next_week_end else None,

@@ -85,8 +85,8 @@ Raport `/quota` ma nagłówek `📊 Status limitów` i polskie sekcje z ikonami:
 Ręczne raporty uruchamiają się komendami `/daily` i `/weekly` w prywatnej
 rozmowie uprawnionego użytkownika. Bez argumentu obejmują portfolio i
 watchlistę; argument `portfolio`, `watchlist` lub `SYMBOL` ogranicza zakres.
-`/daily` obejmuje dzisiejszy dzień w Europe/Warsaw od północy do `as_of`,
-z uwzględnieniem ostatniej dostępnej sesji i informacji do chwili uruchomienia.
+`/daily` obejmuje wczoraj w Europe/Warsaw od północy oraz dziś do `as_of`,
+rozdzielając ustalenia obu dni i wskazując ostatnią dostępną sesję.
 `/weekly` obejmuje bieżący tydzień ISO od poniedziałku do `as_of` oraz szuka
 potwierdzonych i niepewnych wydarzeń kolejnego tygodnia, w tym wyników i
 earnings calls. Przeznaczony jest do ręcznego uruchomienia w niedzielę;

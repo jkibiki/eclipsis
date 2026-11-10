@@ -20,8 +20,8 @@ wartosci ani wag. Do poprzedniego kontekstu trafia ograniczone DTO, nie caly rap
 
 ## Aktualne raporty ręczne
 
-`/daily` analizuje bieżący dzień w Europe/Warsaw od lokalnej północy do `as_of`;
-prompt ma wyjaśnić także dzisiejszą sesję, a przy zamkniętym rynku wskazać datę
+`/daily` analizuje wczoraj od lokalnej północy oraz dziś do `as_of` w Europe/Warsaw;
+prompt rozdziela ustalenia z obu dni i przy zamkniętym rynku wskazuje datę
 najnowszej dostępnej sesji. `/weekly` obejmuje bieżący tydzień ISO od poniedziałku
 do `as_of` i osobno sprawdza następny tydzień pod kątem publikacji wyników,
 earnings calls, makro, dywidend i wydarzeń indeksowych. Daty/godziny i status
