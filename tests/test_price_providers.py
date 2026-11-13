@@ -116,6 +116,47 @@ def test_twelve_data_quote_forex_infers_currency_when_missing():
     assert quote.source == "twelvedata"
 
 
+@pytest.mark.parametrize(("symbol", "provider_symbol"), [("PKO.WA", "PKO"), ("PZU.WA", "PZU")])
+def test_twelve_data_maps_warsaw_quotes_to_mic(symbol, provider_symbol):
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(200, json={
+            "symbol": provider_symbol, "mic_code": "XWAR", "close": "51.25",
+            "currency": "PLN", "datetime": TODAY.isoformat(),
+        })
+
+    provider = TwelveDataProvider(
+        "test-key", requests_per_minute=0, today=lambda: TODAY,
+        client=httpx.Client(transport=httpx.MockTransport(handle)),
+    )
+
+    quote = provider.get_daily_quote(symbol)
+
+    assert calls[0].url.path == "/quote"
+    assert calls[0].url.params["symbol"] == provider_symbol
+    assert calls[0].url.params["mic_code"] == "XWAR"
+    assert quote.symbol == symbol
+    assert quote.price == Decimal("51.25")
+    assert quote.currency == "PLN"
+
+
+def test_twelve_data_rejects_warsaw_quote_with_wrong_mic():
+    provider = TwelveDataProvider(
+        "test-key", requests_per_minute=0,
+        client=httpx.Client(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={
+                "symbol": "PKO", "mic_code": "XNYS", "close": "51.25",
+                "currency": "PLN", "datetime": TODAY.isoformat(),
+            })
+        )),
+    )
+
+    with pytest.raises(InvalidResponseError, match="different exchange"):
+        provider.get_daily_quote("PKO.WA")
+
+
 def test_nbp_parses_direct_pln_pair():
     calls = []
     quote = nbp(nbp_rate(), calls).get_daily_quote("EUR/PLN")
@@ -480,7 +521,8 @@ def test_yahoo_classifies_library_errors_and_sanitizes(name, expected):
 
 @pytest.mark.parametrize(
     ("symbol", "sources"),
-    [("PKO.WA", ("stooq", "yfinance")), ("VWCE.DE", ("yfinance", "stooq")),
+    [("PKO.WA", ("twelvedata", "yfinance")), ("PZU.WA", ("twelvedata", "yfinance")),
+     ("VWCE.DE", ("yfinance", "stooq")),
      ("VOD.L", ("yfinance", "stooq")), ("ETF.PA", ("yfinance", "stooq")),
      ("ETF.AS", ("yfinance", "stooq")), ("ETF.MI", ("yfinance", "stooq")),
      ("AAPL", ("twelvedata", "yfinance")), ("EUR/PLN", ("twelvedata",))],
@@ -489,10 +531,14 @@ def test_exchange_routes_and_forex_without_nbp(symbol, sources):
     assert router({})._routes(symbol) == sources
 
 
-def test_forex_routes_nbp_then_twelvedata_when_nbp_configured():
-    assert router({"nbp": adapter(), "twelvedata": adapter()})._routes("EUR/PLN") == (
-        "nbp", "twelvedata",
-    )
+@pytest.mark.parametrize(
+    ("trading_date", "sources"),
+    [(None, ("twelvedata", "nbp")), (date(2026, 10, 2), ("nbp", "twelvedata"))],
+)
+def test_forex_route_prefers_live_market_or_historical_fixing(trading_date, sources):
+    assert router({"nbp": adapter(), "twelvedata": adapter()})._routes(
+        "EUR/PLN", trading_date=trading_date,
+    ) == sources
 
 
 @pytest.mark.parametrize("symbol", [
@@ -579,18 +625,19 @@ def test_stooq_network_failure_skips_retries_and_cools_down_across_symbols(retri
     now = [0.0]
     sleeps = []
     primary = adapter(error=ProviderNetworkError("secret"))
-    secondary = adapter(daily(symbol="PKO.WA", currency="PLN"))
+    secondary = adapter(daily(symbol="CCC.WA", currency="PLN"))
     routed = router(
         {"stooq": primary, "yfinance": secondary},
         clock=lambda: now[0], sleep=sleeps.append, max_retries=retries,
     )
-    routed.get_daily_quote("PKO.WA")
-    secondary.get_daily_quote.return_value = daily(symbol="PZU.WA", currency="PLN")
-    routed.get_daily_quote("PZU.WA")
+    routed.get_daily_quote("CCC.WA")
+    secondary.get_daily_quote.return_value = daily(symbol="CCC2.WA", currency="PLN")
+    routed.get_daily_quote("CCC2.WA")
     assert primary.get_daily_quote.call_count == 1
     assert sleeps == []
     now[0] = 61
-    routed.get_daily_quote("PZU.WA")
+    secondary.get_daily_quote.return_value = daily(symbol="CCC3.WA", currency="PLN")
+    routed.get_daily_quote("CCC3.WA")
     assert primary.get_daily_quote.call_count == 2
 
 
@@ -642,19 +689,34 @@ def test_forex_never_uses_yahoo_fallback_and_checks_quote_currency():
     yf.get_daily_quote.assert_not_called()
 
 
-def test_forex_tries_nbp_then_twelvedata():
+def test_live_forex_tries_twelvedata_then_nbp():
+    nbp = adapter(daily(symbol="EUR/PLN", source="nbp", currency="PLN"))
+    td = adapter(error=ProviderNetworkError("secret"))
+    result = router({"nbp": nbp, "twelvedata": td}, max_retries=0).get_daily_quote("EUR/PLN")
+    assert result.source == "nbp"
+    td.get_daily_quote.assert_called_once_with("EUR/PLN")
+    nbp.get_daily_quote.assert_called_once_with("EUR/PLN")
+
+
+def test_historical_forex_tries_nbp_then_twelvedata():
+    day = date(2026, 10, 2)
     nbp = adapter(error=ProviderNetworkError("secret"))
     td = adapter(daily(symbol="EUR/PLN", source="twelvedata", currency="PLN"))
-    result = router({"nbp": nbp, "twelvedata": td}, max_retries=0).get_daily_quote("EUR/PLN")
+    result = router({"nbp": nbp, "twelvedata": td}, max_retries=0).get_daily_quote(
+        "EUR/PLN", trading_date=day,
+    )
     assert result.source == "twelvedata"
-    nbp.get_daily_quote.assert_called_once_with("EUR/PLN")
-    td.get_daily_quote.assert_called_once_with("EUR/PLN")
+    nbp.get_daily_quote.assert_called_once_with("EUR/PLN", trading_date=day)
+    td.get_daily_quote.assert_called_once_with("EUR/PLN", trading_date=day)
 
 
 def test_forex_router_rejects_wrong_quote_currency_from_nbp_and_falls_back():
+    day = date(2026, 10, 2)
     nbp = adapter(daily(symbol="EUR/PLN", source="nbp", currency="USD"))
     td = adapter(daily(symbol="EUR/PLN", source="twelvedata", currency="PLN"))
-    result = router({"nbp": nbp, "twelvedata": td}).get_daily_quote("EUR/PLN")
+    result = router({"nbp": nbp, "twelvedata": td}).get_daily_quote(
+        "EUR/PLN", trading_date=day,
+    )
     assert result.source == "twelvedata"
 
 

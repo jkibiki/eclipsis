@@ -50,6 +50,14 @@ Cooldown jest lokalny dla instancji routera, nie trwały. HTTP 404/unsupported
 przechodzi od razu do yfinance, bez blokowania wszystkich symboli. Retry innych
 dostawców pozostaje bez zmian. Ostatnie poprawne ceny nie są usuwane.
 
+PKO.WA i PZU.WA są wyjątkiem od routingu GPW: najpierw używają endpointu
+Twelve Data `/quote` z tickerem `PKO`/`PZU` i MIC `XWAR`, potem Yahoo. Ta trasa
+nie odpytuje Stooq. Wymaga działającego `TWELVE_DATA_API_KEY` oraz dostępu planu
+do obu instrumentów; w razie odmowy nadal działa fallback Yahoo. Twelve Data
+opisuje `/quote` jako bieżącą lub ostatnią dostępną cenę, ale to nie jest feed
+wskaźnikowej ceny aukcyjnej przed otwarciem GPW. Aktualizacji przed sesją nie
+należy zakładać; sam refresh nie usuwa tej różnicy względem kwotowań brokera.
+
 ### yfinance
 
 Biblioteka `yfinance` jest wygodna do prototypowania i pobierania historycznych danych Yahoo Finance. Nie jest oficjalnym API Yahoo, może zmieniać zachowanie, mieć ograniczenia i nie zapewnia SLA. Sprawdź warunki Yahoo Finance, szczególnie przed wykorzystaniem komercyjnym lub udostępnianiem danych.
@@ -131,9 +139,17 @@ if latest is None:
 print(latest["date"], latest["value"])
 ```
 
-### NBP (primary FX in Eclipsis)
+### Kursy FX
 
-Eclipsis uses the public [NBP Web API](https://api.nbp.pl/) **table A mid** (`mid`) as the primary forex source for `BASE/QUOTE` symbols, with Twelve Data as fallback when NBP fails or lacks the date. Direct `CCY/PLN` uses the published mid; `PLN/CCY` inverts it; non-PLN crosses triangulate via PLN from the same table/date. No API key is required (`NBP_ENABLED`, default true). Ustal z góry, czy potrzebny jest fixing NBP, kurs rynkowy, czy kurs brokera — nie są zamienne.
+Przy bieżącym refreshu `BASE/QUOTE` router najpierw próbuje Twelve Data `/quote`,
+a następnie [NBP Web API](https://api.nbp.pl/) table A (`mid`). Pozwala to
+korzystać z bieżącego kursu rynkowego przed publikacją dziennej tabeli NBP;
+wymaga klucza `TWELVE_DATA_API_KEY` i dostępu planu do danej pary. Dla jawnego
+`trading_date` kolejność jest odwrotna: NBP jest źródłem dziennego fixingu,
+Twelve Data fallbackiem. `CCY/PLN` używa opublikowanego mid, `PLN/CCY` go
+odwraca, a crossy inne niż PLN są triangulowane przez PLN z tej samej tabeli
+i daty. NBP nie publikuje bieżącego kursu FX przed porannym fixingiem. Kurs
+rynkowy z Twelve Data nie musi być identyczny z kwotowaniem XTB.
 
 ## Newsy i RSS
 

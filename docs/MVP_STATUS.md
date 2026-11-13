@@ -1,6 +1,16 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-11-10.
+Ostatnia aktualizacja: 2026-11-13.
+
+- 2026-11-13: lokalna zmiana routingu cen: PKO.WA/PZU.WA próbują Twelve Data
+  z tickerem bez `.WA` i MIC `XWAR`, potem Yahoo, bez Stooq. Przy bieżącym FX
+  pierwsza próba idzie do Twelve Data, a NBP jest fallbackiem; dla jawnej daty
+  historycznej zachowano kolejność NBP → Twelve Data. Raport Telegram `/portfolio`
+  nie wyświetla już kolumny rachunku. Testy mockowane: `tests/test_price_providers.py`
+  — 145 passed; `tests/test_prices.py` i `tests/test_price_integration.py` —
+  101 passed; `tests/test_telegram_bot.py` — 152 passed. Brak live quote i
+  potwierdzenia planu/symboli Twelve Data. Pi poza siecią (`gothampi.local`
+  nierozwiązywalny), bez commit/deploy; zmiany pozostają lokalne.
 
 - 2026-11-10: lokalna poprawka `/daily` i `/weekly`: jawne aliasy symboli
   portfolio/watchlisty wskazuja na istniejace kanoniczne wpisy katalogu bez

@@ -22,6 +22,10 @@ import httpx
 
 TWELVE_DATA_BASE_URL = "https://api.twelvedata.com"
 TWELVE_DATA_SOURCE = "twelvedata"
+TWELVE_DATA_SYMBOLS = {
+    "PKO.WA": ("PKO", "XWAR"),
+    "PZU.WA": ("PZU", "XWAR"),
+}
 # Free ("Basic") plan: 8 API credits per minute, 800 per day.
 TWELVE_DATA_FREE_REQUESTS_PER_MINUTE = 8
 
@@ -317,12 +321,15 @@ class TwelveDataProvider:
         raise PriceProviderError(detail)
 
     def get_daily_quote(self, symbol: str, *, trading_date: date | None = None) -> PriceQuote:
-        """Return the latest daily close for a stock, ETF or forex pair."""
+        """Return the latest quote or an exact historical daily close."""
         symbol = validate_symbol(symbol)
+        provider_symbol, mic_code = TWELVE_DATA_SYMBOLS.get(symbol, (symbol, None))
+        market_params = {"mic_code": mic_code} if mic_code else {}
         if trading_date is not None:
             params = {
-                "symbol": symbol, "interval": "1day", "adjust": "none",
+                "symbol": provider_symbol, "interval": "1day", "adjust": "none",
                 "start_date": trading_date.isoformat(), "end_date": trading_date.isoformat(),
+                **market_params,
             }
             bars = self._request("/time_series", params)
             meta = bars.get("meta")
@@ -331,8 +338,11 @@ class TwelveDataProvider:
                 raise InvalidResponseError("Invalid Twelve Data historical response")
             if "symbol" in meta:
                 returned_symbol = meta["symbol"]
-                if not isinstance(returned_symbol, str) or returned_symbol.strip().upper() != symbol:
+                if not isinstance(returned_symbol, str) or returned_symbol.strip().upper() != provider_symbol:
                     raise InvalidResponseError("Twelve Data returned a different symbol")
+            returned_mic = meta.get("mic_code")
+            if mic_code and str(returned_mic or "").strip().upper() != mic_code:
+                raise InvalidResponseError("Twelve Data returned a different exchange")
             completed = []
             for bar in values:
                 if not isinstance(bar, dict):
@@ -350,11 +360,16 @@ class TwelveDataProvider:
                 symbol, _parse_price(bar.get("close"), symbol), currency,
                 timestamp, self.source, adjusted=None,
             )
-        payload = self._request("/quote", {"symbol": symbol, "interval": "1day"})
+        payload = self._request(
+            "/quote", {"symbol": provider_symbol, "interval": "1day", **market_params},
+        )
         if "symbol" in payload:
             returned_symbol = payload["symbol"]
-            if not isinstance(returned_symbol, str) or returned_symbol.strip().upper() != symbol:
+            if not isinstance(returned_symbol, str) or returned_symbol.strip().upper() != provider_symbol:
                 raise InvalidResponseError("Twelve Data returned a different symbol")
+        returned_mic = payload.get("mic_code")
+        if mic_code and str(returned_mic or "").strip().upper() != mic_code:
+            raise InvalidResponseError("Twelve Data returned a different exchange")
         currency = _parse_currency(payload)
         if currency is None and "/" in symbol:
             currency = symbol.split("/")[1]

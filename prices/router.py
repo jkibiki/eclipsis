@@ -48,11 +48,15 @@ class PriceProviderRouter:
         for provider in self.providers.values():
             provider.close()
 
-    def _routes(self, symbol: str) -> tuple[str, ...]:
+    def _routes(self, symbol: str, *, trading_date: date | None = None) -> tuple[str, ...]:
         if "/" in symbol:
             if "nbp" in self.providers:
+                if trading_date is None:
+                    return ("twelvedata", "nbp")
                 return ("nbp", "twelvedata")
             return ("twelvedata",)
+        if symbol in {"PKO.WA", "PZU.WA"}:
+            return ("twelvedata", "yfinance")
         if "." not in symbol:
             return ("twelvedata", "yfinance")
         suffix = symbol.rsplit(".", 1)[1]
@@ -110,7 +114,7 @@ class PriceProviderRouter:
         symbol = validate_symbol(symbol)
         label = instrument_label(symbol)
         errors: list[PriceProviderError] = []
-        for source in self._routes(symbol):
+        for source in self._routes(symbol, trading_date=trading_date):
             provider = self.providers.get(source)
             if provider is None:
                 error = ProviderConfigurationError("Provider is not configured")

@@ -783,7 +783,6 @@ def _format_portfolio_report(
         if len(name) > name_width:
             name = name[: name_width - 1].rstrip() + "…"
         broker = _clean_text(item.get("broker") or "—", 12)
-        account = _clean_text(item.get("account_type") or "—", 8)
         quantity = _portfolio_amount(item.get("quantity"), places=4)
         cost_basis = _portfolio_amount(item.get("cost_basis_base"), places=2)
         price = quote.get("display") or "—"
@@ -791,20 +790,19 @@ def _format_portfolio_report(
         fetched_at = quote.get("fetched_at")
         if isinstance(fetched_at, datetime):
             fetched_times.append(fetched_at)
-        table_rows.append((name, broker, account, currency, quantity, cost_basis, price, mark))
+        table_rows.append((name, broker, currency, quantity, cost_basis, price, mark))
 
     widths = (
         name_width,
         max(6, *(len(row[1]) for row in table_rows), len("Broker")),
-        max(5, *(len(row[2]) for row in table_rows), len("Rach.")),
         3,
-        max(5, *(len(row[4]) for row in table_rows), len("Ilość")),
-        max(9, *(len(row[5]) for row in table_rows), len("Koszt PLN")),
-        max(6, *(len(row[6]) for row in table_rows), len("Cena")),
+        max(5, *(len(row[3]) for row in table_rows), len("Ilość")),
+        max(9, *(len(row[4]) for row in table_rows), len("Koszt PLN")),
+        max(6, *(len(row[5]) for row in table_rows), len("Cena")),
         2,
     )
     header = _fx_table_row(
-        "Nazwa", ("Broker", "Rach.", "Wal", "Ilość", "Koszt PLN", "Cena", ""), widths,
+        "Nazwa", ("Broker", "Wal", "Ilość", "Koszt PLN", "Cena", ""), widths,
     )
     separator = _fx_table_row(
         "-" * widths[0], tuple("-" * width for width in widths[1:]), widths,
@@ -825,7 +823,7 @@ def _format_portfolio_report(
     ]
     ordered = sorted(
         table_rows,
-        key=lambda row: (row[3] == "PLN", row[3] == "?", row[3], row[0].casefold(), row[1]),
+        key=lambda row: (row[2] == "PLN", row[2] == "?", row[2], row[0].casefold(), row[1]),
     )
     for row in ordered:
         lines.append(_fx_table_row(row[0], row[1:], widths))

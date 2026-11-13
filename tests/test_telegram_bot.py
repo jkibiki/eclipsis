@@ -1433,7 +1433,7 @@ def test_portfolio_report_uses_fx_style_names_table_and_html():
     assert answer == _build_portfolio_report(backend, backend.portfolio())
     assert answer.splitlines()[0] == "Portfel"
     assert "Nazwa" in answer and "Wal" in answer and "Ilość" in answer
-    assert "Broker" in answer and "Rach." in answer and "Koszt PLN" in answer and "Cena" in answer
+    assert "Broker" in answer and "Rach." not in answer and "Koszt PLN" in answer and "Cena" in answer
     from services.time_display import format_warsaw
     assert "Notowanie:" in answer and format_warsaw(fetched) in answer
     assert format_warsaw(quoted) not in answer
