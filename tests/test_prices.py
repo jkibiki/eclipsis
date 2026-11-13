@@ -26,6 +26,7 @@ from prices.providers import (
     SymbolNotFoundError,
     TwelveDataProvider,
 )
+from prices.router import PriceProviderRouter
 from prices.service import (
     RATE_LIMIT_SKIPPED,
     RefreshInProgressError,
@@ -346,6 +347,7 @@ def add_tracked(db: Session) -> None:
 def test_tracked_symbols_include_legacy_positions_missing_from_ledger(db: Session) -> None:
     db.add_all([
         Portfolio(symbol="PKO", quantity=Decimal("10"), avg_purchase_price=Decimal("50"), currency="PLN"),
+        Portfolio(symbol="PKOBP", quantity=Decimal("5"), avg_purchase_price=Decimal("50"), currency="PLN"),
         Portfolio(symbol="PZU", quantity=Decimal("20"), avg_purchase_price=Decimal("40"), currency="PLN"),
         Portfolio(symbol="SOLD", quantity=Decimal("5"), avg_purchase_price=Decimal("10"), currency="PLN"),
         PortfolioLedgerEvent(
@@ -366,7 +368,30 @@ def test_tracked_symbols_include_legacy_positions_missing_from_ledger(db: Sessio
     ])
     db.commit()
 
-    assert tracked_symbols(db) == ["OPEN", "PKO", "PZU"]
+    assert tracked_symbols(db) == ["OPEN", "PKO", "PKOBP", "PZU"]
+
+
+def test_refresh_routes_legacy_warsaw_symbols_and_preserves_storage_symbols(db: Session) -> None:
+    db.add_all([
+        Portfolio(symbol="PKOBP", quantity=Decimal("5"), avg_purchase_price=Decimal("50"), currency="PLN"),
+        Portfolio(symbol="PZU", quantity=Decimal("20"), avg_purchase_price=Decimal("40"), currency="PLN"),
+    ])
+    db.flush()
+    provider = PriceProviderRouter({
+        "twelvedata": make_provider({
+            "PKO": quote("PKO", "51.25", "PLN", mic_code="XWAR", datetime=date.today().isoformat()),
+            "PZU": quote("PZU", "43.50", "PLN", mic_code="XWAR", datetime=date.today().isoformat()),
+        }),
+    })
+
+    summary = refresh_prices(db, provider, "PLN")
+
+    assert summary.requested == ["PKOBP", "PZU"]
+    assert [item.symbol for item in summary.refreshed] == ["PKOBP", "PZU"]
+    assert summary.failed == []
+    rows = {row.symbol: row for row in db.scalars(select(PriceHistory))}
+    assert set(rows) == {"PKOBP", "PZU"}
+    assert all(row.source == "twelvedata" for row in rows.values())
 
 
 def test_refresh_stores_prices_and_fx_rates(db: Session) -> None:

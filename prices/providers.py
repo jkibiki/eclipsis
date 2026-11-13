@@ -23,7 +23,10 @@ import httpx
 TWELVE_DATA_BASE_URL = "https://api.twelvedata.com"
 TWELVE_DATA_SOURCE = "twelvedata"
 TWELVE_DATA_SYMBOLS = {
+    "PKO": ("PKO", "XWAR"),
+    "PKOBP": ("PKO", "XWAR"),
     "PKO.WA": ("PKO", "XWAR"),
+    "PZU": ("PZU", "XWAR"),
     "PZU.WA": ("PZU", "XWAR"),
 }
 # Free ("Basic") plan: 8 API credits per minute, 800 per day.
@@ -655,7 +658,10 @@ class YFinanceProvider:
 
     def _ticker(self, symbol: str):
         ticker, separator, exchange = symbol.rpartition(".")
-        yahoo_aliases = {"X7PS.DE": "X7PS.MI"}
+        yahoo_aliases = {
+            "PKO": "PKO.WA", "PKOBP": "PKO.WA", "PZU": "PZU.WA",
+            "X7PS.DE": "X7PS.MI",
+        }
         yahoo_suffix = {"FR": "PA", "UK": "L", "PL": "WA", "US": ""}.get(exchange)
         yahoo_symbol = (
             f"{ticker}.{yahoo_suffix}" if separator and yahoo_suffix else ticker

@@ -50,10 +50,11 @@ Cooldown jest lokalny dla instancji routera, nie trwały. HTTP 404/unsupported
 przechodzi od razu do yfinance, bez blokowania wszystkich symboli. Retry innych
 dostawców pozostaje bez zmian. Ostatnie poprawne ceny nie są usuwane.
 
-PKO.WA i PZU.WA są wyjątkiem od routingu GPW: najpierw używają endpointu
-Twelve Data `/quote` z tickerem `PKO`/`PZU` i MIC `XWAR`, potem Yahoo. Ta trasa
-nie odpytuje Stooq. Wymaga działającego `TWELVE_DATA_API_KEY` oraz dostępu planu
-do obu instrumentów; w razie odmowy nadal działa fallback Yahoo. Twelve Data
+Symbole legacy `PKO`/`PKOBP`/`PZU` oraz kanoniczne `PKO.WA`/`PZU.WA` są
+mapowane jawnie na ticker `PKO`/`PZU` z MIC `XWAR` w Twelve Data, następnie na
+listing GPW Yahoo (`PKO.WA`/`PZU.WA`). Ta trasa nie odpytuje Stooq. Wymaga
+działającego `TWELVE_DATA_API_KEY` oraz dostępu planu do instrumentu; w razie
+odmowy nadal działa fallback Yahoo. Twelve Data
 opisuje `/quote` jako bieżącą lub ostatnią dostępną cenę, ale to nie jest feed
 wskaźnikowej ceny aukcyjnej przed otwarciem GPW. Aktualizacji przed sesją nie
 należy zakładać; sam refresh nie usuwa tej różnicy względem kwotowań brokera.

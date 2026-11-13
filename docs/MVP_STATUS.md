@@ -2,13 +2,14 @@
 
 Ostatnia aktualizacja: 2026-11-13.
 
-- 2026-11-13: lokalna zmiana routingu cen: PKO.WA/PZU.WA próbują Twelve Data
-  z tickerem bez `.WA` i MIC `XWAR`, potem Yahoo, bez Stooq. Przy bieżącym FX
-  pierwsza próba idzie do Twelve Data, a NBP jest fallbackiem; dla jawnej daty
-  historycznej zachowano kolejność NBP → Twelve Data. Raport Telegram `/portfolio`
-  nie wyświetla już kolumny rachunku. Testy mockowane: `tests/test_price_providers.py`
-  — 145 passed; `tests/test_prices.py` i `tests/test_price_integration.py` —
-  101 passed; `tests/test_telegram_bot.py` — 152 passed. Brak live quote i
+- 2026-11-13: lokalna zmiana routingu cen: symbole GPW `PKO`, `PKOBP`, `PZU`
+  oraz warianty `.WA` są jawnie mapowane do Twelve Data z MIC `XWAR`, potem do
+  właściwego listingu Yahoo; nie odpytują Stooq. Odświeżanie zachowuje
+  oryginalny symbol w `price_history`. Przy bieżącym FX pierwsza próba idzie do Twelve
+  Data, a NBP jest fallbackiem; dla jawnej daty historycznej zachowano
+  kolejność NBP → Twelve Data. Raport Telegram `/portfolio` nie wyświetla już
+  kolumny rachunku. Testy mockowane: zestaw provider/refresh/integracja cen —
+  253 passed; `tests/test_telegram_bot.py` — 152 passed. Brak live quote i
   potwierdzenia planu/symboli Twelve Data. Pi poza siecią (`gothampi.local`
   nierozwiązywalny), bez commit/deploy; zmiany pozostają lokalne.
 

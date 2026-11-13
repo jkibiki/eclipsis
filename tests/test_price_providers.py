@@ -116,7 +116,10 @@ def test_twelve_data_quote_forex_infers_currency_when_missing():
     assert quote.source == "twelvedata"
 
 
-@pytest.mark.parametrize(("symbol", "provider_symbol"), [("PKO.WA", "PKO"), ("PZU.WA", "PZU")])
+@pytest.mark.parametrize(("symbol", "provider_symbol"), [
+    ("PKO.WA", "PKO"), ("PKO", "PKO"), ("PKOBP", "PKO"),
+    ("PZU.WA", "PZU"), ("PZU", "PZU"),
+])
 def test_twelve_data_maps_warsaw_quotes_to_mic(symbol, provider_symbol):
     calls = []
 
@@ -450,6 +453,18 @@ def test_yahoo_maps_xtb_exchange_suffixes_and_preserves_canonical_symbol(
     provider._ticker_factory.assert_called_once_with(yahoo_symbol)
     assert quote.symbol == xtb_symbol
     assert router({})._routes(xtb_symbol) == ("yfinance", "stooq")
+
+
+@pytest.mark.parametrize(("symbol", "yahoo_symbol"), [
+    ("PKO", "PKO.WA"), ("PKOBP", "PKO.WA"), ("PZU", "PZU.WA"),
+])
+def test_yahoo_maps_legacy_warsaw_symbols_and_preserves_symbol(symbol, yahoo_symbol):
+    provider, _ = yahoo(currency="PLN")
+
+    quote = provider.get_daily_quote(symbol)
+
+    provider._ticker_factory.assert_called_once_with(yahoo_symbol)
+    assert quote.symbol == symbol
 
 
 def test_yahoo_minor_units_are_converted_not_mislabelled():
