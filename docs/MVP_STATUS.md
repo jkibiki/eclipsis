@@ -16,7 +16,13 @@ Ostatnia aktualizacja: 2026-11-15.
   — 1659 passed (SQLite); worktree usunięty. Pylance: bez błędów składni
   zmienionych usług i bez diagnostyk w czterech zmienionych plikach Python.
   Nie testowano backupu, PostgreSQL ani wysyłki live Telegram.
-  Wdrożenie i jego weryfikacja pozostają do potwierdzenia po pushu.
+  Push i automatyczny deploy `2a4a3b8` potwierdzone wpisem `SUCCESS deployed`
+  (GitHub Actions run `43700713223`); SHA checkoutu zgodny, bot `active`,
+  `/health` i `/db-check` HTTP 200. Live `/portfolio-ledger/results` HTTP 200:
+  suma DIV zgodna z netto aktywnych pozycji `/portfolio-ledger/summary`,
+  wiersz bezpośrednio pod TOTAL, identyczna szerokość i pozostałe linie
+  raportu bez zmian. Bez wysyłania wiadomości Telegram. Nieznane pliki
+  i prywatna konfiguracja Pi zachowane.
 
 - 2026-11-13: lokalna zmiana routingu cen: symbole GPW `PKO`, `PKOBP`, `PZU`
   oraz warianty `.WA` są jawnie mapowane do Twelve Data z MIC `XWAR`, potem do
