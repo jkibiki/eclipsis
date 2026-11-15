@@ -299,6 +299,36 @@ def test_weekly_ledger_report_places_lifetime_total_before_week_rows():
     assert lines[8].split() == ["W46", "09.11.26", "+1552", "-42", "-14", "-29", "+0", "+1467"]
 
 
+@pytest.mark.parametrize(("dividends", "wide", "narrow"), [
+    ("0", "+0", "+0"),
+    ("311.50", "+312", "+312"),
+    ("-311.50", "-312", "-312"),
+    ("123456", "+123456", "+1E+5"),
+    ("12345678901234567890", "+1E+19", "+1E+19"),
+])
+@pytest.mark.parametrize("complete", [True, False])
+def test_weekly_ledger_dividends_follow_total_without_widening_table(
+    dividends, wide, narrow, complete,
+):
+    payload = {
+        "base_currency": "PLN", "weeks": [],
+        "active_portfolio_total": {
+            "start": "2016-01-02", "complete": complete,
+            "price_effect": "0", "total_change": "0", "fx_by_currency": {},
+        },
+    }
+    original = _format_weekly_results_report(payload).splitlines()
+    payload["active_portfolio_total"]["dividends_net_base"] = dividends
+
+    lines = _format_weekly_results_report(payload).splitlines()
+
+    assert lines[:7] == original[:7]
+    assert lines[7].split()[:2] == ["DIV", "netto"]
+    assert lines[7].split()[2:] == [wide if complete else narrow]
+    assert len(lines[7]) == len(lines[6]) == len(lines[5])
+    assert lines[8:] == original[7:]
+
+
 def test_yearly_performance_report_is_one_table_with_all_totals():
     payload = {
         "base_currency": "PLN",

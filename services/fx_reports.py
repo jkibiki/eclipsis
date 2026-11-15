@@ -492,6 +492,7 @@ class ActivePortfolioTotal(BaseModel):
     price_effect: Decimal | None = None
     fx_by_currency: dict[str, Decimal] = Field(default_factory=dict)
     total_change: Decimal | None = None
+    dividends_net_base: Decimal = Decimal("0.00")
     complete: bool = True
     missing_prices_or_fx: list[str] = Field(default_factory=list)
 
@@ -659,12 +660,20 @@ def _active_portfolio_total(
     as_of: date,
 ) -> ActivePortfolioTotal:
     end = _day_start(as_of + timedelta(days=1)) - timedelta(microseconds=1)
-    trades = [event for event in events if event.occurred_at <= end]
+    as_of_events = [event for event in events if event.occurred_at <= end]
+    dividends_net_base = sum(
+        (
+            position.dividends_net_base
+            for position in summarize_ledger(as_of_events).positions
+            if position.quantity > 0
+        ),
+        Decimal("0.00"),
+    )
     lots: dict[tuple[str, str, str], deque[list]] = defaultdict(deque)
     missing: set[str] = set()
 
-    for event in trades:
-        if event.quantity is None:
+    for event in as_of_events:
+        if event.event_type not in {"BUY", "SELL"} or event.quantity is None:
             continue
         key = (event.symbol, event.broker or "", event.account_type or "")
         quantity = Decimal(event.quantity)
@@ -732,6 +741,7 @@ def _active_portfolio_total(
     if not complete:
         return ActivePortfolioTotal(
             start=start, complete=False, missing_prices_or_fx=sorted(missing),
+            dividends_net_base=dividends_net_base,
         )
     return ActivePortfolioTotal(
         start=start,
@@ -741,6 +751,7 @@ def _active_portfolio_total(
             for currency, value in sorted(fx_by_currency.items())
         },
         total_change=total_change.quantize(Decimal("0.01"), ROUND_HALF_UP),
+        dividends_net_base=dividends_net_base,
         complete=True,
     )
 
@@ -755,11 +766,12 @@ def ledger_weekly_results(
     db: Session, *, weeks: int = 20, as_of: date | None = None,
 ) -> WeeklyResultsReport:
     """Weekly price/FX performance across actual ledger trades, excluding flows."""
-    events = list(db.scalars(
-        select(PortfolioLedgerEvent).where(
-            PortfolioLedgerEvent.event_type.in_(("BUY", "SELL"))
-        ).order_by(PortfolioLedgerEvent.occurred_at, PortfolioLedgerEvent.id)
+    ledger_events = list(db.scalars(
+        select(PortfolioLedgerEvent).order_by(
+            PortfolioLedgerEvent.occurred_at, PortfolioLedgerEvent.id,
+        )
     ))
+    events = [event for event in ledger_events if event.event_type in {"BUY", "SELL"}]
     quantities: dict[tuple[str, str], Decimal] = {}
     events_by_key: dict[tuple[str, str], list[PortfolioLedgerEvent]] = defaultdict(list)
     for event in events:
@@ -959,7 +971,7 @@ def ledger_weekly_results(
             )
         )
     active_portfolio_total = _active_portfolio_total(
-        events, instruments, quotes, today,
+        ledger_events, instruments, quotes, today,
     )
     fx_currencies.update(active_portfolio_total.fx_by_currency)
 

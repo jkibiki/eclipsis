@@ -161,8 +161,19 @@ ostatnie 20 tygodni ISO, efekt ceny (`price_effect`), efekt FX (`fx_by_currency`
 początku tygodnia, a wycena jest dzielona na odcinki pomiędzy granicami tygodnia
 i rzeczywistymi transakcjami. Zmiana ilości przy BUY/SELL jest przepływem
 kapitału, nie zyskiem; raport liczy tylko zmianę ceny/FX podczas posiadania
-jednostek, w tym do momentu sprzedaży. Dywidendy i opłaty nie są częścią tego
-raportu. Nie jest to podsumowanie FIFO ani wyliczenie PIT. Stary
+jednostek, w tym do momentu sprzedaży. Dywidendy i opłaty nie są częścią
+wyniku C/FX/T. Dodatkowe `active_portfolio_total.dividends_net_base` to suma
+historycznych dywidend netto pozycji z dodatnią ilością na dzień raportu,
+osobno według symbolu, brokera i typu rachunku. Obejmuje całą zapisaną
+historię aktywnej pozycji, także po częściowej sprzedaży, bez ograniczenia
+do 20 tygodni; pomija zamknięte pozycje i przyszłe zdarzenia. Wykorzystuje
+historyczny FX dywidendy, odejmuje zapisany podatek oraz prowizje/opłaty
+według ich własnych kursów FX. Brak bieżącej ceny nie blokuje tej sumy.
+To netto według zapisów ledgera, nie potwierdzenie potrąceń z wyciągu bankowego.
+Telegram pokazuje `DIV` pod `TOTAL`, `netto` w kolumnie Start i kwotę
+wyrównaną do końca T; wolne miejsce C/FX służy wyłącznie do zmieszczenia kwoty
+bez poszerzania tabeli. Kwoty niemieszczące się w wolnym miejscu używają notacji naukowej.
+Nie jest to wyliczenie PIT. Stary
 `/portfolio/results` nadal korzysta wyłącznie ze starego `/portfolio`.
 
 `GET /portfolio-ledger/performance` zwraca okres ruchomych 365 dni oraz lata

@@ -692,10 +692,16 @@ def _format_weekly_results_report(payload: dict[str, Any]) -> str:
         separator,
     ]
     if total_row:
-        lines.extend([
-            _fx_table_row(total_row[0], total_row[1:], widths),
-            separator,
-        ])
+        lines.append(_fx_table_row(total_row[0], total_row[1:], widths))
+        if active_total and active_total.get("dividends_net_base") is not None:
+            dividends = _weekly_report_signed_number(active_total["dividends_net_base"])
+            prefix = _fx_table_row("DIV", ("netto",), widths[:2])
+            # Share the unused C/FX space so dividends never widen the table.
+            amount_width = len(separator) - len(prefix) - 1
+            if len(dividends) > amount_width:
+                dividends = f"{Decimal(dividends):+.0E}"
+            lines.append(f"{prefix} {dividends:>{amount_width}}")
+        lines.append(separator)
     lines.extend(
         _fx_table_row(row[0], row[1:], widths) for row in weekly_rows
     )

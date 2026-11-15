@@ -403,7 +403,62 @@ def test_ledger_weekly_report_has_lifetime_result_for_active_positions(db, clien
         "start": (as_of - timedelta(days=3650)).isoformat(),
         "price_effect": "2000.00", "fx_by_currency": {"USD": "1500.00"},
         "total_change": "3500.00", "complete": True, "missing_prices_or_fx": [],
+        "dividends_net_base": "0.00",
     }
+
+
+def test_active_dividends_are_net_lifetime_and_scoped_to_open_accounts(db, client):
+    as_of = date.today()
+    purchase_day = datetime.combine(as_of - timedelta(days=3650), datetime.min.time())
+    dividend_day = purchase_day + timedelta(days=365)
+    for symbol, broker, account, sold in [
+        ("OPEN", "XTB", "STANDARD", 1),
+        ("OPEN", "MBANK", "STANDARD", 2),
+        ("OPEN", "XTB", "IKE", 2),
+        ("CLOSED", "XTB", "STANDARD", 2),
+    ]:
+        db.add_all([
+            PortfolioLedgerEvent(
+                event_type="BUY", symbol=symbol, broker=broker, account_type=account,
+                quantity=2, unit_price=10, currency="USD", fx_rate_to_base=4,
+                occurred_at=purchase_day,
+            ),
+            PortfolioLedgerEvent(
+                event_type="DIVIDEND", symbol=symbol, broker=broker, account_type=account,
+                gross_amount=100, tax_amount=19, fee_amount=2,
+                commission_currency="EUR", commission_fx_rate_to_base=5,
+                fx_fee_amount=3, fx_fee_currency="PLN", fx_fee_rate_to_base=1,
+                currency="USD", fx_rate_to_base=4,
+                occurred_at=dividend_day,
+            ),
+            PortfolioLedgerEvent(
+                event_type="SELL", symbol=symbol, broker=broker, account_type=account,
+                quantity=sold, unit_price=10, currency="USD", fx_rate_to_base=4,
+                occurred_at=dividend_day + timedelta(days=1),
+            ),
+        ])
+    db.add(PortfolioLedgerEvent(
+        event_type="DIVIDEND", symbol="OPEN", broker="XTB", account_type="STANDARD",
+        gross_amount=999, currency="USD", fx_rate_to_base=4,
+        occurred_at=datetime.combine(as_of + timedelta(days=1), datetime.min.time()),
+    ))
+    db.commit()
+
+    # Missing current quotes must not hide dividends with recorded historical FX.
+    report = ledger_weekly_results(db, as_of=as_of)
+    assert report.active_portfolio_total.complete is False
+    assert report.active_portfolio_total.dividends_net_base == Decimal("311.00")
+    response = client.get("/portfolio-ledger/results")
+    assert response.status_code == 200
+    assert response.json()["active_portfolio_total"]["dividends_net_base"] == "311.00"
+
+    quote(db, "OPEN", "10", "USD", datetime.combine(as_of, datetime.min.time()))
+    quote(db, "USD/PLN", "4", "PLN", datetime.combine(as_of, datetime.min.time()))
+    db.commit()
+    total = ledger_weekly_results(db, as_of=as_of).active_portfolio_total
+    assert total.complete is True
+    assert total.total_change == Decimal("0.00")
+    assert total.dividends_net_base == Decimal("311.00")
 
 
 def test_active_total_keeps_purchase_basis_currency_when_economic_fx_is_missing(db):

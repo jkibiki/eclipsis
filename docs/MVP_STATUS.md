@@ -1,6 +1,22 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-11-13.
+Ostatnia aktualizacja: 2026-11-15.
+
+- 2026-11-15: `/results_ledger` pokazuje pod `TOTAL` jeden wiersz `DIV`,
+  z `netto` w kolumnie Start i sumą PLN wyrównaną do końca T, bez
+  poszerzania tabeli. Suma obejmuje zapisane historyczne dywidendy pozycji
+  nadal aktywnych według symbolu, brokera i rachunku, po podatkach i opłatach
+  z ledgera; zamknięte pozycje i przyszłe zdarzenia są pomijane. C/FX/T
+  pozostaje bez zmian. Netto jest dostępne także przy braku bieżącej ceny.
+  Walidacja lokalna: `python -m pytest tests/test_fx_reports.py
+  tests/test_telegram_fx.py tests/test_portfolio_ledger.py
+  tests/test_telegram_bot.py tests/test_briefing_contracts.py -q` — 345 passed.
+  Dokładny diff na Pi w tymczasowym worktree z produkcyjnego `3d5aec3`:
+  `.venv/bin/python -m pytest --ignore=tests/test_database_backup.py -q`
+  — 1659 passed (SQLite); worktree usunięty. Pylance: bez błędów składni
+  zmienionych usług i bez diagnostyk w czterech zmienionych plikach Python.
+  Nie testowano backupu, PostgreSQL ani wysyłki live Telegram.
+  Wdrożenie i jego weryfikacja pozostają do potwierdzenia po pushu.
 
 - 2026-11-13: lokalna zmiana routingu cen: symbole GPW `PKO`, `PKOBP`, `PZU`
   oraz warianty `.WA` są jawnie mapowane do Twelve Data z MIC `XWAR`, potem do
