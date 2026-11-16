@@ -9,7 +9,7 @@ import tomllib
 from functools import lru_cache
 from pathlib import Path
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, time as datetime_time, timezone
 from decimal import Decimal, InvalidOperation
 from html import escape as escape_html
 from typing import Any, Callable
@@ -44,7 +44,7 @@ from services.telegram_currency_formatting import (
     _format_currency_report, _format_fx_impact_report, _format_portfolio_report,
     _format_portfolio_performance_report, _format_weekly_results_report,
 )
-from services.time_display import as_warsaw, format_warsaw_iso_minute, warsaw_today
+from services.time_display import WARSAW, as_utc, as_warsaw, format_warsaw_iso_minute, warsaw_today
 
 MAX_MESSAGE_LENGTH = 3900
 CONFIRMATION_TTL = 300
@@ -189,16 +189,52 @@ class BackendClient:
     def instruments(self) -> dict[str, Any]:
         return self._get_list("/instruments", "katalogu instrumentów")
 
-    def prepare_action_plan(self, plan: ActionPlan) -> ActionPlan:
+    def prepare_action_plan(self, plan: ActionPlan, *, catalog: list[dict] | None = None) -> ActionPlan:
         portfolio = self.portfolio()["items"]
+        now = datetime.now(timezone.utc)
+        today = warsaw_today(now)
+        dated = [action for action in plan.actions if action.trade_date is not None]
+        if any(action.trade_date > today for action in dated):
+            raise Clarification("Data transakcji nie może być w przyszłości.")
+        historical = [action for action in dated if action.trade_date < today]
+        if historical:
+            if len(plan.actions) != 1:
+                raise Clarification("Transakcję z wcześniejszą datą podaj jako osobne polecenie.")
+            cutoff = datetime.combine(historical[0].trade_date, datetime_time.max, WARSAW)
+            events = self._get_json("/portfolio-ledger/events").get("items")
+            if not isinstance(events, list):
+                raise BackendError("Backend zwrócił nieprawidłową historię ledgera.")
+            positions = {}
+            for event in events:
+                try:
+                    occurred = as_utc(datetime.fromisoformat(event["occurred_at"].replace("Z", "+00:00")))
+                    if occurred > cutoff:
+                        continue
+                    key = (event["symbol"], event["broker"], event["account_type"])
+                    position = positions.setdefault(key, {
+                        "symbol": key[0], "broker": key[1], "account_type": key[2],
+                        "currency": event["currency"], "quantity": Decimal("0"),
+                    })
+                    if event["event_type"] in {"BUY", "SELL"}:
+                        quantity = Decimal(str(event["quantity"]))
+                        position["quantity"] += quantity if event["event_type"] == "BUY" else -quantity
+                except (KeyError, TypeError, ValueError, InvalidOperation):
+                    raise BackendError("Backend zwrócił nieprawidłową historię ledgera.") from None
+            portfolio = [position for position in positions.values() if position["quantity"] > 0]
         prepared = prepare_plan(
-            plan, self.instruments()["items"], self.watchlist()["items"], portfolio,
+            plan, catalog if catalog is not None else self.instruments()["items"],
+            self.watchlist()["items"], portfolio,
         )
         actions = []
         for action in prepared.actions:
             if not action.type.startswith("portfolio_"):
                 actions.append(action)
                 continue
+            if action.occurred_at is not None and (
+                as_utc(action.occurred_at) > now
+                or as_warsaw(action.occurred_at).date() != (action.trade_date or today)
+            ):
+                raise Clarification("Nieprawidłowy czas transakcji.")
             positions = [
                 item for item in portfolio
                 if item.get("symbol") == action.symbol
@@ -237,15 +273,21 @@ class BackendClient:
 
             updated = action.model_copy(update={
                 "broker": broker, "account_type": account_type,
+                "trade_date": action.trade_date or today,
+                "occurred_at": action.occurred_at or (
+                    datetime.combine(action.trade_date, datetime_time.max, WARSAW).astimezone(timezone.utc)
+                    if action.trade_date and action.trade_date < today else now
+                ),
             })
             if action.type == "portfolio_remove":
                 current = Decimal(str(candidates[0]["quantity"]))
-                quantity = action.quantity or current
+                sell_all = action.sell_all or action.quantity is None
+                quantity = current if sell_all else action.quantity
                 if quantity > current:
                     raise Clarification(
                         f"{action.symbol}: sprzedaż {quantity} przekracza saldo {current}."
                     )
-                updated = updated.model_copy(update={"quantity": quantity})
+                updated = updated.model_copy(update={"quantity": quantity, "sell_all": sell_all})
             elif action.type == "portfolio_change":
                 current = Decimal(str(candidates[0]["quantity"]))
                 target = action.target_quantity
@@ -304,10 +346,29 @@ class BackendClient:
         if currency == base_currency:
             fx_rate = Decimal("1")
         else:
-            fx_payload = self.prices(f"{currency}/{base_currency}")
-            latest = fx_payload.get("latest")
+            historical = action.trade_date is not None and action.trade_date < warsaw_today()
+            if historical:
+                if action.occurred_at is None:
+                    raise BackendError("Brak czasu transakcji dla wcześniejszej daty.")
+                pair = quote(f"{currency}/{base_currency}", safe="")
+                fx_payload = self._get_json(f"/instruments/{pair}/prices?limit=1000")
+                items = fx_payload.get("items")
+                if not isinstance(items, list):
+                    raise BackendError("Backend zwrócił nieprawidłową historię kursów.")
+                latest = None
+                for item in items:
+                    try:
+                        timestamp = as_utc(datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")))
+                        if timestamp <= as_utc(action.occurred_at):
+                            latest = item
+                            break
+                    except (KeyError, TypeError, ValueError):
+                        raise BackendError("Backend zwrócił nieprawidłową historię kursów.") from None
+            else:
+                fx_payload = self.prices(f"{currency}/{base_currency}")
+                latest = fx_payload.get("latest")
             if not isinstance(latest, dict) or latest.get("price") is None:
-                raise BackendError(f"Brak kursu {currency}/{base_currency} dla transakcji.")
+                raise BackendError(f"Brak kursu {currency}/{base_currency} na datę transakcji.")
             fx_rate = Decimal(str(latest["price"]))
         response = self._request("POST", "/portfolio-ledger/events", json={
             "event_type": event_type,
@@ -318,7 +379,7 @@ class BackendClient:
             "unit_price": str(action.avg_price),
             "currency": currency,
             "fx_rate_to_base": str(fx_rate),
-            "occurred_at": datetime.now(timezone.utc).isoformat(),
+            "occurred_at": (action.occurred_at or datetime.now(timezone.utc)).isoformat(),
             "notes": "Manual Telegram trade",
         })
         if response.status_code != 201:
@@ -1095,9 +1156,8 @@ def _propose_natural_action(
                 catalog_instrument = None
                 plan = backend.prepare_action_plan(plan)
             else:
-                plan = prepare_plan(
-                    plan, catalog + [catalog_instrument.model_dump()],
-                    backend.watchlist()["items"], backend.portfolio()["items"],
+                plan = backend.prepare_action_plan(
+                    plan, catalog=catalog + [catalog_instrument.model_dump()],
                 )
     except (ValueError, TypeError, AttributeError) as exc:
         answer = str(exc) if isinstance(exc, Clarification) else (

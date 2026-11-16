@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -17,6 +17,7 @@ from services.telegram_actions import (
     ActionPlan, Clarification, CONFIRMATION_POLICY, IntentDecision, IntentParser,
     deterministic_plan, prepare_plan, resolve_daily_instrument,
 )
+from services.time_display import WARSAW, warsaw_today
 from telegram_bot import (
     COMMANDS, BackendClient, BackendError, Confirmations, handle_callback, handle_message,
 )
@@ -618,6 +619,134 @@ def test_sale_and_target_quantity_change_parse_as_transaction_actions():
     assert change.actions[0].quantity is None
     assert change.actions[0].target_quantity == Decimal("8")
     assert change.actions[0].avg_price == Decimal("53")
+
+
+@pytest.mark.parametrize("text,quantity", [
+    ("sprzedałem dzis xeon.de po 150.801", None),
+    ("sprzedałem dzis ilość 5.0827 xeon.de po 150.801", Decimal("5.0827")),
+    ("sprzedałem dzis ilość 5.0827 xeon.de po 150.801 broker xtb account_type ike", Decimal("5.0827")),
+])
+def test_sale_wording_proposes_verified_account_and_quantity(bot, client, session_factory, text, quantity):
+    assert client.post("/instruments", json={
+        "symbol": "XEON.DE", "name": "XEON", "asset_type": "ETF", "currency": "EUR",
+    }).status_code == 201
+    add_ledger_trade(client, "XEON.DE", "5.0827", "100", currency="EUR",
+                     broker="XTB", account_type="IKE")
+    add_fx_rate(session_factory)
+
+    send(bot, text)
+    action = bot[2].pending.plan.actions[0]
+    assert action.quantity == (quantity or Decimal("5.0827"))
+    assert (action.broker, action.account_type, action.currency) == ("XTB", "IKE", "EUR")
+    assert action.trade_date == warsaw_today()
+    assert "XTB/IKE" in bot[1].messages[-1][1]
+    assert action.trade_date.isoformat() in bot[1].messages[-1][1]
+    assert ("cała pozycja" in bot[1].messages[-1][1]) == (quantity is None)
+    confirm(bot)
+    events = client.get("/portfolio-ledger/events?symbol=XEON.DE").json()["items"]
+    assert len(events) == 2
+    assert events[-1]["event_type"] == "SELL"
+    assert datetime.fromisoformat(events[-1]["occurred_at"].replace("Z", "+00:00")).astimezone(WARSAW).date() == action.trade_date
+
+
+def test_model_sale_missing_quantity_and_account_uses_position(bot, client):
+    add_ledger_trade(client, "PKO", "5", "50")
+    send(bot, "Sprzedałem PKO", intent_parser=IntentParser(Model(model_decision(
+        intent="write", method="portfolio.remove",
+        args={"instrument_query": "PKO", "avg_price": 52},
+        missing_fields=["args.quantity", "args.broker", "args.account_type", "args.currency"],
+    ))))
+    action = bot[2].pending.plan.actions[0]
+    assert (action.quantity, action.broker, action.account_type) == (Decimal("5"), "MBANK", "STANDARD")
+
+
+def test_historical_sale_uses_balance_and_date_at_that_time(bot, client):
+    yesterday = warsaw_today() - timedelta(days=1)
+    earlier = datetime.combine(yesterday - timedelta(days=1), datetime.min.time(), WARSAW)
+    for when, amount in [(earlier, "5"), (datetime.now(timezone.utc), "2")]:
+        response = client.post("/portfolio-ledger/events", json={
+            "event_type": "BUY", "symbol": "PKO", "broker": "MBANK",
+            "account_type": "STANDARD", "quantity": amount, "unit_price": "50",
+            "currency": "PLN", "fx_rate_to_base": "1", "occurred_at": when.isoformat(),
+        })
+        assert response.status_code == 201
+    send(bot, "sprzedałem wczoraj PKO po 52")
+    action = bot[2].pending.plan.actions[0]
+    assert action.quantity == Decimal("5")
+    assert action.trade_date == yesterday
+    confirm(bot)
+    events = client.get("/portfolio-ledger/events?symbol=PKO").json()["items"]
+    sale = next(event for event in events if event["event_type"] == "SELL")
+    assert datetime.fromisoformat(sale["occurred_at"].replace("Z", "+00:00")).astimezone(WARSAW).date() == yesterday
+    assert Decimal(active_positions(client, "PKO")[0]["quantity"]) == Decimal("2")
+
+
+def test_ambiguous_sale_requires_account_selection(bot, client):
+    add_ledger_trade(client, "PKO", "5", "50")
+    add_ledger_trade(client, "PKO", "3", "50", broker="XTB", account_type="IKE")
+    send(bot, "sprzedałem dzis PKO po 52")
+    assert bot[2].pending is None
+    assert "kilku rachunkach" in bot[1].messages[-1][1]
+
+
+def test_full_sale_rechecks_balance_before_confirmation(bot, client):
+    add_ledger_trade(client, "PKO", "5", "50")
+    send(bot, "sprzedałem dzis PKO po 52")
+    add_ledger_trade(client, "PKO", "2", "50")
+    confirm(bot)
+    assert "Dane planu zmieniły się" in bot[1].messages[-1][1]
+    assert Decimal(active_positions(client, "PKO")[0]["quantity"]) == Decimal("7")
+
+
+@pytest.mark.parametrize("text", [
+    "sprzedałem 2099-01-01 PKO po 52",
+    "sprzedałem 2026-99-99 PKO po 52",
+])
+def test_invalid_or_future_sale_date_does_not_propose(bot, text):
+    send(bot, text)
+    assert bot[2].pending is None
+    assert "data" in bot[1].messages[-1][1].lower()
+
+
+@pytest.mark.parametrize("prior_quote", [True, False])
+def test_historical_foreign_sale_uses_prior_fx_quote(bot, client, session_factory, prior_quote):
+    from models import PriceHistory
+
+    yesterday = warsaw_today() - timedelta(days=1)
+    earlier = datetime.combine(yesterday - timedelta(days=2), datetime.min.time(), WARSAW)
+    response = client.post("/portfolio-ledger/events", json={
+        "event_type": "BUY", "symbol": "TEST", "broker": "XTB",
+        "account_type": "IKE", "quantity": "5", "unit_price": "100",
+        "currency": "EUR", "fx_rate_to_base": "4.1", "occurred_at": earlier.isoformat(),
+    })
+    assert response.status_code == 201
+    with session_factory() as session:
+        quotes = [(warsaw_today(), "4.9")]
+        if prior_quote:
+            quotes.append((yesterday - timedelta(days=1), "4.2"))
+        for day, rate in quotes:
+            timestamp = datetime.combine(day, datetime.min.time())
+            session.add(PriceHistory(
+                symbol="EUR/PLN", price=rate, currency="PLN",
+                timestamp=timestamp, fetched_at=timestamp, source="test",
+            ))
+        session.commit()
+    send(bot, "sprzedałem wczoraj TEST po 150")
+    confirm(bot)
+    events = client.get("/portfolio-ledger/events?symbol=TEST").json()["items"]
+    sales = [event for event in events if event["event_type"] == "SELL"]
+    if prior_quote:
+        assert Decimal(sales[0]["fx_rate_to_base"]) == Decimal("4.2")
+    else:
+        assert not sales
+        assert "Brak kursu" in bot[1].messages[-1][1]
+
+
+@pytest.mark.parametrize("format", ["%Y-%m-%d", "%d.%m.%Y"])
+def test_explicit_sale_date_is_parsed(format):
+    day = warsaw_today() - timedelta(days=4)
+    plan = deterministic_plan(f"sprzedałem {day.strftime(format)} PKO po 52")
+    assert plan.actions[0].trade_date == day
 
 
 @pytest.mark.parametrize("text", [

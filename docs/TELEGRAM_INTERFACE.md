@@ -8,8 +8,9 @@ Bot działa jako osobny proces z długim pollingiem Telegram Bot API. Nie używa
 
 Wszystkie operacje i odczyty portfela w Telegramie korzystają z append-only
 `portfolio_ledger_events`; legacy `portfolios`/`transactions` nie są źródłem
-tych raportów ani komend. Nowe BUY/SELL wymagają ceny transakcyjnej, waluty i
-daty bieżącej; broker i typ rachunku są dziedziczone tylko z jednoznacznej
+tych raportów ani komend. Nowe BUY/SELL wymagają ceny transakcyjnej i waluty;
+data domyślnie jest bieżąca, a dla sprzedaży można podać datę. Broker i typ
+rachunku są dziedziczone tylko z jednoznacznej
 aktywnej pozycji, a dla nowej lub niejednoznacznej pozycji bot poprosi o
 `BROKER STANDARD|IKE`. „Zmień ilość” dopisuje BUY/SELL różnicy, nie edytuje
 historii. „Usuń/zdejmij z portfela” wymaga ceny sprzedaży i dopisuje SELL;
@@ -274,10 +275,14 @@ Przykłady obsługiwane bez modelu:
   **bez usuwania z watchlisty**
 - `zdejmij PKO z watch i dodaj do portfela 5 sztuk po 51,20 PLN`
 - `kupiłem 5 akcji pko po 51,20`
+- `sprzedałem dzis xeon.de po 150.801` → cała pozycja na jednoznacznym rachunku
+- `sprzedałem dzis ilość 5.0827 xeon.de po 150.801 broker xtb account_type ike`
+- `sprzedałem wczoraj PKO po 52`, `sprzedałem 2026-10-15 PKO po 52` lub
+  `sprzedałem 15.10.2026 PKO po 52` → sprzedaż z podaną datą
 - `dodaj 5 akcji PKO po 51,20 PLN do portfela`
 - `dodaj PZU do portfolio 144 akcje po 51.70` → plan dla jednoznacznego wpisu PZU w katalogu
 - `dodaj PZU do portfolio` → pytanie o ilość i średnią cenę, bez zapisu
-- `usuń PKO z portfela` → propozycja usunięcia **całej pozycji**, nie sprzedaży
+- `usuń PKO z portfela` → pytanie o cenę sprzedaży całej pozycji
 
 Reguły bezpieczeństwa:
 
@@ -293,14 +298,20 @@ Reguły bezpieczeństwa:
   niezaceniony do czasu dostępności notowań. Zwykłe `POST /instruments` nadal
   weryfikuje symbol przez providerów. `/watch` używa tej samej ścieżki co
   tekstowe dodawanie do watchlisty i portfela; `/unwatch` bez zmian.
-- Waluta pochodzi z polecenia lub, przy jej braku, z katalogu. Ilość i średnia
-  cena nigdy nie są domyślane. Braki są sprawdzane w kodzie niezależnie od
+- Waluta pochodzi z polecenia lub, przy jej braku, z katalogu. Brak ilości
+  sprzedaży oznacza całe saldo pozycji; zakup wymaga podania ilości, a każda
+  transakcja ceny. Rachunek jest dobierany tylko przy jednoznacznej pozycji;
+  przy kilku rachunkach trzeba go wskazać. Braki są sprawdzane niezależnie od
   modelu. Odpowiedź na pytanie uzupełniające to **całe polecenie ponownie**,
   z brakującymi polami; MVP nie przechowuje niedokończonej rozmowy.
-- Dodanie do portfela oznacza nową pozycję ewidencyjną, nie zlecenie ani zapis
-  transakcji. Istniejąca pozycja nie jest nadpisywana/uśredniana. Aktualizacja,
-  sprzedaż i składanie zleceń nie są obsługiwane. Backend nadal blokuje
-  usunięcie pozycji z historią transakcji.
+- Data sprzedaży jest wyświetlana przed zatwierdzeniem w strefie Europe/Warsaw.
+  Dla wcześniejszego dnia, bez podanej godziny, zapis przyjmuje koniec tego dnia,
+  a saldo pochodzi z historii ledgera. Kurs walutowy pochodzi z ostatniego
+  dostępnego notowania nie późniejszego niż transakcja, wśród ostatnich 1000
+  notowań; jeśli go brak, zapis jest blokowany. Ledger odrzuca sprzedaż, która
+  powodowałaby przekroczenie salda w późniejszej historii.
+- Dodanie, sprzedaż i zmiana ilości oznaczają zapis transakcji ewidencyjnej,
+  nie złożenie zlecenia giełdowego.
   Po zatwierdzeniu i poprawnym zapisie pozycja jest widoczna w `/portfolio`
   oraz wybierana do `/daily`; sam wpis w katalogu lub tekst odpowiedzi AI
   nie tworzy pozycji portfela.

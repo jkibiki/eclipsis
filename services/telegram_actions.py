@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from types import MappingProxyType
 from typing import Literal
@@ -13,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator,
 from schemas import Currency, Price, Quantity, SYMBOL_PATTERN
 from services.llm.base import LocalLLMService, ServiceError
 from services.logging_config import get_logger, log_routing_event, request_id
+from services.time_display import warsaw_today
 
 MIN_CONFIDENCE = 0.85
 MAX_INPUT_LENGTH = 1000
@@ -68,6 +70,9 @@ class Action(BaseModel):
     )
     broker: str | None = Field(default=None, min_length=1, max_length=100)
     account_type: Literal["STANDARD", "IKE"] | None = None
+    trade_date: date | None = None
+    occurred_at: datetime | None = None
+    sell_all: bool = False
 
     @field_validator("broker", "account_type", mode="before")
     @classmethod
@@ -82,12 +87,16 @@ class Action(BaseModel):
         if not is_portfolio and any(value is not None for value in (
             self.quantity, self.avg_price, self.currency, self.target_quantity,
             self.broker, self.account_type,
+            self.trade_date,
+            self.occurred_at,
         )):
             raise ValueError("financial fields only apply to portfolio actions")
         if self.type == "portfolio_change" and self.quantity is not None:
             raise ValueError("portfolio.change uses target_quantity, not quantity")
         if self.type != "portfolio_change" and self.target_quantity is not None:
             raise ValueError("target_quantity only applies to portfolio_change")
+        if self.sell_all and self.type != "portfolio_remove":
+            raise ValueError("sell_all only applies to portfolio_remove")
         return self
 
 
@@ -118,6 +127,7 @@ class PortfolioArgs(InstrumentArgs):
     )
     broker: str | None = Field(default=None, min_length=1, max_length=100)
     account_type: Literal["STANDARD", "IKE"] | None = None
+    trade_date: date | None = None
 
 
 class DailyArgs(IntentArgs):
@@ -236,11 +246,13 @@ PROMPT = (
     "portfolio.remove (SELL trade; optional quantity means full position), "
     "portfolio.change (set target quantity using a BUY/SELL difference). "
     "Portfolio writes accept avg_price as transaction price, currency, broker, and "
-    "account_type=STANDARD|IKE; change uses target_quantity. Write requires confirmation.\n"
+    "account_type=STANDARD|IKE and trade_date=YYYY-MM-DD only when explicitly supplied; "
+    "change uses target_quantity. Write requires confirmation.\n"
     "Open questions/research -> ask.query, args.question=original question. "
     "Ambiguity -> clarify.request, args.question=clarifying question.\n"
     "Preserve instrument_query. Omit symbol; Python resolves it. Confidence is clarity "
     "of intent, not ticker knowledge. Copy supplied values; never invent. "
+    "SELL: omitted quantity means full position; resolve account from holdings. "
     "Missing values=null, list paths like args.quantity in missing_fields. "
     "For multiple writes use the legacy plan: confidence, actions (max 4, each type="
     "watchlist_add|watchlist_remove|portfolio_add|portfolio_remove|portfolio_change "
@@ -341,6 +353,42 @@ def _plan(*actions: Action) -> ActionPlan:
 
 def deterministic_plan(text: str) -> ActionPlan | None:
     text = " ".join(text.strip().split())
+    sale = re.fullmatch(
+        rf"(?:sprzedałem|sprzedalem) "
+        rf"(?:(?P<date>dziś|dzis|dzisiaj|wczoraj|\d{{4}}-\d{{2}}-\d{{2}}|\d{{2}}\.\d{{2}}\.\d{{4}}) )?"
+        rf"(?:(?:ilość|ilosc) (?P<quantity>{_NUMBER}) |(?P<shares_quantity>{_NUMBER}) {_SHARES} )?"
+        rf"{_QUERY} po (?P<price>{_NUMBER})"
+        rf"(?: (?P<currency>PLN|EUR|USD|GBP|zł))?"
+        rf"(?: (?:broker )?(?P<broker>[A-Za-z][\w-]{{0,99}}) "
+        rf"(?:account_type )?(?P<account_type>STANDARD|IKE))?",
+        text, re.IGNORECASE,
+    )
+    if sale:
+        day = sale["date"]
+        trade_date = None
+        if day:
+            today = warsaw_today()
+            if day.casefold() in {"dziś", "dzis", "dzisiaj"}:
+                trade_date = today
+            elif day.casefold() == "wczoraj":
+                trade_date = today - timedelta(days=1)
+            else:
+                try:
+                    trade_date = (date.fromisoformat(day) if "-" in day
+                                  else date(int(day[6:]), int(day[3:5]), int(day[:2])))
+                except ValueError:
+                    raise Clarification("Nieprawidłowa data transakcji.") from None
+            if trade_date > today:
+                raise Clarification("Data transakcji nie może być w przyszłości.")
+        quantity = sale["quantity"] or sale["shares_quantity"]
+        currency = sale["currency"]
+        return _plan(Action(
+            type="portfolio_remove", instrument_query=sale["query"],
+            quantity=Decimal(quantity.replace(",", ".")) if quantity else None,
+            avg_price=Decimal(sale["price"].replace(",", ".")),
+            currency=("PLN" if currency.lower() == "zł" else currency.upper()) if currency else None,
+            broker=sale["broker"], account_type=sale["account_type"], trade_date=trade_date,
+        ))
     match = re.fullmatch(
         rf"(?:zdejmij|usuń|usun) {_QUERY} z {_WATCH} i dodaj do {_PORTFOLIO}(?: {_TAIL})?",
         text, re.IGNORECASE,
@@ -709,7 +757,15 @@ def prepare_plan(
         f"actions[{i}].currency" for i, action in enumerate(actions)
         if action.type.startswith("portfolio_") and action.currency is not None
     }
-    unresolved = [field for field in plan.missing_fields if field not in known_currencies]
+    locally_resolved = set(known_currencies)
+    for i, action in enumerate(actions):
+        if action.type == "portfolio_remove":
+            locally_resolved.add(f"actions[{i}].quantity")
+        if action.type.startswith("portfolio_"):
+            locally_resolved.update(
+                f"actions[{i}].{field}" for field in ("broker", "account_type")
+            )
+    unresolved = [field for field in plan.missing_fields if field not in locally_resolved]
     if missing or unresolved:
         raise Clarification(
             "Brakuje danych: " + ", ".join(missing or unresolved)
@@ -752,6 +808,10 @@ def describe_action(action: Action) -> str:
     if action.type.startswith("portfolio_"):
         quantity = action.target_quantity if action.type == "portfolio_change" else action.quantity
         text += f", ilość {quantity}, cena {action.avg_price} {action.currency}"
+        if action.sell_all:
+            text += " (cała pozycja)"
         if action.broker and action.account_type:
             text += f", {action.broker}/{action.account_type}"
+        if action.trade_date:
+            text += f", data {action.trade_date.isoformat()}"
     return text
