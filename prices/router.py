@@ -119,15 +119,15 @@ class PriceProviderRouter:
             if provider is None:
                 error = ProviderConfigurationError("Provider is not configured")
                 errors.append(error)
-                logger.warning("Price fallback provider=%s symbol=%s reason=configuration", source, label)
+                logger.debug("Price fallback provider=%s symbol=%s reason=configuration", source, label)
                 continue
             if self._cooldowns.get(source, 0) > self._clock():
                 errors.append(RateLimitError("Provider cooling down"))
-                logger.warning("Price fallback provider=%s symbol=%s reason=rate_limited", source, label)
+                logger.debug("Price fallback provider=%s symbol=%s reason=rate_limited", source, label)
                 continue
             if self._network_cooldowns.get(source, 0) > self._clock():
                 errors.append(ProviderNetworkError("Provider temporarily unavailable"))
-                logger.warning("Price fallback provider=%s symbol=%s reason=network_cooldown", source, label)
+                logger.debug("Price fallback provider=%s symbol=%s reason=network_cooldown", source, label)
                 continue
             for attempt in range(self.max_retries + 1):
                 try:
@@ -156,7 +156,7 @@ class PriceProviderRouter:
                     if not isinstance(delay, (int, float)) or not Decimal(str(delay)).is_finite():
                         delay = 60.0
                     self._cooldowns[source] = self._clock() + max(delay, 0.0)
-                logger.warning(
+                logger.debug(
                     "Price fallback provider=%s symbol=%s reason=%s",
                     source, label, self._reason(error),
                 )

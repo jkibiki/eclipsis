@@ -97,8 +97,13 @@ def log_routing_event(query: str, engine: str, outcome: str, *, routing_id=None,
         "query_truncated": len(query) > 1000,
         "engine": engine, "outcome": outcome, **details,
     })
+    expected_unsupported_intent = (
+        outcome == "failed"
+        and details.get("stage") == "primary"
+        and details.get("error_kind") == "unsupported_intent"
+    )
     get_logger("routing").log(
-        logging.WARNING if outcome == "failed" else logging.INFO,
+        logging.WARNING if outcome == "failed" and not expected_unsupported_intent else logging.INFO,
         json.dumps(data, ensure_ascii=False),
         extra={"action": "nl_routing", "user_action": "telegram.nl_routing",
                "request_id": identifier, "context": data},

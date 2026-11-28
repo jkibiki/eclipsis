@@ -1,6 +1,21 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-11-15.
+Ostatnia aktualizacja: 2026-11-28.
+
+- 2026-11-28: normalizacja odpowiedzi NLP przed ścisłą walidacją akceptuje
+  różny casing, aliasy pól, liczby z przecinkiem, waluty/rachunki bez
+  rozróżniania wielkości liter i pełne daty `DD.MM.YYYY`; krótki rok wymaga
+  doprecyzowania. Jawny kurs FX jest widoczny w podsumowaniu i trafia do
+  ledgera dopiero po zatwierdzeniu przez użytkownika. Diagnostyka odrzucenia
+  planu zapisuje ścieżki pól bez wartości ani pełnej odpowiedzi modelu.
+  Lokalnie: `python -m pytest tests/test_telegram_actions.py
+  tests/test_telegram_bot.py tests/test_price_integration.py -q` — 401 passed.
+  Pełny zestaw lokalny jest ograniczony przez Windows: test backupu nie zbiera
+  się z powodu braku `fcntl`, a bez niego 11 testów CI/deploy/preview zależnych
+  od POSIX-owego shella lub nazw plików zawodzi. Dokładny diff w tymczasowym
+  worktree na Pi z produkcyjnego `54de69d`: `.venv/bin/python -m pytest
+  --ignore=tests/test_database_backup.py -q` — 1677 passed; worktree usunięty.
+  Nie testowano Gemini ani Telegram live.
 
 - 2026-11-15: `/results_ledger` pokazuje pod `TOTAL` jeden wiersz `DIV`,
   z `netto` w kolumnie Start i sumą PLN wyrównaną do końca T, bez

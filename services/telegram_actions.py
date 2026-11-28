@@ -9,7 +9,10 @@ from typing import Literal
 from time import perf_counter
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
+from pydantic import (
+    BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator,
+    model_validator,
+)
 
 from schemas import Currency, Price, Quantity, SYMBOL_PATTERN
 from services.llm.base import LocalLLMService, ServiceError
@@ -53,6 +56,138 @@ class UnknownInstrument(Clarification):
         )
 
 
+_PORTFOLIO_METHODS = frozenset({
+    "portfolio.add", "portfolio.remove", "portfolio.change",
+})
+_PORTFOLIO_FIELDS = frozenset({
+    "type", "instrument_query", "symbol", "quantity", "avg_price",
+    "target_quantity", "currency", "broker", "account_type", "trade_date",
+    "fx_rate_to_base", "occurred_at", "sell_all",
+})
+_PORTFOLIO_FIELD_ALIASES = {
+    "ticker": "instrument_query",
+    "instrument": "instrument_query",
+    "volume": "quantity",
+    "wolumen": "quantity",
+    "shares": "quantity",
+    "qty": "quantity",
+    "ilość": "quantity",
+    "ilosc": "quantity",
+    "price": "avg_price",
+    "unit_price": "avg_price",
+    "unitprice": "avg_price",
+    "date": "trade_date",
+    "fx_rate": "fx_rate_to_base",
+    "fxrate": "fx_rate_to_base",
+    "exchange_rate": "fx_rate_to_base",
+    "exchangerate": "fx_rate_to_base",
+    "exchange_rate_to_base": "fx_rate_to_base",
+    "conversion_rate": "fx_rate_to_base",
+}
+
+
+def _normalize_portfolio_fields(values: dict) -> dict:
+    normalized = dict(values)
+    for key in list(normalized):
+        if not isinstance(key, str):
+            continue
+        canonical_key = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key)
+        canonical_key = re.sub(
+            r"_+", "_", canonical_key.replace("-", "_").casefold(),
+        ).strip("_")
+        field = _PORTFOLIO_FIELD_ALIASES.get(canonical_key, canonical_key)
+        if field not in _PORTFOLIO_FIELDS or key == field:
+            continue
+        alias_value = normalized.pop(key)
+        if field in normalized and normalized[field] != alias_value:
+            raise Clarification(f"Sprzeczne wartości pól {field} i {key}.")
+        normalized.setdefault(field, alias_value)
+
+    if normalized.get("symbol") and not normalized.get("instrument_query"):
+        normalized["instrument_query"] = normalized["symbol"]
+
+    account_type = normalized.get("account_type")
+    if isinstance(account_type, str):
+        normalized["account_type"] = account_type.strip().upper()
+
+    broker = normalized.get("broker")
+    if isinstance(broker, str):
+        normalized["broker"] = broker.strip().upper()
+
+    currency = normalized.get("currency")
+    if isinstance(currency, str):
+        currency = currency.strip().casefold()
+        normalized["currency"] = {
+            "euro": "EUR", "€": "EUR", "eur": "EUR",
+            "zł": "PLN", "zl": "PLN", "pln": "PLN",
+            "usd": "USD", "$": "USD", "gbp": "GBP", "£": "GBP",
+        }.get(currency, currency.upper())
+
+    symbol = normalized.get("symbol")
+    if isinstance(symbol, str):
+        normalized["symbol"] = symbol.strip().upper()
+
+    for field in ("quantity", "avg_price", "target_quantity", "fx_rate_to_base"):
+        value = normalized.get(field)
+        if isinstance(value, str):
+            value = value.strip().replace("\u00a0", "").replace(" ", "")
+            if "," in value and "." in value:
+                value = (
+                    value.replace(".", "").replace(",", ".")
+                    if value.rfind(",") > value.rfind(".")
+                    else value.replace(",", "")
+                )
+            elif "," in value:
+                value = value.replace(",", ".")
+            normalized[field] = value
+
+    trade_date = normalized.get("trade_date")
+    if isinstance(trade_date, str):
+        value = trade_date.strip()
+        lowered = value.casefold()
+        if lowered in {"dziś", "dzis", "dzisiaj", "today"}:
+            normalized["trade_date"] = warsaw_today().isoformat()
+        elif lowered in {"wczoraj", "yesterday"}:
+            normalized["trade_date"] = (warsaw_today() - timedelta(days=1)).isoformat()
+        else:
+            match = re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", value)
+            if match:
+                try:
+                    normalized["trade_date"] = date(
+                        int(match.group(3)), int(match.group(2)), int(match.group(1)),
+                    ).isoformat()
+                except ValueError:
+                    raise Clarification("Nieprawidłowa data transakcji.") from None
+            elif re.fullmatch(r"\d{1,2}\.\d{1,2}\.\d{2}", value):
+                raise Clarification(
+                    f"Niepełna data „{value}”. Podaj pełny rok, np. 26.11.2026."
+                )
+            else:
+                normalized["trade_date"] = value
+    return normalized
+
+
+def _normalize_model_output(values):
+    if not isinstance(values, dict):
+        return values
+    normalized = dict(values)
+    if (
+        normalized.get("method") in _PORTFOLIO_METHODS
+        and isinstance(normalized.get("args"), dict)
+    ):
+        normalized["args"] = _normalize_portfolio_fields(normalized["args"])
+    actions = normalized.get("actions")
+    if isinstance(actions, list):
+        normalized["actions"] = [
+            _normalize_portfolio_fields(action)
+            if isinstance(action, dict)
+            and str(action.get("type", "")).startswith("portfolio_")
+            else action
+            for action in actions
+        ]
+    return normalized
+
+
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
@@ -71,6 +206,9 @@ class Action(BaseModel):
     broker: str | None = Field(default=None, min_length=1, max_length=100)
     account_type: Literal["STANDARD", "IKE"] | None = None
     trade_date: date | None = None
+    fx_rate_to_base: Decimal | None = Field(
+        default=None, gt=0, max_digits=24, decimal_places=12,
+    )
     occurred_at: datetime | None = None
     sell_all: bool = False
 
@@ -86,7 +224,7 @@ class Action(BaseModel):
         is_portfolio = self.type.startswith("portfolio_")
         if not is_portfolio and any(value is not None for value in (
             self.quantity, self.avg_price, self.currency, self.target_quantity,
-            self.broker, self.account_type,
+            self.broker, self.account_type, self.fx_rate_to_base,
             self.trade_date,
             self.occurred_at,
         )):
@@ -128,6 +266,9 @@ class PortfolioArgs(InstrumentArgs):
     broker: str | None = Field(default=None, min_length=1, max_length=100)
     account_type: Literal["STANDARD", "IKE"] | None = None
     trade_date: date | None = None
+    fx_rate_to_base: Decimal | None = Field(
+        default=None, gt=0, max_digits=24, decimal_places=12,
+    )
 
 
 class DailyArgs(IntentArgs):
@@ -231,33 +372,27 @@ class InstrumentSuggestion(BaseModel):
 
 
 PROMPT = (
-    "Polish text -> JSON only, no Markdown. Map intent only; do not execute.\n"
-    "Return intent (read|write|ask|clarify), method, args (object), confidence (0..1), "
-    "requires_confirmation (bool), missing_fields (array), reason (optional string).\n"
-    "Read methods: quota.get, fx.impact, currency.exposure, portfolio.results, "
-    "portfolio.list, watchlist.list (args={}); "
-    "daily.run (args.selection=null|portfolio|watchlist|SYMBOL; "
-    "or args.instrument_query=original instrument name, never guess ticker).\n"
-    "Manual price collection (no portfolio changes, no confirmation): "
-    "prices.refresh_now (odśwież ceny, wymuś refresh cen); "
-    "prices.refresh_yesterday (pobierz ceny za wczoraj, uzupełnij wczorajsze ceny). "
-    "Both use intent=read, args={}. Never map yesterday to refresh_now.\n"
-    "Write methods: watchlist.add, watchlist.remove, portfolio.add (BUY trade), "
-    "portfolio.remove (SELL trade; optional quantity means full position), "
-    "portfolio.change (set target quantity using a BUY/SELL difference). "
-    "Portfolio writes accept avg_price as transaction price, currency, broker, and "
-    "account_type=STANDARD|IKE and trade_date=YYYY-MM-DD only when explicitly supplied; "
-    "change uses target_quantity. Write requires confirmation.\n"
-    "Open questions/research -> ask.query, args.question=original question. "
-    "Ambiguity -> clarify.request, args.question=clarifying question.\n"
-    "Preserve instrument_query. Omit symbol; Python resolves it. Confidence is clarity "
-    "of intent, not ticker knowledge. Copy supplied values; never invent. "
-    "SELL: omitted quantity means full position; resolve account from holdings. "
-    "Missing values=null, list paths like args.quantity in missing_fields. "
-    "For multiple writes use the legacy plan: confidence, actions (max 4, each type="
-    "watchlist_add|watchlist_remove|portfolio_add|portfolio_remove|portfolio_change "
-    "plus the same args), "
-    "missing_fields (actions[0].quantity etc.), needs_confirmation=true.\n"
+    "JSON only, no Markdown. Map intent only; never execute. Return intent, method, "
+    "args, confidence, requires_confirmation, missing_fields; reason optional.\n"
+    "Reads: quota.get, fx.impact, currency.exposure, portfolio.results, portfolio.list, "
+    "watchlist.list (args={}); daily.run (selection=portfolio|watchlist|SYMBOL or "
+    "instrument_query=name; never guess ticker).\n"
+    "Prices (read-only): prices.refresh_now=odśwież ceny; "
+    "prices.refresh_yesterday=pobierz ceny za wczoraj. Never map yesterday to now.\n"
+    "Writes: watchlist.add, watchlist.remove, portfolio.add=BUY, portfolio.remove=SELL "
+    "(missing quantity means full position), portfolio.change=target_quantity. "
+    "Use instrument_query for ticker/name, quantity for volume, avg_price for unit "
+    "price. Copy explicit fx_rate_to_base (base currency per 1 transaction-currency "
+    "unit); currency, broker, account_type=STANDARD|IKE; trade_date only if supplied "
+    "(YYYY-MM-DD or DD.MM.YYYY). Write requires confirmation.\n"
+    "Questions -> ask.query with args.question=original text; ambiguity -> "
+    "clarify.request with args.question=clarifying question.\n"
+    "Preserve supplied values; never invent. Confidence is intent clarity, "
+    "not ticker knowledge. "
+    "Omit symbol (Python resolves it). Missing values=null; list paths like "
+    "args.quantity. SELL with omitted quantity means full position; resolve account "
+    "from holdings. Multiple writes use legacy actions (max 4), missing_fields "
+    "(e.g. actions[0].quantity), needs_confirmation=true.\n"
     'Output: {"intent":"read","method":"portfolio.list","args":{},'
     '"confidence":1.0,"requires_confirmation":false,"missing_fields":[]}'
 )
@@ -555,10 +690,26 @@ class IntentParser:
             plan = self._model_plan(model, text)
         except Exception as error:
             engine, latency = self._log_internal_attempts(model, text, routing_id, stage, started)
+            error_kind = getattr(error, "kind", None)
+            error_fields = None
+            if isinstance(error, (ValidationError, json.JSONDecodeError)):
+                error_kind = "invalid_model_response"
+            if isinstance(error, ValidationError):
+                fields = []
+                for issue in error.errors():
+                    parts = [
+                        str(part) for part in issue["loc"]
+                        if isinstance(part, str)
+                        and not part.startswith("function-after[")
+                        and part not in {"IntentDecision", "ActionPlan"}
+                    ]
+                    if parts:
+                        fields.append(".".join(parts))
+                error_fields = sorted(set(fields))[:8]
             log_routing_event(
                 text, engine, "failed", routing_id=routing_id, stage=stage,
-                error_type=type(error).__name__, error_kind=getattr(error, "kind", None),
-                latency_ms=latency,
+                error_type=type(error).__name__, error_kind=error_kind,
+                error_fields=error_fields, latency_ms=latency,
             )
             raise
         engine, latency = self._log_internal_attempts(model, text, routing_id, stage, started)
@@ -599,6 +750,11 @@ class IntentParser:
             raise ServiceError("Intent model failed", "response", component="IntentParser")
         if not isinstance(raw, str) or len(raw) > 16000:
             raise Clarification("Nieprawidłowy plan. Podaj symbol i działanie ponownie.")
+        raw = raw.strip()
+        if raw.startswith("```") and raw.endswith("```"):
+            raw = re.sub(
+                r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE,
+            ).strip()
         if compact:
             decision = json.loads(raw)
             if (not isinstance(decision, dict) or set(decision) != {"method"}
@@ -609,7 +765,10 @@ class IntentParser:
                 intent="read", method=decision["method"], args={}, confidence=MIN_CONFIDENCE,
                 requires_confirmation=False, missing_fields=(),
             )
-        return TypeAdapter(IntentDecision | ActionPlan).validate_json(raw)
+        normalized = _normalize_model_output(json.loads(raw))
+        return TypeAdapter(IntentDecision | ActionPlan).validate_json(
+            json.dumps(normalized, ensure_ascii=False),
+        )
 
 
 def _normalized(value: str) -> str:
@@ -808,6 +967,8 @@ def describe_action(action: Action) -> str:
     if action.type.startswith("portfolio_"):
         quantity = action.target_quantity if action.type == "portfolio_change" else action.quantity
         text += f", ilość {quantity}, cena {action.avg_price} {action.currency}"
+        if action.fx_rate_to_base is not None:
+            text += f", kurs do waluty bazowej {action.fx_rate_to_base}"
         if action.sell_all:
             text += " (cała pozycja)"
         if action.broker and action.account_type:

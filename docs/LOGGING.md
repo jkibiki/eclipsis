@@ -15,6 +15,13 @@ under the `eclipsis` namespace (`eclipsis.routes.portfolio`,
 | `WARNING` | Rejected business operations (duplicates, overselling, history exists) | `Transaction rejected, cannot sell more than held: ...` |
 | `ERROR` | Unhandled exceptions (with the full traceback) and other 5xx responses | `Unhandled error while processing GET /portfolio` |
 
+Price-provider fallback attempts are `DEBUG`: intermediate provider misses are
+expected while routing a quote. A refresh that still has no usable price remains
+a `WARNING`.
+
+NLP schema failures log field paths for diagnosis, but not rejected values or
+full model responses.
+
 Each record also carries:
 
 - `endpoint` – `METHOD /path` of the HTTP request (query strings are never

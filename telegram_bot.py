@@ -225,6 +225,16 @@ class BackendClient:
             plan, catalog if catalog is not None else self.instruments()["items"],
             self.watchlist()["items"], portfolio,
         )
+        base_currency = getattr(self, "base_currency", "PLN")
+        if any(
+            action.type.startswith("portfolio_")
+            and action.currency == base_currency
+            and action.fx_rate_to_base not in (None, Decimal("1"))
+            for action in prepared.actions
+        ):
+            raise Clarification(
+                f"Kurs dla waluty bazowej {base_currency} musi wynosić 1."
+            )
         actions = []
         for action in prepared.actions:
             if not action.type.startswith("portfolio_"):
@@ -344,7 +354,13 @@ class BackendClient:
             raise BackendError("Brakuje waluty transakcji.")
         base_currency = getattr(self, "base_currency", "PLN")
         if currency == base_currency:
+            if action.fx_rate_to_base not in (None, Decimal("1")):
+                raise Clarification(
+                    f"Kurs dla waluty bazowej {base_currency} musi wynosić 1."
+                )
             fx_rate = Decimal("1")
+        elif action.fx_rate_to_base is not None:
+            fx_rate = action.fx_rate_to_base
         else:
             historical = action.trade_date is not None and action.trade_date < warsaw_today()
             if historical:

@@ -161,6 +161,11 @@ def test_scheduled_price_logs_include_names_through_router_fallback(
     assert [quote.symbol for quote in summary.refreshed] == ["AAPL"]
     assert [failure.symbol for failure in summary.failed] == ["MSFT"]
     assert "Price fallback provider=twelvedata symbol=AAPL (Apple Inc.) reason=unsupported" in caplog.text
+    fallback = next(
+        record for record in caplog.records
+        if record.getMessage().startswith("Price fallback provider=")
+    )
+    assert fallback.levelno == logging.DEBUG
     assert "Price quote provider=yfinance source=yfinance symbol=AAPL (Apple Inc.) trading_date=2026-10-02" in caplog.text
     assert "Price refreshed: symbol=AAPL (Apple Inc.) price=101 currency=USD" in caplog.text
     failure = next(

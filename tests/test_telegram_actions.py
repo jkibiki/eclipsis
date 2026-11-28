@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -198,6 +198,103 @@ def test_routing_audit_records_failed_engine_and_fallback_decision(caplog):
     assert events[0]["error_type"] == "ServiceError"
     assert events[0]["error_kind"] == "timeout"
     assert events[1]["method"] == "portfolio.list"
+
+
+def test_unsupported_primary_intent_is_info_when_fallback_is_expected(caplog):
+    local = Model(ServiceError("unsupported", "unsupported_intent"))
+    cloud = Model(model_decision())
+
+    with caplog.at_level("INFO", logger="eclipsis.ai.routing"):
+        IntentParser(local, fallback=cloud).parse("Przedstaw stan moich inwestycji")
+
+    events = [record for record in caplog.records if record.name == "eclipsis.ai.routing"]
+    assert [record.levelname for record in events] == ["INFO", "INFO"]
+    assert json.loads(events[0].message)["error_kind"] == "unsupported_intent"
+
+
+def test_routing_audit_classifies_invalid_model_response(caplog):
+    response = model_decision(
+        intent="write", method="portfolio.add",
+        args={
+            "instrument_query": "PKO", "quantity": 1, "avg_price": 51,
+            "currency": "PLN", "account_type": "UNKNOWN",
+        },
+        requires_confirmation=True,
+    )
+    with caplog.at_level("INFO", logger="eclipsis.ai.routing"):
+        with pytest.raises(ValidationError):
+            IntentParser(Model(response)).parse(
+                "Przedstaw stan moich inwestycji",
+            )
+
+    event, = [
+        json.loads(record.message) for record in caplog.records
+        if record.name == "eclipsis.ai.routing"
+    ]
+    assert event["outcome"] == "failed"
+    assert event["error_type"] == "ValidationError"
+    assert event["error_kind"] == "invalid_model_response"
+    assert "account_type" in event["error_fields"]
+
+
+def test_llm_trade_normalizes_user_fields_and_preserves_explicit_fx_rate(bot, client):
+    response = client.post("/instruments", json={
+        "symbol": "UETW.DE", "name": "MSCI All World", "asset_type": "ETF",
+        "currency": "EUR",
+    })
+    assert response.status_code == 201
+    decision = model_decision(
+        intent="write", method="portfolio.add",
+        args={
+            "Ticker": "uetw.de", "Volume": "0,8145", "Price": "39,2530",
+            "Currency": "euro", "Broker": "xtb", "Account_Type": "ike",
+            "Trade_Date": "26.11.2026", "ExchangeRate": "4,4552",
+        },
+        requires_confirmation=True,
+    )
+
+    send(
+        bot,
+        "Dodaj zakup 26.11.2026 ETF MSCI All World o tickerze UETW.DE "
+        "wolumen 0.8145 po 39.2530 euro po kursie 4.4552 broker XTB account type IKE",
+        intent_parser=IntentParser(Model(decision)),
+    )
+
+    assert bot[2].pending is not None, bot[1].messages
+    action = bot[2].pending.plan.actions[0]
+    assert (
+        action.symbol, action.quantity, action.avg_price, action.currency,
+        action.broker, action.account_type, action.trade_date,
+        action.fx_rate_to_base,
+    ) == (
+        "UETW.DE", Decimal("0.8145"), Decimal("39.2530"), "EUR",
+        "XTB", "IKE", date(2026, 11, 26), Decimal("4.4552"),
+    )
+    assert "kurs do waluty bazowej 4.4552" in bot[1].messages[-1][1]
+    assert client.get("/portfolio-ledger/events?symbol=UETW.DE").json()["items"] == []
+
+    confirm(bot)
+
+    event, = client.get("/portfolio-ledger/events?symbol=UETW.DE").json()["items"]
+    assert Decimal(event["quantity"]) == Decimal("0.8145")
+    assert Decimal(event["unit_price"]) == Decimal("39.2530")
+    assert event["currency"] == "EUR"
+    assert Decimal(event["fx_rate_to_base"]) == Decimal("4.4552")
+
+
+def test_short_model_trade_date_requests_clarification():
+    decision = model_decision(
+        intent="write", method="portfolio.add",
+        args={
+            "instrument_query": "UETW.DE", "quantity": "0.8145",
+            "avg_price": "39.2530", "currency": "EUR", "broker": "XTB",
+            "account_type": "IKE", "trade_date": "26.11.20",
+        },
+        requires_confirmation=True,
+    )
+
+    with pytest.raises(Clarification, match="Podaj pełny rok"):
+        IntentParser(Model(decision)).parse("Dodaj zakup 26.11.20 UETW.DE")
 
 
 def test_routing_audit_names_actual_local_fallback_engine(monkeypatch, caplog):
@@ -1062,7 +1159,6 @@ def test_explicit_currency_is_not_overwritten(bot, client, session_factory):
 
 @pytest.mark.parametrize("raw", [
     "not JSON",
-    "```json\n" + model_plan() + "\n```",
     model_plan(confidence=0.4),
     model_plan(confidence=True),
     model_plan(confidence=1.1),
@@ -1086,6 +1182,16 @@ def test_untrusted_model_plans_never_mutate_or_offer_confirmation(bot, client, r
     assert client.get("/watchlist").json()["total"] == 0
     assert active_positions(client) == []
     assert bot[1].markups[-1] is None
+
+
+def test_fenced_json_plan_is_normalized_and_still_requires_confirmation(bot, client):
+    raw = f"```json\n{model_plan()}\n```"
+    send(bot, "proszę obserwować PKO", intent_parser=IntentParser(Model(raw)))
+
+    assert bot[2].pending is not None
+    assert client.get("/watchlist").json()["total"] == 0
+    confirm(bot)
+    assert client.get("/watchlist").json()["total"] == 1
 
 
 def test_low_confidence_does_not_even_read_backend(bot, monkeypatch):

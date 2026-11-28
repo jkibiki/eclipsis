@@ -393,9 +393,16 @@ dostawcy cen. Dla GPW/WSE lokalna normalizacja dodaje providerowy sufiks
 
 Plan ma `confidence`, `actions[]`, `missing_fields` i obowiązkowe
 `needs_confirmation=true`. Akcja zawiera `type`, `instrument_query`, opcjonalny
-`symbol`, `quantity`, `avg_price`, `currency`. Dozwolone typy:
+`symbol`, `quantity`, `avg_price`, `currency` i `fx_rate_to_base`. Odpowiedź
+modelu jest normalizowana przed walidacją: aliasy ticker/wolumen/cena/kurs,
+małe litery w walucie i rachunku oraz liczby z przecinkiem są akceptowane.
+Daty `DD.MM.YYYY` są konwertowane do ISO; niepełny rok wymaga doprecyzowania.
+Jawny kurs walutowy jest pokazany w podsumowaniu i zapisywany zamiast kursu
+pobranego z rynku. Dozwolone typy:
 `watchlist_add`, `watchlist_remove`, `portfolio_add`, `portfolio_remove`.
-Schemat odrzuca inne pola/typy, niepoprawne liczby i więcej niż 4 akcje.
+Schemat nadal odrzuca nieznane pola/typy i nieprawidłowe zakresy liczb.
+Każda zmiana portfela wymaga zatwierdzenia podsumowania przyciskiem; sam model
+nie wykonuje zapisu.
 Próg pewności to **0.85**, a limit wejścia 1000 znaków. Po wyczerpaniu
 fallbacku błędny JSON lub awaria nie tworzą propozycji. Za niska pewność
 wymaga doprecyzowania. Żadna z tych sytuacji nie zapisuje danych.

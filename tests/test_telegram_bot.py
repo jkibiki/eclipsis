@@ -1135,6 +1135,33 @@ def test_backend_executes_foreign_trade_as_ledger_event_with_fx_rate():
     assert payload["account_type"] == "STANDARD"
 
 
+def test_backend_uses_user_supplied_fx_rate_without_fetching_market_rate():
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        assert request.url.path == "/portfolio-ledger/events"
+        return httpx.Response(201, json={})
+
+    with httpx.Client(
+        base_url="http://backend", transport=httpx.MockTransport(respond),
+    ) as client:
+        backend = BackendClient("http://backend", client=client)
+        action = Action(
+            type="portfolio_add", instrument_query="VWCE", symbol="VWCE",
+            quantity=Decimal("0.8145"), avg_price=Decimal("39.2530"),
+            currency="EUR", broker="XTB", account_type="IKE",
+            fx_rate_to_base=Decimal("4.4552"),
+        )
+        backend.execute_action_plan(ActionPlan(
+            confidence=1, actions=(action,), missing_fields=(), needs_confirmation=True,
+        ))
+
+    assert len(requests) == 1
+    payload = json.loads(requests[0].content)
+    assert payload["fx_rate_to_base"] == "4.4552"
+
+
 def callback_for(pending, decision="confirm", user_id=42, chat_id=100, chat_type="private"):
     return {
         "id": "callback-id",
