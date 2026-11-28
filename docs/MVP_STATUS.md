@@ -15,7 +15,9 @@ Ostatnia aktualizacja: 2026-11-28.
   od POSIX-owego shella lub nazw plików zawodzi. Dokładny diff w tymczasowym
   worktree na Pi z produkcyjnego `54de69d`: `.venv/bin/python -m pytest
   --ignore=tests/test_database_backup.py -q` — 1677 passed; worktree usunięty.
-  Nie testowano Gemini ani Telegram live.
+  Push i automatyczny deploy `44fdbcb` potwierdzone wpisem `SUCCESS deployed`
+  (GitHub Actions run `46147666396`); SHA checkoutu zgodny, bot `active`,
+  `/health` i `/db-check` HTTP 200. Nie testowano Gemini ani Telegram live.
 
 - 2026-11-15: `/results_ledger` pokazuje pod `TOTAL` jeden wiersz `DIV`,
   z `netto` w kolumnie Start i sumą PLN wyrównaną do końca T, bez
