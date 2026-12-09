@@ -1,0 +1,3 @@
+# Redeploy trigger
+
+Harmless marker file used to trigger a full Raspberry Pi redeployment.
