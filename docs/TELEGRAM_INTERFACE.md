@@ -59,6 +59,25 @@ Europe/Warsaw (CET/CEST). W bazie znaczniki czasu pozostają UTC (naive).
 
 Bot akceptuje wyłącznie `TELEGRAM_ALLOWED_USER_ID` i odpowiada z danymi tylko w prywatnej rozmowie. Pozostałe identyfikatory otrzymują odmowę. W razie niedostępności backendu bot zwraca komunikat błędu zamiast potwierdzać sukces. Bot nie zapisuje tokena w logach.
 
+### Import wyciągu XTB
+
+Autoryzowany użytkownik może wysłać do prywatnego czatu jako dokument plik XLSX
+o nazwie `IKE_…xlsx` lub `PLN_…xlsx` (do 20 MB). Bot analizuje wyłącznie arkusz
+`Cash Operations` i przygotowuje podgląd zakupów, sprzedaży i dywidend.
+Wpłaty, wypłaty i inne nieobsługiwane przepływy są pomijane. Zapis następuje
+dopiero po kliknięciu „Zatwierdź”; „Anuluj” niczego nie zapisuje.
+
+Import pomija zdarzenia z tym samym identyfikatorem XTB z poprzednich plików
+oraz transakcje BUY/SELL już ręcznie wpisane do ledgeru (zgodność typu, symbolu,
+brokera, rachunku, daty, ilości i ceny). Zapis całej partii jest atomowy, więc
+można ponownie wysłać plik po niepewnym wyniku; już zapisane zdarzenia zostaną
+pominięte.
+
+XTB podaje kwotę wypłaty dywidendy netto w PLN, a potrącony podatek jako osobną
+operację. Import zapisuje więc brutto jako sumę wypłaty i potrącenia, podatek
+oddzielnie, a walutę zdarzenia jako PLN. Zachowuje to przepływ netto w ledgerze,
+ale nie przechowuje oryginalnej waluty ani kursu walutowego samej dywidendy.
+
 Raport `/quota` ma nagłówek `📊 Status limitów` i polskie sekcje z ikonami:
 
 - Search obejmuje ostatnie 30 dni: wykorzystano, pozostało, zapytania

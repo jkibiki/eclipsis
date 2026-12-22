@@ -16,6 +16,8 @@ from services.llm.base import ServiceError, ServiceTimeoutError
 from services.telegram_actions import (
     Action, ActionPlan, Clarification, IntentParser, deterministic_plan, prepare_plan,
 )
+from schemas import LedgerTradeCreate
+from services.xtb_import import XtbImportBatch
 from telegram_bot import (
     BOT_COMMANDS, BackendClient, BackendError, Confirmations, Settings, TelegramApiError,
     TelegramClient,
@@ -99,6 +101,20 @@ class FakeBackend:
             "auto_added_fx_pairs": [],
         }
 
+    def preview_xtb_import(self, events):
+        self.calls.append(("preview_xtb_import", events))
+        return {
+            "new_events": 2, "already_imported": 1, "matched_manual": 1,
+            "committed": False,
+        }
+
+    def commit_xtb_import(self, events):
+        self.calls.append(("commit_xtb_import", events))
+        return {
+            "new_events": 2, "already_imported": 1, "matched_manual": 1,
+            "committed": True,
+        }
+
     def prepare_action_plan(self, plan):
         catalog = [{"symbol": action.instrument_query.upper()} for action in plan.actions]
         return prepare_plan(plan, catalog, self.watchlist()["items"], [])
@@ -121,6 +137,8 @@ class FakeTelegram:
         self.parse_modes = []
         self.command_menu = None
         self.command_menu_error = None
+        self.downloads = []
+        self.document_content = b""
 
     def send_message(self, chat_id, text, reply_markup=None, *, parse_mode=None):
         self.messages.append((chat_id, text))
@@ -134,6 +152,10 @@ class FakeTelegram:
         if self.command_menu_error:
             raise self.command_menu_error
         self.command_menu = BOT_COMMANDS
+
+    def download_document(self, file_id):
+        self.downloads.append(file_id)
+        return self.document_content
 
 
 def telegram_message(text="/start", user_id=42, chat_type="private"):
@@ -1560,6 +1582,88 @@ def test_polling_explicitly_requests_callback_updates(monkeypatch):
     assert calls == [("getUpdates", {
         "timeout": 25, "allowed_updates": ["message", "callback_query"], "offset": 123,
     })]
+    telegram.client.close()
+
+
+def test_xtb_document_preview_requires_confirmation_before_commit(monkeypatch):
+    import telegram_bot
+
+    event = LedgerTradeCreate(
+        event_type="BUY", symbol="VWCE.DE", broker="XTB", account_type="IKE",
+        quantity=Decimal("1"), unit_price=Decimal("50"), currency="EUR",
+        fx_rate_to_base=Decimal("4.5"),
+        occurred_at=datetime(2026, 1, 1, 10),
+        notes="XTB source_id=123",
+    )
+    monkeypatch.setattr(
+        telegram_bot, "parse_xtb_workbook",
+        lambda name, content: XtbImportBatch("IKE", [event], 3),
+    )
+    backend, telegram, confirmations = FakeBackend(), FakeTelegram(), Confirmations()
+    telegram.document_content = b"xlsx"
+    message = {
+        "from": {"id": 42}, "chat": {"id": 100, "type": "private"},
+        "document": {
+            "file_id": "file-id", "file_name": "IKE_12345678.xlsx", "file_size": 4,
+        },
+    }
+
+    handle_message(message, 42, backend, telegram, confirmations)
+
+    assert telegram.downloads == ["file-id"]
+    assert backend.calls[0][0] == "preview_xtb_import"
+    assert "pominięte jako duplikaty: 1" in telegram.messages[-1][1]
+    markup = telegram.markups[-1]
+    assert markup is not None
+    callback_data = markup["inline_keyboard"][0][0]["callback_data"]
+    assert backend.calls.count("commit_xtb_import") == 0
+
+    handle_callback({
+        "id": "callback-id", "from": {"id": 42},
+        "message": {"chat": {"id": 100, "type": "private"}},
+        "data": callback_data,
+    }, 42, backend, telegram, confirmations)
+
+    assert backend.calls[-1][0] == "commit_xtb_import"
+    assert "zapisano 2 zdarzeń" in telegram.messages[-1][1]
+
+
+def test_unauthorized_xtb_document_is_not_downloaded_or_parsed(monkeypatch):
+    telegram = FakeTelegram()
+    handle_message({
+        "from": {"id": 7}, "chat": {"id": 100, "type": "private"},
+        "document": {
+            "file_id": "file-id", "file_name": "IKE_12345678.xlsx", "file_size": 4,
+        },
+    }, 42, FakeBackend(), telegram)
+    assert telegram.downloads == []
+    assert telegram.messages[-1][1] == "Brak autoryzacji."
+
+
+def test_telegram_document_download_checks_path_and_enforces_size_limit(monkeypatch):
+    telegram = TelegramClient("test-token")
+    calls = []
+
+    def metadata(method, data):
+        assert method == "getFile"
+        calls.append(data)
+        return {"file_path": "documents/report.xlsx", "file_size": 4}
+
+    monkeypatch.setattr(telegram, "_call", metadata)
+    telegram.client.close()
+    telegram.client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, content=b"xlsx"),
+    ))
+    assert telegram.download_document("file-id") == b"xlsx"
+    assert calls == [{"file_id": "file-id"}]
+    telegram.client.close()
+
+    telegram = TelegramClient("test-token")
+    monkeypatch.setattr(telegram, "_call", lambda *_: {
+        "file_path": "../outside.xlsx", "file_size": 4,
+    })
+    with pytest.raises(TelegramApiError, match="ścieżkę"):
+        telegram.download_document("file-id")
     telegram.client.close()
 
 

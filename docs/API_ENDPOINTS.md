@@ -154,6 +154,18 @@ zaimportować i uzgodnić historię.
 | `GET` | `/portfolio-ledger/performance` | Raport 365 dni i roczne wyniki/XIRR/podatek |
 | `POST` | `/portfolio-ledger/annual-taxes` | Zapis ręcznie ustalonego podatku za zakończony rok |
 | `GET` | `/portfolio-ledger/annual-taxes` | Lista zapisanych podatków rocznych |
+| `POST` | `/portfolio-ledger/xtb-import/preview` | Walidacja partii XTB i podgląd nowych zdarzeń bez zapisu |
+| `POST` | `/portfolio-ledger/xtb-import` | Atomowy zapis partii XTB z ponowną kontrolą duplikatów |
+
+Prywatny bot Telegram przyjmuje pliki XLSX `IKE_…` i `PLN_…` do 20 MB jako
+dokumenty, pokazuje podgląd i wymaga zatwierdzenia przed zapisem. Importer
+czyta `Cash Operations`, obsługuje BUY/SELL/dywidendy, a pozostałe przepływy
+pomija. Powtórne importy pomija po identyfikatorach operacji XTB; dodatkowo
+transakcje ręczne dopasowuje po typie, symbolu, brokerze, rachunku, dacie,
+ilości i cenie. Kwota operacji dywidendy jest wypłatą netto w PLN; importer
+dodaje osobno wykazane potrącenie do brutto, zapisuje podatek oddzielnie
+i zachowuje wartość netto, lecz nie odtwarza oryginalnej waluty ani FX
+dywidendy.
 
 `/portfolio-ledger/results` zwraca ten sam format co `/portfolio/results`:
 ostatnie 20 tygodni ISO, efekt ceny (`price_effect`), efekt FX (`fx_by_currency`,

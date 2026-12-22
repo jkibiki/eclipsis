@@ -6,6 +6,7 @@ import secrets
 import time
 import uuid
 import tomllib
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ from services.telegram_actions import (
     MIN_CONFIDENCE, UnknownInstrument, describe_action, is_action_request,
     prepare_plan, resolve_daily_instrument,
 )
+from services.xtb_import import parse_xtb_workbook
 
 load_dotenv()
 
@@ -179,6 +181,41 @@ class BackendClient:
 
     def weekly_ledger_results(self) -> dict[str, Any]:
         return self._get_json("/portfolio-ledger/results")
+
+    def preview_xtb_import(self, events: list[dict[str, Any]]) -> dict[str, Any]:
+        return self._xtb_import_request("/portfolio-ledger/xtb-import/preview", events)
+
+    def commit_xtb_import(self, events: list[dict[str, Any]]) -> dict[str, Any]:
+        try:
+            return self._xtb_import_request("/portfolio-ledger/xtb-import", events)
+        except BackendError as exc:
+            raise BackendError(
+                f"{exc} Wynik zapisu może być nieznany; ponowne wysłanie tego samego "
+                "pliku jest bezpieczne i pominie już zapisane zdarzenia.",
+                exc.status_code,
+            ) from None
+
+    def _xtb_import_request(
+        self, path: str, events: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        response = self._request("POST", path, json={"events": events})
+        try:
+            payload = response.json()
+        except ValueError:
+            raise BackendError("Backend zwrócił nieprawidłowy wynik importu XTB.") from None
+        required_counts = ("new_events", "already_imported", "matched_manual")
+        if (
+            not isinstance(payload, dict)
+            or any(
+                not isinstance(payload.get(key), int)
+                or isinstance(payload.get(key), bool)
+                or payload[key] < 0
+                for key in required_counts
+            )
+            or not isinstance(payload.get("committed"), bool)
+        ):
+            raise BackendError("Backend zwrócił nieprawidłowy wynik importu XTB.")
+        return payload
 
     def portfolio_performance(self) -> dict[str, Any]:
         return self._get_json("/portfolio-ledger/performance")
@@ -471,6 +508,7 @@ class BackendClient:
 class TelegramClient:
     def __init__(self, token: str) -> None:
         self.base_url = f"https://api.telegram.org/bot{token}"
+        self.file_base_url = f"https://api.telegram.org/file/bot{token}"
         self.client = httpx.Client(timeout=httpx.Timeout(40, connect=10))
 
     def _call(self, method: str, data: dict[str, Any]) -> Any:
@@ -504,6 +542,42 @@ class TelegramClient:
         ):
             raise TelegramApiError("Telegram API returned invalid updates")
         return result
+
+    def download_document(self, file_id: str) -> bytes:
+        metadata = self._call("getFile", {"file_id": file_id})
+        if not isinstance(metadata, dict):
+            raise TelegramApiError("Telegram zwrócił nieprawidłowe dane pliku.")
+        file_path = metadata.get("file_path")
+        file_size = metadata.get("file_size")
+        if (
+            not isinstance(file_path, str)
+            or not file_path
+            or any(part in {"", ".", ".."} for part in file_path.split("/"))
+            or not re.fullmatch(r"[A-Za-z0-9_./-]+", file_path)
+        ):
+            raise TelegramApiError("Telegram zwrócił nieprawidłową ścieżkę pliku.")
+        if (
+            file_size is not None
+            and (not isinstance(file_size, int) or file_size < 0 or file_size > 20 * 1024 * 1024)
+        ):
+            raise TelegramApiError("Plik przekracza limit 20 MB.")
+        url = f"{self.file_base_url}/{quote(file_path, safe='/')}"
+        content = bytearray()
+        try:
+            with self.client.stream("GET", url) as response:
+                if response.status_code >= 400:
+                    raise TelegramApiError(
+                        f"Telegram nie udostępnił pliku (HTTP {response.status_code})."
+                    )
+                for chunk in response.iter_bytes():
+                    content.extend(chunk)
+                    if len(content) > 20 * 1024 * 1024:
+                        raise TelegramApiError("Plik przekracza limit 20 MB.")
+        except httpx.RequestError:
+            raise TelegramApiError("Nie udało się pobrać pliku z Telegrama.") from None
+        if not content:
+            raise TelegramApiError("Telegram zwrócił pusty plik.")
+        return bytes(content)
 
     def set_commands(self) -> None:
         self._call("setMyCommands", {
@@ -539,6 +613,7 @@ class PendingAction:
     plan: ActionPlan | None = None
     catalog_instrument: InstrumentSuggestion | None = None
     sources: tuple[dict[str, str], ...] = ()
+    xtb_events: tuple[dict[str, Any], ...] | None = None
 
 
 class Confirmations:
@@ -550,10 +625,12 @@ class Confirmations:
         plan: ActionPlan | None = None,
         catalog_instrument: InstrumentSuggestion | None = None,
         sources: tuple[dict[str, str], ...] = (),
+        xtb_events: tuple[dict[str, Any], ...] | None = None,
     ) -> PendingAction:
         self.pending = PendingAction(
             secrets.token_hex(16), action, symbol, user_id, chat_id,
             time.monotonic() + CONFIRMATION_TTL, plan, catalog_instrument, sources,
+            xtb_events,
         )
         return self.pending
 
@@ -805,6 +882,75 @@ def _read_only_alias(text: str) -> str | None:
     return None
 
 
+def _handle_xtb_document(
+    document: dict[str, Any],
+    allowed_user_id: int,
+    chat_id: int,
+    backend: BackendClient,
+    telegram: TelegramClient,
+    confirmations: Confirmations,
+) -> None:
+    file_name = document.get("file_name")
+    file_id = document.get("file_id")
+    file_size = document.get("file_size")
+    if (
+        not isinstance(file_name, str)
+        or not re.fullmatch(r"(?:IKE|PLN)_[A-Za-z0-9._-]+\.xlsx", file_name, re.IGNORECASE)
+        or not isinstance(file_id, str)
+    ):
+        telegram.send_message(
+            chat_id, "Wyślij jako dokument plik XLSX XTB o nazwie IKE_… lub PLN_… .",
+        )
+        return
+    if isinstance(file_size, int) and file_size > 20 * 1024 * 1024:
+        telegram.send_message(chat_id, "Plik przekracza limit Telegrama 20 MB.")
+        return
+    try:
+        content = telegram.download_document(file_id)
+        batch = parse_xtb_workbook(file_name, content)
+        if not batch.events:
+            telegram.send_message(
+                chat_id,
+                f"Plik XTB ({'IKE' if batch.account_type == 'IKE' else 'STANDARD'}) "
+                "nie zawiera nowych zakupów, sprzedaży ani dywidend do importu.",
+            )
+            return
+        serialized_events = [
+            event.model_dump(mode="json") for event in batch.events
+        ]
+        preview = backend.preview_xtb_import(serialized_events)
+    except (TelegramApiError, BackendError, ValueError) as exc:
+        telegram.send_message(chat_id, f"Import XTB nie został przygotowany: {exc}")
+        return
+    if preview["new_events"] == 0:
+        telegram.send_message(
+            chat_id,
+            f"Plik XTB: wszystkie {preview['already_imported']} zdarzenia są już w ledgerze. "
+            "Nic nie zapisano.",
+        )
+        return
+    counts = Counter(event.event_type for event in batch.events)
+    account = "IKE" if batch.account_type == "IKE" else "STANDARD"
+    pending = confirmations.propose(
+        "xtb_import", f"plik XTB ({account})", allowed_user_id, chat_id,
+        xtb_events=tuple(serialized_events),
+    )
+    telegram.send_message(
+        chat_id,
+        f"Podgląd importu XTB ({account}): {preview['new_events']} nowych zdarzeń "
+        f"(BUY {counts.get('BUY', 0)}, SELL {counts.get('SELL', 0)}, "
+        f"DIVIDEND {counts.get('DIVIDEND', 0)}); "
+        f"pominięte jako duplikaty: {preview['already_imported']} "
+        f"(ręcznie wprowadzone: {preview['matched_manual']}); "
+        f"inne operacje gotówkowe pominięte: {batch.ignored_operations}. "
+        "Zapis będzie atomowy. Zatwierdzić?",
+        reply_markup={"inline_keyboard": [[
+            {"text": "Zatwierdź", "callback_data": f"confirm:{pending.token}"},
+            {"text": "Anuluj", "callback_data": f"cancel:{pending.token}"},
+        ]]},
+    )
+
+
 def handle_message(
     message: dict[str, Any],
     allowed_user_id: int,
@@ -821,16 +967,8 @@ def handle_message(
     user = message.get("from")
     chat = message.get("chat")
     text = message.get("text")
-    if (
-        not isinstance(user, dict)
-        or not isinstance(chat, dict)
-        or not isinstance(text, str)
-    ):
+    if not isinstance(user, dict) or not isinstance(chat, dict):
         return
-    text = text.strip()
-    if not text:
-        return
-
     chat_id = chat.get("id")
     if not isinstance(chat_id, int):
         return
@@ -841,6 +979,19 @@ def handle_message(
     if chat.get("type") != "private":
         logger.warning("Rejected non-private message", extra={"action": "auth"})
         telegram.send_message(chat_id, "Dla bezpieczeństwa użyj bota w prywatnej rozmowie.")
+        return
+
+    document = message.get("document")
+    if isinstance(document, dict):
+        _handle_xtb_document(
+            document, allowed_user_id, chat_id, backend, telegram,
+            confirmations or Confirmations(),
+        )
+        return
+    if not isinstance(text, str):
+        return
+    text = text.strip()
+    if not text:
         return
 
     if not text.startswith("/"):
@@ -929,7 +1080,8 @@ def handle_message(
             answer = (
                 f"Eclipsis jest gotowy. Komendy:\n{COMMANDS}\n\n{START_ARGUMENTS}\n"
                 "Raporty bez slash: „podaj mi daily”, „pokaż wpływ kursu”, „pokaż limity”.\n"
-                "Możesz też napisać „dodaj PKO do watcha”; zapis wymaga potwierdzenia."
+                "Możesz też napisać „dodaj PKO do watcha”; zapis wymaga potwierdzenia.\n"
+                "Plik XLSX XTB (IKE_… lub PLN_…) wyślij jako dokument, aby przygotować import."
             )
         elif command == "/health":
             answer = backend.health()
@@ -1577,11 +1729,22 @@ def handle_callback(
     except TelegramApiError:
         logger.warning("Unable to acknowledge Telegram callback")
     if decision == "cancel":
-        answer = f"Anulowano zmianę dla {pending.symbol}; nic nie zapisano."
+        answer = (
+            "Anulowano import XTB; nic nie zapisano."
+            if pending.xtb_events is not None
+            else f"Anulowano zmianę dla {pending.symbol}; nic nie zapisano."
+        )
     else:
         instrument_registered = False
         try:
-            if pending.plan is not None:
+            if pending.xtb_events is not None:
+                result = backend.commit_xtb_import(list(pending.xtb_events))
+                answer = (
+                    f"Import XTB zakończony: zapisano {result['new_events']} zdarzeń; "
+                    f"pominięto {result['already_imported']} duplikatów "
+                    f"(ręcznie wprowadzonych: {result['matched_manual']})."
+                )
+            elif pending.plan is not None:
                 if pending.catalog_instrument is not None:
                     backend.create_instrument(pending.catalog_instrument)
                     instrument_registered = True

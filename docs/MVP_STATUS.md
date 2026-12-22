@@ -1,6 +1,35 @@
 # MVP Status
 
-Ostatnia aktualizacja: 2026-11-28.
+Ostatnia aktualizacja: 2026-12-22.
+
+- 2026-12-22: test na dwóch nowych eksportach XTB z okresu
+  2026-10-28–2026-11-28: PLN zawiera wyłącznie wpłatę/odsetki (0 zdarzeń do
+  importu, 5 pominiętych operacji), IKE zawiera 23 BUY/SELL i 4 pominięte
+  operacje. Wszystkie 23 identyfikatory IKE istnieją już w bazowym CSV.
+  Symulacja na izolowanym SQLite z 403 wpisami: preview oraz commit zwróciły
+  0 nowych i 23 duplikaty; liczba wpisów nie zmieniła się. Produkcyjna baza
+  nie była modyfikowana. Testy importu/Telegrama: 160 passed. Pełny zestaw
+  Windows: test backupu nie zbiera się z powodu `fcntl`; po jego pominięciu
+  1673 passed, 11 znanych faili środowiskowych POSIX/Windows (CI shell,
+  nazwa pliku z newline, ścieżka w Telegram preview). Test na Pi i wdrożenie
+  wykonano na tymczasowym worktree bazującym na `aa526717`: testy XTB/Telegram
+  160 passed, pełny zestaw z pominięciem testu backupu 1684 passed. `openpyxl`
+  do testu Pi zainstalowano tylko pod `/tmp`; aktywna `.venv`, checkout, usługa
+  i baza nie były modyfikowane. Wdrożenie i test załączników przez Telegram
+  pozostają do wykonania.
+
+- 2026-12-09: dodano przyrostowy import plików XTB `IKE_…xlsx` i `PLN_…xlsx`
+  przez prywatny Telegram, z podglądem, wymaganym zatwierdzeniem, atomowym
+  zapisem oraz pomijaniem wcześniej zaimportowanych i ręcznie wpisanych
+  transakcji. Obsługiwane są BUY/SELL/dywidendy; pozostałe przepływy gotówkowe
+  są pomijane. Eksport XTB rozdziela wypłatę dywidendy netto i potrącenie,
+  dlatego brutto jest rekonstruowane jako ich suma w PLN; zachowany jest wpływ
+  netto, ale bez oryginalnej waluty/FX dywidendy. Weryfikacja czterech
+  lokalnych eksportów oraz 11 dopasowanych dywidend z historycznym CSV
+  potwierdziła mapowanie i rekonstrukcję kwot. Lokalnie:
+  `python -m pytest tests/test_xtb_import.py tests/test_telegram_bot.py -q`
+  — 160 passed; `git diff --check` bez błędów. Bez pełnej regresji, walidacji
+  na Raspberry Pi ani wdrożenia.
 
 - 2026-11-28: normalizacja odpowiedzi NLP przed ścisłą walidacją akceptuje
   różny casing, aliasy pól, liczby z przecinkiem, waluty/rachunki bez

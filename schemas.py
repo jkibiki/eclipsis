@@ -428,6 +428,19 @@ class LedgerEventListResponse(BaseModel):
     items: list[LedgerEventResponse]
 
 
+class XtbLedgerImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    events: list[LedgerEventCreate] = Field(min_length=1, max_length=1000)
+
+
+class XtbLedgerImportResponse(BaseModel):
+    new_events: int
+    already_imported: int
+    matched_manual: int
+    committed: bool
+
+
 class LedgerPosition(BaseModel):
     symbol: str
     broker: str | None

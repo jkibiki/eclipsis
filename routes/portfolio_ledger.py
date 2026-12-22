@@ -15,6 +15,8 @@ from schemas import (
     AnnualTaxResponse,
     AnnualTaxListResponse,
     PortfolioPerformanceResponse,
+    XtbLedgerImportRequest,
+    XtbLedgerImportResponse,
 )
 from services.fx_reports import (
     CurrencyReport, WeeklyResultsReport, currency_exposure, fx_impact,
@@ -23,6 +25,7 @@ from services.fx_reports import (
 from logging_config import get_logger
 from services.portfolio_ledger import append_events, summarize_ledger
 from services.portfolio_performance import portfolio_performance
+from services.xtb_import import load_xtb_events
 
 router = APIRouter(prefix="/portfolio-ledger", tags=["portfolio-ledger-v2"])
 logger = get_logger("routes.portfolio_ledger")
@@ -98,6 +101,34 @@ def create_ledger_event(
     db.refresh(event)
     logger.info("Ledger event created: id=%s symbol=%s", event.id, event.symbol)
     return event
+
+
+def _process_xtb_import(
+    payload: XtbLedgerImportRequest, db: Session, *, commit: bool,
+) -> XtbLedgerImportResponse:
+    try:
+        result = load_xtb_events(db, payload.events, commit=commit)
+    except ValueError as exc:
+        db.rollback()
+        logger.warning("XTB ledger import rejected: %s", exc)
+        raise HTTPException(
+            status_code=409 if "oversells" in str(exc) else 422, detail=str(exc)
+        ) from exc
+    return XtbLedgerImportResponse(**result.__dict__)
+
+
+@router.post("/xtb-import/preview", response_model=XtbLedgerImportResponse)
+def preview_xtb_ledger_import(
+    payload: XtbLedgerImportRequest, db: Session = Depends(get_db),
+) -> XtbLedgerImportResponse:
+    return _process_xtb_import(payload, db, commit=False)
+
+
+@router.post("/xtb-import", response_model=XtbLedgerImportResponse)
+def commit_xtb_ledger_import(
+    payload: XtbLedgerImportRequest, db: Session = Depends(get_db),
+) -> XtbLedgerImportResponse:
+    return _process_xtb_import(payload, db, commit=True)
 
 
 @router.get("/summary", response_model=LedgerSummaryResponse)
